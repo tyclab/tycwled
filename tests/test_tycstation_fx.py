@@ -121,11 +121,17 @@ class Host(unittest.TestCase):
                 for on, off in zip(self.render(fx, w, h, 0.3, 0.7, 6), self.render(fx, w, h, 0.3, 0.7, 6, gamma=False)):
                     self.assertEqual(off, bytes(T28[v] for v in on))
 
-    def assertFramesAlign(self, got, want, select=lambda frame: frame):
+    def assertFramesAlign(self, got, want, frame_size, select=lambda frame: frame):
         # each rendered frame is closest to the drawing's frame of the same time, on the wire of a 2.8 lamp
+        self.assertTrue(got, "no frames in the comparison window")
+        self.assertEqual(len(got), len(want))
+        for frame in [*got, *want]:
+            self.assertEqual(len(frame), frame_size)
         wire = [[T28[v] for v in select(f)] for f in want]
         for i, frame in enumerate(got):
             mine = [T28[v] for v in select(frame)]
+            self.assertTrue(mine, "no selected pixels to compare")
+            self.assertTrue(all(len(other) == len(mine) for other in wire))
             dist = [sum(abs(a - b) for a, b in zip(mine, other)) for other in wire]
             self.assertEqual(dist.index(min(dist)), i, f"frame {i}")
 
@@ -152,7 +158,7 @@ class Host(unittest.TestCase):
         for path, w, h in (("squid-arms-300x1.gif", 300, 1), ("squid-arms-8x8.gif", 8, 8), ("squid-arms-30x16.gif", 30, 16)):
             with self.subTest(path=path), open(os.path.join(ROOT, "fleet", "squid", path), "rb") as f:
                 want = gif_decode(f.read())
-                self.assertFramesAlign(self.render("arms", w, h, 0, 0.05, len(want)), want)
+                self.assertFramesAlign(self.render("arms", w, h, 0, 0.05, len(want)), want, w * h * 3)
 
     def test_skin_follows_the_committed_gif_where_the_squid_is_absent(self):
         # squid-skin.gif draws the squid from 2.6 s to 10.6 s of its 12; before and after, the frames are the skin alone
@@ -160,7 +166,7 @@ class Host(unittest.TestCase):
             want = gif_decode(f.read())
         frames = [i for i in range(len(want)) if i * 0.1 < 2.55 or i * 0.1 > 10.65]
         got = {i: self.render("skin", 68, 42, i * 0.1, 0.1, 1)[0] for i in frames}
-        self.assertFramesAlign([got[i] for i in frames], [want[i] for i in frames])
+        self.assertFramesAlign([got[i] for i in frames], [want[i] for i in frames], 68 * 42 * 3)
 
     def test_plankton_follows_the_committed_gif_above_the_school(self):
         # squid-deepsea.gif: from 13.2 s the squid has left the frame; the school swims below row 25
@@ -168,7 +174,7 @@ class Host(unittest.TestCase):
             want = gif_decode(f.read())
         frames = [i for i in range(len(want)) if i * 0.08 > 13.25]
         got = [self.render("plankton", 68, 42, i * 0.08, 0.08, 1)[0] for i in frames]
-        self.assertFramesAlign(got, [want[i] for i in frames], select=lambda fr: fr[:68 * 24 * 3])
+        self.assertFramesAlign(got, [want[i] for i in frames], 68 * 42 * 3, select=lambda fr: fr[:68 * 24 * 3])
 
     def test_silence_lowers_the_pulse_and_keeps_moving(self):
         for fx, w, h in (("arms", 300, 1), ("skin", 68, 42), ("plankton", 68, 42)):
