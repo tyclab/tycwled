@@ -21,7 +21,10 @@ PRESETS = json.load(open(os.path.join(HERE, "..", "glorb", "wled16-port", "prese
 
 class Verbatim(unittest.TestCase):
     def test_every_generated_palette_is_the_factory_stops_unchanged(self):
-        for slot, (_fn, body, pid, _name) in mk.build().items():
+        generated = mk.build()
+        self.assertTrue(generated, "no generated palettes to compare")
+        self.assertEqual(set(generated), set(mk.PLAN))
+        for slot, (_fn, body, pid, _name) in generated.items():
             factory = [v for stop in PALX["palettes"][str(pid)] for v in stop]
             self.assertEqual(body["palette"], factory,
                              f"palette{slot} (factory {pid}) is not the factory stops verbatim")
