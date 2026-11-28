@@ -509,7 +509,8 @@ class FailedUpload(unittest.TestCase):
     REFUSAL = ("OTA refused or failed (curl 0): Update failed! Firmware release name mismatch: current='ESP32', "
                "uploaded='ESP32??'. Enable 'Ignore firmware validation' to proceed anyway. Back\n")
     RESTART = ("lamp", "/json/state", {"rb": True})
-    LOOK = ("lamp", "/json/state", wledlab.look_request(STATE))
+    LOOK = ("lamp", "/json/state", {"on": False, "bri": 129, "mainseg": 0, "tt": 0,
+                                    "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}]})
 
     def flash(self, page, info_after, restarted=None, run=None, info=None):
         """cmd_flash with the lamp answering the upload with `page` and the undo's /json/info with `info_after` (an
