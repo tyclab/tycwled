@@ -48,6 +48,28 @@ def read(path):
         return f.read()
 
 
+def gif_delays(raw):
+    pos = 13 + (3 * (2 << (raw[10] & 7)) if raw[10] & 0x80 else 0)
+    delays, pending = [], None
+    while raw[pos] != 0x3B:
+        if raw[pos] == 0x21:
+            if raw[pos + 1] == 0xF9:
+                assert raw[pos + 2] == 4 and pending is None, "one control block per image"
+                pending = int.from_bytes(raw[pos + 4:pos + 6], "little") * 10
+            pos += 2
+        else:
+            assert raw[pos] == 0x2C and pending is not None, "each image has a delay"
+            delays.append(pending)
+            pending = None
+            flags = raw[pos + 9]
+            pos += 11 + (3 * (2 << (flags & 7)) if flags & 0x80 else 0)
+        while raw[pos]:
+            pos += 1 + raw[pos]
+        pos += 1
+    assert pending is None, "control block without an image"
+    return delays
+
+
 class SquidGifs(unittest.TestCase):
     def test_every_loop_has_its_lamps_size_and_frame_count(self):
         for path, (width, height, frames, _) in GIFS.items():
@@ -104,8 +126,12 @@ class SquidGifs(unittest.TestCase):
             fps = json.load(f)["hw"]["led"]["fps"]
         for path in GLORB_ARMS.values():
             raw = read(path)
-            delay = int.from_bytes(raw[raw.index(b"\x21\xF9\x04") + 4:][:2], "little") * 10
-            self.assertLessEqual(delay, 1000 // fps, path)
+            delays = gif_delays(raw)
+            self.assertTrue(delays, path)
+            self.assertEqual(len(delays), wledlab.gif_frames(raw), path)
+            for frame, delay in enumerate(delays):
+                with self.subTest(path=path, frame=frame):
+                    self.assertLessEqual(delay, 1000 // fps)
 
     def test_no_glorb_led_moves_more_than_one_output_step_a_frame(self):
         # Every lit LED of the ledmap, each frame to the next and the last back to the first, at the brightness of each
