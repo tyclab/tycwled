@@ -3,9 +3,11 @@
 The 2026-08-27 review found every capture-analysis function untested; these are the
 gate's pure functions, checked against signals whose statistics are known in closed form.
 """
+import math
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import wledlab  # noqa: E402
@@ -140,6 +142,43 @@ class CaptureHealth(unittest.TestCase):
     def test_degenerate(self):
         self.assertEqual(wledlab.capture_health([], seconds=5)["frames"], 0)
         self.assertEqual(wledlab.capture_health(frames_from_grid([1], n_frames=1), 5)["hz"], 0.0)
+
+
+class AcceptancePolicy(unittest.TestCase):
+    def test_every_structural_axis_accepts_its_bounds_and_refuses_outside_them(self):
+        limits = SimpleNamespace(vhist_tol=.25, hue_tol=.70, sstd_tol=1.6, act_tol=1.4,
+                                 peak_tol=1.5, lit_tol=1.6, sat_tol=.06, mean_tol=1.2)
+        good = dict(vhist_d=0, hue_d=0, sstd_r=1, act_r=1, peak_r=1, lit_r=1, sat_d=0, mean_r=1)
+        expected = dict.fromkeys(("vhist", "hue", "sstd", "act", "peak", "lit", "sat", "mean"), True)
+        self.assertEqual(dict(wledlab.gate_checks(good, limits)), expected)
+        for field in good:
+            axis = field.rsplit("_", 1)[0]
+            high = getattr(limits, axis + "_tol")
+            accepted = [high]
+            refused = [math.nextafter(high, math.inf)]
+            if field.endswith("_r"):
+                low = 1 / high
+                accepted.append(low)
+                refused += [math.nextafter(low, -math.inf), None]
+            for value in accepted + refused:
+                with self.subTest(axis=axis, value=value):
+                    self.assertEqual(dict(wledlab.gate_checks(good | {field: value}, limits)),
+                                     expected | {axis: value in accepted})
+
+    def test_capture_health_requires_enough_consistent_cells_and_a_complete_window(self):
+        good = dict(frames=10, cells=2, cells_consistent=True, coverage=.9, max_gap=2.0)
+        self.assertEqual(wledlab.capture_is_healthy(good, seconds=10, expect_cells=2), [])
+        for change, reason in (({"frames": 9}, "too few frames"),
+                               ({"cells_consistent": False}, "frame size changes mid-capture"),
+                               ({"cells": 1}, "1 cells, expected 2"),
+                               ({"coverage": math.nextafter(.9, 0)}, "window coverage"),
+                               ({"coverage": None}, "window coverage"),
+                               ({"max_gap": math.nextafter(2.0, math.inf)}, "gap > 2 s"),
+                               ({"max_gap": None}, "gap > 2 s")):
+            with self.subTest(change=change):
+                self.assertEqual(wledlab.capture_is_healthy(good | change, seconds=10, expect_cells=2), [reason])
+        self.assertEqual(wledlab.capture_is_healthy(good | {"coverage": None, "max_gap": None},
+                                                  expect_cells=2), [])
 
 
 if __name__ == "__main__":
