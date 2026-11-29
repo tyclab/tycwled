@@ -1665,7 +1665,17 @@ def _cmd_flash(a, access):
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
-    # A reboot lands on the boot preset; put back what the lamp was showing.
+    # A dark controller can have its startup playlist loaded, waiting for power. In 16.0.1
+    # deserializeState sets brightness before it waits for the strip and applies segments.
+    # handlePlaylist can queue the first shuffled entry in between. Unloading the playlist
+    # in deserializeSegment does not cancel that already queued preset (Exoy boot slot 250).
+    startup = cfg1.get("def", {}).get("ps", 0)
+    if startup and state0.get("on") and state0.get("pl", -1) < 0:
+        booted = get(a.host, "/json/state")
+        if booted.get("on") is False and booted.get("pl") == startup:
+            post(a.host, "/json/state", {"playlist": {"ps": []}})
+            if get(a.host, "/json/state").get("pl") != -1:
+                sys.exit("the boot playlist is still active; restore stopped before switching on")
     post(a.host, "/json/state", look_request(state0))
     time.sleep(1.5)
     state1, keys = get(a.host, "/json/state"), ("id", "start", "stop", "on", "bri", "fx", "sx", "ix", "pal", "col")

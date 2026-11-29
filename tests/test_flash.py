@@ -185,7 +185,7 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertEqual(self.parse("--usermods", "AudioReactive,Syslog"), ["AudioReactive", "Syslog"])
         self.assertEqual(self.parse("--usermods", ""), [])
 
-    def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}", state_after=None):
+    def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}", state_after=None, dark_playlist=None):
         """The flash CLI through a successful upload: the lamp comes back with `after_um` as its usermod blocks, `release`
         and `presets`, the rest of its cfg as before. Returns the exit message (None when it passed) and what it printed."""
         cfg0 = copy.deepcopy(self.BEFORE)
@@ -194,7 +194,14 @@ class DeclaredUsermods(unittest.TestCase):
         info = {"ver": "16.0.1", "vid": 2611140, "release": "ESP32_Ethernet", "mac": "00005e005301", "uptime": 5000}
         printed = io.StringIO()
         self.flash_requests = []
-        answers = iter([info, cfg0, state, cfg1, state if state_after is None else state_after])
+        boot_reads = []
+        if dark_playlist is not None:
+            # Live 2026-11-29: the powered Exoy was playing the squid GIF before OTA;
+            # the dark boot scene is a shuffled playlist whose first power-on chose Edge Lake.
+            state = {"on": True, "bri": 120, "pl": -1, "seg": [{"id": 0, "fx": 53, "n": "squid-arms-30x16.gif"}]}
+            cfg0["def"] = cfg1["def"] = {"on": False, "ps": 250}
+            boot_reads = [{"on": False, "pl": 250}, {"on": False, "pl": dark_playlist}]
+        answers = iter([info, cfg0, state, cfg1, *boot_reads, state if state_after is None else state_after])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -270,6 +277,20 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertIn('  cfg drift: um.Exoy: {"period_us": 22500} -> <absent>\n', printed)
         self.assertIn("  cfg: CHANGED", printed)
         self.assertNotIn("usermod blocks gone", printed)
+
+    def test_dark_boot_playlist_is_unloaded_before_restoring_a_powered_image(self):
+        for observed in (-1, 250):
+            with self.subTest(playlist_after_stop=observed):
+                message, _ = self.flash(self.BEFORE["um"], None, dark_playlist=observed)
+                writes = [call[3] for call in self.flash_requests if call[0] == "post"]
+                self.assertEqual(writes[0], {"playlist": {"ps": []}})
+                if observed == -1:
+                    self.assertIsNone(message)
+                    self.assertEqual((writes[1]["on"], writes[1]["bri"], writes[1]["seg"][0]["n"]),
+                                     (True, 120, "squid-arms-30x16.gif"))
+                else:
+                    self.assertEqual(len(writes), 1)
+                    self.assertIn("before switching on", message)
 
     def test_with_the_option_another_release_after_the_flash_still_fails(self):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET,
