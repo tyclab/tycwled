@@ -94,6 +94,28 @@ class Security(unittest.TestCase):
         self.assertEqual(self.lamp.pin, "1111")
         self.assertFalse(self.lamp.unlocked)
 
+    def test_security_refuses_changed_presets_read_back_after_setup(self):
+        with patch.object(wledlab, "readback", side_effect=[b'{"1":{"n":"preserved"}}', b'{}']), \
+                self.assertRaisesRegex(RuntimeError, "unexpected configuration or preset change"):
+            wledlab.cmd_secure(self.args)
+        self.assertFalse(self.lamp.unlocked)
+
+    def test_security_refuses_changed_configuration_read_back_after_setup(self):
+        changed = []
+
+        def get(host, path):
+            value = self.lamp.get(host, path)
+            if path == "/json/cfg" and self.lamp.pin == "4872" and not self.lamp.unlocked:
+                value["light"]["gc"]["col"] = 2.8
+                changed.append(value)
+            return value
+
+        with patch.object(wledlab, "get", side_effect=get), \
+                self.assertRaisesRegex(RuntimeError, "unexpected configuration or preset change"):
+            wledlab.cmd_secure(self.args)
+        self.assertEqual(len(changed), 1)
+        self.assertFalse(self.lamp.unlocked)
+
     def test_wrong_controller_refused_before_any_security_request(self):
         self.args.mac = "000000000000"
         with self.assertRaisesRegex(RuntimeError, "specified MAC"):
