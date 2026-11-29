@@ -457,15 +457,9 @@ original slots 1, 2, 3, 4, 5 and 7 live in 19, 6, 18, 15, 16 and 17 respectively
 is not a look (a boot layout, a test pattern) belongs above 7. The couch's boot layout is
 preset 250; in slot 2 it switched the strip off from the remote (2026-11-10).
 
-Every look of the curtain, the couch, the Moon and the GLORBs carries power and brightness
-(`"on": true` and `"bri"`: 45, and 200 on the Moon, the operator's values of 2026-11-10): a preset
-without them leaves both as they were, so two lamps on the same button stayed apart (the GLORBs at 6
-and 255 after one of them rebooted). The files are
-[`overlays/glorb-links-presets.json`](overlays/glorb-links-presets.json),
-[`overlays/glorb-rechts-presets.json`](overlays/glorb-rechts-presets.json),
-[`curtain/presets.json`](../curtain/presets.json),
-[`overlays/couch-presets.json`](overlays/couch-presets.json) and
-[`overlays/moon-presets.json`](overlays/moon-presets.json).
+The curtain and both GLORBs keep their current brightness when a remote button or playlist recalls a
+look. Their saved looks set power on, so an off lamp returns at its last brightness. The couch and
+Moon looks still set their own levels, 45 and 200 respectively.
 
 The Exoys' presets, [`overlays/exoy-presets.json`](overlays/exoy-presets.json) (read from
 tycdodeca on 2026-11-11, whose looks stood at 128; tyclab/tycExoyWled's `wled/mkpresets.py` makes
@@ -482,9 +476,7 @@ set their brightness: both overlays set `if.sync.recv.bri` false (the curtain an
 no sync at all). This holds while the lamp receives colour, effect or palette by sync: with all four
 off WLED takes the sender's brightness anyway (`udp.cpp`, `someSel`).
 
-`tests/test_presets.py` holds the presets' rules (power and brightness on every look of the other
-lamps; `"on": true` and no brightness on every Exoy preset), and tycpve's `wled:install` puts the
-files on the lamps.
+`tests/test_presets.py` checks each lamp’s recall behaviour. The install job puts the files on the lamps.
 
 ## Curtain
 

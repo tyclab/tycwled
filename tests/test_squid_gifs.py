@@ -32,7 +32,7 @@ GIFS = {
 ROOM_COLUMN = 10
 # A GLORB as it plays its arm waves (WLED 16.0.1): service() draws every 1000 / fps ms; the Image effect (image_loader.cpp,
 # Speed 128) shows the next GIF frame on the first draw at least one GIF delay after the last; the bus scales each colour
-# by the preset's brightness with color_fade(c, bri, video) (colors.cpp), which keeps the lowest bit of every channel
+# by the lamp's brightness with color_fade(c, bri, video) (colors.cpp), which keeps the lowest bit of every channel
 # above a quarter of the brightest + 1, so the brightest channel shows odd values only: one output step is 2.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
 GLORB_ARMS, ONE_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2
@@ -133,21 +133,17 @@ class SquidGifs(unittest.TestCase):
                 with self.subTest(path=path, frame=frame):
                     self.assertLessEqual(delay, 1000 // fps)
 
-    def test_no_glorb_led_moves_more_than_one_output_step_a_frame(self):
-        # Every lit LED of the ledmap, each frame to the next and the last back to the first, at the brightness of each
-        # preset that plays the file: no channel moves by more than one output step.
+    def test_no_glorb_led_moves_more_than_one_output_step_at_the_reviewed_brightness(self):
+        # The two waves were reviewed at 45/255. A later choice on the dimmer changes the scale,
+        # while the same GIF at that reference brightness must still meet the original bound.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "ledmap.json")) as f:
             leds = [i for i, v in enumerate(json.load(f)["map"]) if v >= 0]
-        for side, path in GLORB_ARMS.items():
-            with open(os.path.join(ROOT, "fleet", "overlays", f"glorb-{side}-presets.json")) as f:
-                bris = {p["bri"] for p in json.load(f).values() if os.path.basename(path) in json.dumps(p)}
+        for path in GLORB_ARMS.values():
             frames = gif_decode(read(path))
-            self.assertTrue(bris, path)
-            for bri in bris:
-                shown = [[glorb_fade(frame[3 * i:3 * i + 3], bri) for i in leds] for frame in frames]
-                step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
-                           for a, b in zip(p, q))
-                self.assertLessEqual(step, ONE_STEP, f"{path} at brightness {bri}")
+            shown = [[glorb_fade(frame[3 * i:3 * i + 3], 45) for i in leds] for frame in frames]
+            step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
+                       for a, b in zip(p, q))
+            self.assertLessEqual(step, ONE_STEP, path)
 
     def test_the_colour_turns_opposite_ways_round_the_two_glorbs(self):
         # Operator, 2026-11-25: "clour should rotate in the other direction on left one". The left ball's file is the
