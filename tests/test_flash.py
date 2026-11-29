@@ -185,8 +185,8 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertEqual(self.parse("--usermods", "AudioReactive,Syslog"), ["AudioReactive", "Syslog"])
         self.assertEqual(self.parse("--usermods", ""), [])
 
-    def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}"):
-        """cmd_flash through a successful upload: the lamp comes back with `after_um` as its usermod blocks, `release`
+    def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}", state_after=None):
+        """The flash CLI through a successful upload: the lamp comes back with `after_um` as its usermod blocks, `release`
         and `presets`, the rest of its cfg as before. Returns the exit message (None when it passed) and what it printed."""
         cfg0 = copy.deepcopy(self.BEFORE)
         cfg1 = copy.deepcopy(self.BEFORE) | {"vid": 2611150, "um": after_um}
@@ -194,7 +194,7 @@ class DeclaredUsermods(unittest.TestCase):
         info = {"ver": "16.0.1", "vid": 2611140, "release": "ESP32_Ethernet", "mac": "00005e005301", "uptime": 5000}
         printed = io.StringIO()
         self.flash_requests = []
-        answers = iter([info, cfg0, state, cfg1, state])
+        answers = iter([info, cfg0, state, cfg1, state if state_after is None else state_after])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -207,9 +207,11 @@ class DeclaredUsermods(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32_Ethernet"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release="ESP32_Ethernet", mac=None, cfg_migration=None,
-                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None, usermods=usermods)
-            with patch.object(wledlab, "get", side_effect=get), \
+            argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--release", "ESP32_Ethernet",
+                    "--snapshot", snap, "--timeout", "1"]
+            if usermods is not None:
+                argv += ["--usermods", ",".join(usermods)]
+            with patch.object(sys, "argv", argv), patch.object(wledlab, "get", side_effect=get), \
                     patch.object(wledlab, "readback", side_effect=[b"{}", presets]), \
                     patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab.time, "sleep"), \
@@ -219,15 +221,18 @@ class DeclaredUsermods(unittest.TestCase):
                                  return_value=SimpleNamespace(returncode=0, stdout="Update successful", stderr="")), \
                     contextlib.redirect_stdout(printed):
                 try:
-                    wledlab.cmd_flash(args)
+                    wledlab.main()
+                    self.flash_exit_code = 0
                     message = None
                 except SystemExit as stop:
+                    self.flash_exit_code = stop.code if isinstance(stop.code, int) else 0 if stop.code is None else 1
                     message = str(stop)
         return message, printed.getvalue()
 
     def test_successful_flash_restores_the_saved_payload_then_reads_it_back(self):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET)
         self.assertIsNone(message, printed)
+        self.assertEqual(self.flash_exit_code, 0)
         self.assertIn("  state: restored\n", printed)
         self.assertEqual(self.flash_requests, [
             ("get", "lamp", "/json/info"), ("get", "lamp", "/json/cfg"), ("get", "lamp", "/json/state"),
@@ -236,6 +241,18 @@ class DeclaredUsermods(unittest.TestCase):
                                              "seg": [{"id": 0, "fx": 0, "n": ""}]}),
             ("get", "lamp", "/json/state"),
         ])
+
+    def test_flash_fails_when_the_saved_state_does_not_come_back(self):
+        before = {"on": False, "bri": 16, "seg": [{"id": 0, "fx": 0}]}
+        for change in ({"on": True}, {"bri": 1}, {"seg": [{"id": 0, "fx": 1}]}):
+            with self.subTest(change=change):
+                message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}},
+                                              self.FLEET, state_after=before | change)
+                self.assertIn("  state: DIFFERS from before the flash\n", printed)
+                self.assertIn("cfg: unchanged", printed)
+                self.assertIn("presets.json: byte-identical", printed)
+                self.assertEqual(self.flash_exit_code, 1)
+                self.assertEqual(message, "flash changed more than the firmware; restore from the snapshot")
 
     def test_the_flash_names_the_blocks_that_went_and_passes(self):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET)

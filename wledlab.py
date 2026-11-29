@@ -20,7 +20,7 @@ Subcommands
                    inverse gamma for 0.14 which gamma-corrects that input)
   install          upload ledmap / presets / palettes byte-exact, reload, verify
   flash            OTA a firmware image, wait for the reboot, prove cfg and
-                   presets came through unchanged
+                   presets came through unchanged and the saved state returned
   secure           set and verify the WLED 16.0.1 settings PIN and OTA locks
   remotes          report the paired ESP-NOW remotes and the last one heard;
                    --link replaces the paired list
@@ -1687,7 +1687,7 @@ def _cmd_flash(a, access):
           "| presets.json:", "byte-identical" if pre1 == pre0 else "CHANGED")
     if a.release and info1.get("release") != a.release:
         sys.exit(f"release is {info1.get('release')!r}, expected {a.release!r}")
-    if drift or pre1 != pre0:
+    if drift or pre1 != pre0 or not same:
         sys.exit("flash changed more than the firmware; restore from the snapshot")
 
 
@@ -1733,7 +1733,7 @@ def main():
     s.add_argument("--credentials-file", help="private JSON containing pin and ota_password; settings relock after maintenance")
     s.add_argument("--file", action="append", help="any other file for the lamp's filesystem (a GIF for the Image effect), stored under its own name and read back; repeatable")
     s.add_argument("--restore", action="store_true", help="after the presets are verified, put back the power, brightness and segments the lamp had before")
-    s = sub.add_parser("flash", help="OTA a firmware image, wait for the reboot, prove cfg and presets unchanged")
+    s = sub.add_parser("flash", help="OTA a firmware image, prove cfg/presets unchanged and saved state restored")
     s.add_argument("--host", required=True); s.add_argument("--firmware", required=True, help="firmware.bin")
     s.add_argument("--release", help="release name the lamp must report afterwards")
     s.add_argument("--mac", help="refuse upload unless the controller has this Wi-Fi MAC")
