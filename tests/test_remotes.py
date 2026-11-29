@@ -119,6 +119,7 @@ class Remotes(unittest.TestCase):
     def test_a_malformed_address_is_refused_before_any_unlock(self):
         with self.assertRaises(ValueError):
             self.run_remotes(link=["00005e00530"])
+        wledlab.settings_request.assert_not_called()
         self.assertEqual(self.lamp.posts, [])
 
     def test_another_lamp_is_refused(self):
