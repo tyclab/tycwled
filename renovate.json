@@ -68,6 +68,13 @@
       "enabled": false
     },
     {
+      "description": "A validator major merges itself too (operator 2026-11-29, automerge as much as possible): its PR runs the new validator on this renovate.json, so a major that rejects the config fails its own PR. Renovate merges it, not GitHub: main's ruleset does not require renovate-config, and Renovate waits for every check.",
+      "matchDepNames": ["renovate"],
+      "matchUpdateTypes": ["major"],
+      "automerge": true,
+      "platformAutomerge": false
+    },
+    {
       "description": "A WLED bump changes the firmware flashed to the lamps and the effect ids the fleet configs were checked against (glorb_fx), so it is reviewed and re-verified, never automerged.",
       "matchDepNames": ["wled/WLED"],
       "automerge": false
