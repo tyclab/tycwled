@@ -215,7 +215,9 @@ python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_gl
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads
 to `/update`, waits for the reboot, then fails unless cfg is unchanged apart from
-`vid` and a new usermod block, and presets are byte-identical. On a GLORB, also run
+`vid` and a new usermod block, presets are byte-identical, and the saved state is restored.
+A state mismatch still prints `state: DIFFERS from before the flash` and now exits nonzero.
+On a GLORB, also run
 `install --effects glorb/wled16-port/effects.json` afterwards with the same
 `--credentials-file`: the port presets need the glorb_fx IDs.
 
