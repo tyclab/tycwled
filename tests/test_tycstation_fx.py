@@ -88,16 +88,13 @@ class Host(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.tmp)
         cls.exe = os.path.join(cls.tmp, "host")
         src = os.path.join(ROOT, "tests", "tycstation_fx_host.cpp")
         base = ["c++", "-std=c++17", "-O1", "-Wall", "-Werror", "-o", cls.exe, src]
-        if subprocess.run(base[:3] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[3:],
-                          capture_output=True).returncode:
-            subprocess.run(base, check=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp)
+        subprocess.run(base[:3] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[3:],
+                       check=True)
+        print("Native TycStation tests: AddressSanitizer and UndefinedBehaviorSanitizer enabled", flush=True)
 
     def render(self, fx, w, h, t0, dt, frames, gamma=True, strength=1.0, slider=None):
         slider = {"arms": 64, "skin": 85, "plankton": 32}[fx] if slider is None else slider
