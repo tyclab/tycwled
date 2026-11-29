@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ## [Unreleased]
 
+- Curtain and GLORB looks now retain the brightness set on the lamp, including across playlist steps.
+
 ### Changed
 
 - The GLORBs' arm waves run at half speed with the colour turning round the ball, and the two balls

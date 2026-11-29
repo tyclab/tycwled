@@ -21,14 +21,12 @@ PORT = json.load(open(os.path.join(HERE, "..", "glorb", "wled16-port", "presets.
 
 # the only two fields a segment may differ in, and why
 TRANSLATED = {"fx", "pal"}
-# The fleet adds power and brightness to every look but the Exoys' (power only, below). The factory presets carry
-# neither, so a recall left both as they were and two lamps on the same button stayed apart (the GLORBs at 6 and
-# 255 on 2026-11-10). The operator set the values that evening: 45, and 200 for the Moon.
+# The reference port adds power and brightness; fleet overlays keep their own recall policy.
 POWER = {"on": True, "bri": 45}
 EXOY = "fleet/overlays/exoy-presets.json"
 # Every preset file the fleet installs: its brightness (None: it sets none) and the presets that are not looks.
-FLEET = {"fleet/overlays/glorb-links-presets.json": (45, ()), "fleet/overlays/glorb-rechts-presets.json": (45, ()),
-         "curtain/presets.json": (45, ()),
+FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/glorb-rechts-presets.json": (None, ()),
+         "curtain/presets.json": (None, ()),
          "fleet/overlays/moon-presets.json": (200, ()),
          "fleet/overlays/couch-presets.json": (45, ("250",)),  # the couch's boot layout, which starts off
          # The Exoys' looks turn the lamp on and keep its brightness (operator, 2026-11-19: "exoy brightness is
@@ -147,7 +145,7 @@ class Buttons(unittest.TestCase):
         for side in ("links", "rechts"):
             fleet = self.load(f"fleet/overlays/glorb-{side}-presets.json")
             for k, look in PORT.items():
-                self.assertEqual(fleet[moved.get(k, k)], look, f"{side}: port preset {k}")
+                self.assertEqual(fleet[moved.get(k, k)], {field: val for field, val in look.items() if field != "bri"}, f"{side}: port preset {k}")
             self.assertEqual(sorted(fleet, key=int),
                              sorted(set(PORT) - set(moved) | set(moved.values()) | set("1234578"), key=int), side)
 
