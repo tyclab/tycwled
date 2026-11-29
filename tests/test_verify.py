@@ -37,6 +37,101 @@ class VerifyRefusals(unittest.TestCase):
                 self.assertIn("no testable preset", self.refused(presets))
 
 
+class AcceptancePolicy(unittest.TestCase):
+    def frames(self, blue=False):
+        colours = ["0000ff", "000033"] if blue else ["ff0000", "330000"]
+        return [(i / 10, colours if i < 5 else colours[::-1]) for i in range(11)]
+
+    def verify(self, target, *, reference=None, current=400, current_only=False, width=2):
+        reference = self.frames() if reference is None else reference
+        active, posts = {}, []
+
+        def post(host, route, body):
+            self.assertEqual(route, "/json/state")
+            active[host] = body["ps"]
+            posts.append((host, body))
+
+        def get(host, route):
+            if route == "/json/state":
+                return {"ps": active.get(host, 1)}
+            self.assertEqual(route, "/json/info")
+            return {"ver": "16.0.1", "leds": {"pwr": current, "fps": 42}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "presets.json"
+            path.write_text(json.dumps({"1": {"n": "sample"}}))
+            argv = ["wledlab", "--width", str(width), "--height", "1", "verify", "--ref", "reference",
+                    "--target", "target", "--presets-file", str(path), "--samples", "1", "--interval", "1",
+                    "--restore-preset", "4"] + (["--current-only"] if current_only else [])
+            output = io.StringIO()
+            with patch.object(sys, "argv", argv), patch.object(wledlab, "get", side_effect=get), \
+                    patch.object(wledlab, "post", side_effect=post), patch.object(wledlab.time, "sleep"), \
+                    patch.object(wledlab.time, "time", side_effect=itertools.count(0, .6)), \
+                    patch.object(wledlab, "live", side_effect=lambda host, *a, **k:
+                                 reference if host == "reference" else target), \
+                    redirect_stdout(output), self.assertRaises(SystemExit) as result:
+                wledlab.main()
+        self.assertEqual(posts[-2:], [(host, {"on": True, "bri": 255, "ps": 4})
+                                     for host in ("reference", "target")])
+        return result.exception.code, output.getvalue()
+
+    def rescore(self, target, *, reference=None, window=1, width=2):
+        reference = self.frames() if reference is None else reference
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.json"
+            path.write_text(json.dumps({"meta": {"window": window}, "ref": reference, "tgt": target}))
+            output = io.StringIO()
+            with patch.object(sys, "argv", ["wledlab", "--width", str(width), "--height", "1", "rescore", str(path)]), \
+                    redirect_stdout(output):
+                wledlab.main()
+        return output.getvalue()
+
+    def test_equal_current_does_not_hide_a_structural_failure(self):
+        for blue, expected in ((False, 0), (True, 1)):
+            with self.subTest(blue=blue):
+                code, summary = self.verify(self.frames(blue))
+                self.assertEqual(code, expected)
+                self.assertIn("ratio 1.000", summary)
+                self.assertIn("FAIL hue" if blue else "verify: PASS", summary)
+
+    def test_rescore_applies_the_same_structural_refusal(self):
+        self.assertIn("PASS", self.rescore(self.frames()))
+        self.assertIn("FAIL hue", self.rescore(self.frames(blue=True)))
+
+    def test_unhealthy_captures_fail_verify_and_rescore(self):
+        short = [(t / 2, cells) for t, cells in self.frames()]
+        gap = [(t if t < .5 else t + 3, cells) for t, cells in self.frames()]
+        changing = [(t, cells + ["000000"] if i == 5 else cells)
+                    for i, (t, cells) in enumerate(self.frames())]
+        for frames, width, reason in ((self.frames()[:9], 2, "too few frames"), (short, 2, "window coverage"),
+                                      (gap, 2, "gap > 2 s"), (changing, 2, "frame size changes mid-capture"),
+                                      (self.frames(), 3, "2 cells, expected 3")):
+            for role in ("reference", "target"):
+                with self.subTest(reason=reason, role=role):
+                    reference, target = (frames, self.frames()) if role == "reference" else (self.frames(), frames)
+                    code, summary = self.verify(target, reference=reference, width=width)
+                    self.assertEqual(code, 1)
+                    self.assertIn("FAIL capture", summary)
+                    self.assertIn(reason, summary)
+                    rescored = self.rescore(target, reference=reference, width=width)
+                    self.assertIn("capture UNHEALTHY", rescored)
+                    self.assertIn(reason, rescored)
+                    self.assertIn("FAIL", rescored)
+
+    def test_rescore_uses_the_recorded_window(self):
+        self.assertIn("PASS", self.rescore(self.frames(), window=1))
+        summary = self.rescore(self.frames(), window=2)
+        self.assertIn("capture UNHEALTHY", summary)
+        self.assertIn("window coverage", summary)
+        self.assertIn("FAIL", summary)
+
+    def test_no_available_criterion_is_a_failure(self):
+        self.assertEqual(self.verify(self.frames(), current_only=True)[0], 0)
+        code, summary = self.verify(self.frames(), current=0, current_only=True)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL no-criteria", summary)
+
+
 class VerifySummary(unittest.TestCase):
     def run_verify(self, presets):
         with tempfile.TemporaryDirectory() as directory:
