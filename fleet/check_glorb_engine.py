@@ -6,7 +6,8 @@ Runs the configured firmware code (fleet_glorb's compile database: patched, with
   before brightness (RgbColor.h:254-257, NeoPixelBusLg.h:67-71), with 0.14.4's current limit
   (FX_fcn.cpp:1263-1325), and WS2812FX::show() is the only writer of the bus;
 - gamma: once, at the source, as gc.col/gc.val say (0.14.4 colors.cpp:362-381, FX_fcn.cpp:238-251,1189,
-  json.cpp:292, udp.cpp:599-604, custom palettes at load), none on the output and no inverse table anywhere;
+  json.cpp:292, udp.cpp:599-604; custom palettes and gamma8 take the raw table, fcn_declare.h:64), none on the
+  output and no inverse table anywhere;
 - beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer().
 """
 
@@ -16,6 +17,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 
 
@@ -325,11 +327,23 @@ int main() {
                                        g014(color_blend16(before[i], now[i], prog)));
     }
     seg.trans = false;
-    CRGBPalette16 p;
-    seg.loadPalette(p, 2); same("palette 2", rgb(p.in[0]), g014(now[0]) & 0xFFFFFF);
-    seg.loadPalette(p, 3); same("palette 3", rgb(p.in[3]), g014(now[1]) & 0xFFFFFF);
-    seg.loadPalette(p, 4); same("palette 4", rgb(p.in[0]), g014(now[2]) & 0xFFFFFF);
-    seg.loadPalette(p, 5); same("palette 5", rgb(p.in[10]), g014(now[2]) & 0xFFFFFF);
+    // every entry of palettes 2-5 against the gamma of the segment colour it comes from (FX_fcn.cpp loadPalette)
+    const int layout2[] = {0}, layout3[] = {0, 0, 1, 1}, layout4[] = {2, 1, 0};
+    const int layout5[] = {0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 0};
+    const int layout5two[] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1};  // colour 3 off
+    const struct { int pal; const int *from; int n; bool third; } palettes[] = {
+      {2, layout2, 1, true}, {3, layout3, 4, true}, {4, layout4, 3, true}, {5, layout5, 16, true}, {5, layout5two, 16, false}};
+    for (const auto &q : palettes) {
+      seg.colors[2] = q.third ? now[2] : 0;
+      CRGBPalette16 p;
+      seg.loadPalette(p, q.pal);
+      if (p.n != q.n) FAIL("palette %d built from %d colours, not %d\n", q.pal, p.n, q.n);
+      for (int e = 0; e < q.n; e++) {
+        char what[48]; std::snprintf(what, sizeof what, "palette %d entry %d", q.pal, e);
+        same(what, rgb(p.in[e]), g014(seg.colors[q.from[e]]) & 0xFFFFFF);
+      }
+    }
+    seg.colors[2] = now[2];
     for (int rt = 0; rt < 2; rt++) for (int no = 0; no < 2; no++) for (int ov = 0; ov < 2; ov++) {
       realtimeMode = rt; arlsDisableGammaCorrection = no; realtimeOverride = ov;
       if (outputGamma()) FAIL("show() puts a gamma on the output\n");
@@ -496,8 +510,9 @@ int main(int argc, char **argv) {
   dir = argv[1];
   for (int on = 1; on >= 0; on--) {
     gammaCorrectCol = on; NeoGammaWLEDMethod::calcGammaTable(2.8f);
+    // 0.14.4 loads a custom palette's stops through gamma8, its raw table (fcn_declare.h:64), whatever gc.col says
     int table014[256];
-    for (int i = 0; i < 256; i++) table014[i] = on ? (int)(powf((float)i / 255.0f, 2.8f) * 255.0f + 0.5f) : i;
+    for (int i = 0; i < 256; i++) table014[i] = (int)(powf((float)i / 255.0f, 2.8f) * 255.0f + 0.5f);
     loadCustomPalettes();
     if (customPalettes.size() != 8) FAIL("%zu custom palettes loaded\n", customPalettes.size());
     for (int slot = 0; slot < 8; slot++) {
@@ -509,7 +524,8 @@ int main(int argc, char **argv) {
       }
     }
   }
-  std::puts("custom palettes: the six port files keep the factory stops; a user's palette takes 0.14.4's gamma at load");
+  std::puts("custom palettes: the six port files keep the factory stops; a user's palette takes 0.14.4's table at load, "
+            "gc.col on or off");
 }
 """
 
@@ -614,6 +630,12 @@ def verify(database):
             raise ValueError(f"{name} still inverts an output gamma the build no longer applies")
     print("no effect inverts a gamma: FX.cpp, FXparticleSystem.cpp and FX_fcn.cpp call no inverse table", flush=True)
     run_palettes(database)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import wledlab  # noqa: E402 -- stdlib only
+    info = function(preprocess(database, "json.cpp"), "serializeInfo")
+    if f'"{wledlab.SOURCE_GAMMA}"' not in info or '"gamma"' not in info:
+        raise ValueError(f"/json/info does not report gamma {wledlab.SOURCE_GAMMA!r}, which wledlab install and flash read")
+    print(f"/json/info reports gamma {wledlab.SOURCE_GAMMA!r}, the string wledlab install and flash look for", flush=True)
     compile_and_run(COLOUR + BEAT_PRELUDE + function(preprocess(database, "util.cpp"), "beat88") + BEAT_DRIVER)
 
 

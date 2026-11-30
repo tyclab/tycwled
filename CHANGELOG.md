@@ -24,8 +24,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   AudioReactive's limiter runs once per 429 µs microphone step, as 0.14.4 once per main-loop pass; at
   the lamps' 3,538-3,553 loops a second it fell 1.53 times as fast. `fleet/check_glorb_engine.py` runs
   the configured firmware code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of
-  4.0 s. Install the palettes before and the `cfg-overrides.json` gamma only after flashing this image: on
-  an older image that gamma halves the light. None of this is measured on a lamp yet.
+  4.0 s. On an image without it that gamma halves the light: the image reports `"gamma": "source-0.14.4"`
+  in `/json/info`, `install --cfg` refuses `cfg-overrides.json` on a lamp that does not, `flash` sets a
+  GLORB's `gc` to 1 before an image without it goes on, and the overrides pin `if.live.no-gc` (the
+  factory's), so realtime streams stay out of the gamma. Install the palettes before flashing this image.
+  None of this is measured on a lamp yet.
 - `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
   with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
 - `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench

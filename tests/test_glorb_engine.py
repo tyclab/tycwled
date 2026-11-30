@@ -83,6 +83,18 @@ class Configuration(unittest.TestCase):
         release = (ROOT / ".github/workflows/fleet-release.yml").read_text()
         self.assertNotIn("telemetry", release)
 
+    def test_realtime_data_stays_without_the_colour_gamma_as_on_the_factory(self):
+        # With gc.col 2.8 the build gammas DDP, E1.31 and Art-Net input unless if.live.no-gc is on (0.14.4 udp.cpp).
+        port = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())
+        factory = json.loads((ROOT / "glorb/factory-0.14.4-GLORB.1.3/cfg.json").read_text())
+        self.assertIs(port["if"]["live"]["no-gc"], True)
+        self.assertEqual(port["if"]["live"]["no-gc"], factory["if"]["live"]["no-gc"])
+
+    def test_the_overrides_ask_for_an_image_with_the_gamma_on_the_source(self):
+        port = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())
+        self.assertEqual(port["wledlab"], {"info": {"gamma": "source-0.14.4"}})
+        self.assertIn('root[F("gamma")] = F("source-0.14.4");', new_side("glorb-source-gamma.patch"))
+
     def test_the_microphone_squelch_is_the_factorys(self):
         port = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())
         factory = json.loads((ROOT / "glorb/factory-0.14.4-GLORB.1.3/cfg.json").read_text())

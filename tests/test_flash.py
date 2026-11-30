@@ -519,6 +519,62 @@ class SpareMigration(unittest.TestCase):
         self.assertEqual(len(fields), 2)
 
 
+class GammaPlacement(unittest.TestCase):
+    """A GLORB's factory gc 2.8 sits on the source in fleet_glorb (/json/info "gamma" "source-0.14.4", the same string in
+    its image); an image without it puts that gamma on every pixel and halves the light. flash resets the lamp's
+    colour gamma to 1 before such an image goes on, and leaves every other case alone."""
+
+    GLORB = {"ver": "16.0.1", "release": "ESP32-S3_8MB_qspi", "mac": "00005e005302"}
+
+    def preflight(self, info, gc, source_image):
+        cfg = {"light": {"gc": gc}, "ota": {"lock": False}}
+        reads = {"cfg": copy.deepcopy(cfg)}
+        calls = []
+
+        def get(host, path):
+            calls.append(("get", path))
+            return {"/json/info": info | {"vid": 2611300, "uptime": 60}, "/json/cfg": copy.deepcopy(reads["cfg"]),
+                    "/json/state": {"seg": []}}[path]
+
+        def post(host, path, body):
+            calls.append(("post", path, copy.deepcopy(body)))
+            if path == "/json/cfg":
+                reads["cfg"] = wledlab._merged(reads["cfg"], body)
+
+        with tempfile.TemporaryDirectory() as snap:
+            firmware = os.path.join(snap, "firmware.bin")
+            with open(firmware, "wb") as f:
+                f.write(image(info["release"]) + (b"gamma\0source-0.14.4\0" if source_image else b""))
+            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
+            with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
+                    patch.object(wledlab, "readback", return_value=b"{}"), \
+                    patch.object(wledlab.subprocess, "run", side_effect=SystemExit("uploaded")), \
+                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                wledlab.cmd_flash(args)
+        self.assertEqual(str(stop.exception), "uploaded")
+        return [c for c in calls if c[0] == "post"], reads["cfg"]
+
+    def test_an_image_without_source_gamma_gets_a_lamp_whose_colour_gamma_is_1(self):
+        # A rollback to an older fleet_glorb or a stock image on a GLORB that runs the factory's gamma on the source
+        posts, cfg = self.preflight(self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 2.8, "val": 2.8}, False)
+        self.assertEqual(posts, [("post", "/json/cfg", {"light": {"gc": {"bri": 1, "col": 1, "val": 1}}})])
+        self.assertEqual(cfg["light"]["gc"], {"bri": 1, "col": 1, "val": 1})
+
+    def test_an_image_with_source_gamma_keeps_the_lamps_gamma(self):
+        posts, cfg = self.preflight(self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 2.8, "val": 2.8}, True)
+        self.assertEqual(posts, [])
+        self.assertEqual(cfg["light"]["gc"]["col"], 2.8)
+
+    def test_a_lamp_whose_gamma_sits_on_the_output_is_left_alone(self):
+        # The curtain, the couch, the Moon and the Exoys run gc 2.8 on the output on purpose; a GLORB at gc 1 needs nothing.
+        for info, gc in ((self.GLORB | {"release": "ESP32"}, {"col": 2.8, "val": 2.8}),
+                         (self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 1, "val": 1})):
+            with self.subTest(info=info, gc=gc):
+                posts, _ = self.preflight(info, gc, False)
+                self.assertEqual(posts, [])
+
+
 class ImageRelease(unittest.TestCase):
     def write(self, data):
         handle, path = tempfile.mkstemp(suffix=".bin")

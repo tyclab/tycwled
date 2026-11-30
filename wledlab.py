@@ -1234,7 +1234,14 @@ def _cmd_install(a, access=None):
                 print("previous presets put back:", "OK" if upload_presets(a.host, held) else "FAILED")
             sys.exit("presets.json did not arrive on the lamp as written")
     if a.cfg:
-        overrides = json.load(open(a.cfg)); before = get(a.host, "/json/cfg")
+        needs, overrides = cfg_requirements(json.load(open(a.cfg)))
+        if needs:
+            info = get(a.host, "/json/info")
+            unmet = [f"{k} {info.get(k)!r}, wanted {v!r}" for k, v in needs.items() if info.get(k) != v]
+            if unmet:
+                sys.exit(f"REFUSED: {a.cfg} needs a lamp whose /json/info reads {needs}; it reads {'; '.join(unmet)}. "
+                         "Nothing written: flash an image that carries it first")
+        before = get(a.host, "/json/cfg")
         if not cfg_unapplied(overrides, before):
             # A body that names the outputs makes the lamp build them again (cfg.cpp sets doInitBusses, wled.cpp
             # runs finalizeInit), and every effect starts over: what the lamp already reads back is not written.
@@ -1532,6 +1539,31 @@ def cfg_migrate_015_to_16(before, info):
 WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an image (wled_metadata.cpp)
 
 
+# A build that puts the colour gamma on the source and none on the output (fleet_glorb, WLED_GAMMA_AT_SOURCE) reports
+# this as /json/info "gamma" and carries the string in its image. Any other image applies gc.col to every pixel in
+# show(), so the factory's 2.8 meant for the source halves its light.
+SOURCE_GAMMA = "source-0.14.4"
+OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
+
+
+def colour_gamma(cfg):
+    gc = ((cfg or {}).get("light") or {}).get("gc") or {}
+    return float(gc.get("col", 1))
+
+
+def image_has_source_gamma(path):
+    with open(path, "rb") as f:
+        return SOURCE_GAMMA.encode() in f.read()
+
+
+def cfg_requirements(overrides):
+    """An override file's own conditions ("wledlab": {"info": {key: value}}: the lamp's /json/info must read them),
+    and the body that goes to the lamp without them."""
+    body = json.loads(json.dumps(overrides))
+    needs = body.pop("wledlab", {})
+    return needs.get("info", {}), body
+
+
 def image_release(path):
     """(release name, description version) a WLED 16 image declares, found as the firmware finds it (wled_metadata.cpp
     findWledMetadata): the first wled_metadata_t (packed: magic, desc_version, wled_version[48], release_name[48], hash,
@@ -1640,6 +1672,15 @@ def _cmd_flash(a, access):
         refusal = release_refusal(a.firmware, info0.get("release"))
         if refusal:
             sys.exit(f"REFUSED: {refusal}")
+    if info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware):
+        # The lamp's gc.col sits on the source now; the image would put it on every pixel and halve the light.
+        gamma0 = cfg0["light"]["gc"]
+        post(a.host, "/json/cfg", {"light": {"gc": OUTPUT_GAMMA_OFF}})
+        cfg0 = get(a.host, "/json/cfg")
+        if colour_gamma(cfg0) != 1:
+            sys.exit("REFUSED: the lamp keeps its colour gamma, which this image would put on the output; nothing flashed")
+        print(f"light.gc: {json.dumps(gamma0)} -> {json.dumps(OUTPUT_GAMMA_OFF)}: this image puts no gamma on the source")
+        a.gamma_before = gamma0
     expected_cfg = cfg0
     if a.cfg_migration:
         try:
@@ -1668,6 +1709,8 @@ def _cmd_flash(a, access):
         answer = page_text(r.stdout)
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
+        if getattr(a, "gamma_before", None):  # the old image stays, and so does its gamma
+            post(a.host, "/json/cfg", {"light": {"gc": a.gamma_before}})
         sys.exit(undo_failed_upload(a, info0, state0, answer))
     t0 = time.time()
     time.sleep(8)

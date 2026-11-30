@@ -42,7 +42,7 @@ class CfgPayload(unittest.TestCase):
                               "config": {"squelch": 0, "gain": 60, "AGC": 1}, "dynamics": {"limiter": True}},
             "Syslog": {"enabled": True, "host": "192.0.2.41", "port": 1515, "hostname": "wled-glorb-links",
                        "heartbeat-min": 60, "heap-low-kb": 20}}
-        overrides = json.loads((Path(ROOT) / "glorb/wled16-port/cfg-overrides.json").read_text())
+        _, overrides = wledlab.cfg_requirements(json.loads((Path(ROOT) / "glorb/wled16-port/cfg-overrides.json").read_text()))
         self.assertIn("um", overrides)
         body = wledlab.cfg_payload(overrides, lamp)
         self.assertEqual(set(body["um"]), set(lamp["um"]))
@@ -51,7 +51,8 @@ class CfgPayload(unittest.TestCase):
         want["config"]["squelch"] = overrides["um"]["AudioReactive"]["config"]["squelch"]
         self.assertEqual(body["um"]["AudioReactive"], want)
         self.assertEqual(wledlab.cfg_unapplied(overrides, {**lamp, "um": body["um"], "light": overrides["light"],
-                                                          "hw": overrides["hw"], "ota": overrides["ota"]}), [])
+                                                          "hw": overrides["hw"], "ota": overrides["ota"],
+                                                          "if": overrides["if"]}), [])
 
     def test_no_usermod_block_goes_out_without_a_usermod_override(self):
         self.assertNotIn("um", wledlab.cfg_payload(OVERRIDES, {**LAMP, "um": {"Syslog": {"host": "192.0.2.41"}}}))

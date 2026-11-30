@@ -281,9 +281,16 @@ Two measurement rules learned the hard way:
   (current ratios on presets 4/2/9 0.473/0.588/0.699, 1.047/1.104/0.979 at
   `gc` 1.0). `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`) puts the gamma where
   0.14.4 does, as `gc.col`/`gc.val` say, forces the output gamma off and
-  inverts none, so `cfg-overrides.json` carries the factory's `gc` exactly.
-  The six port palettes name their factory palette (`"builtin"`), which keeps
-  their stops as they are, as 0.14.4 keeps its built-ins.
+  inverts none, so `cfg-overrides.json` carries the factory's `gc` exactly,
+  and `if.live.no-gc` (the factory's too), which keeps realtime streams out of
+  that gamma. Such an image reports `"gamma": "source-0.14.4"` in `/json/info`:
+  `install --cfg` refuses those overrides on a lamp that does not (their
+  `"wledlab"` block asks for it), and `flash` sets such a lamp's `gc` to 1
+  before it puts on an image without that string. The six port palettes name
+  their factory palette (`"builtin"`), which keeps their stops as they are, as
+  0.14.4 keeps its built-ins. WLED's palette editor writes a palette without
+  that key (`cpal.htm` `toJSON`), so a port palette saved from it takes the
+  gamma at the next load and shows darker; reinstall it with `install`.
 - **`fleet_glorb` runs the factory's 0.14.4 engine around the effects**
   (`fleet/patches/glorb-*.patch`, defines set only in `glorb_port`;
   `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after

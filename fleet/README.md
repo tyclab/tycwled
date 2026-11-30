@@ -232,6 +232,9 @@ python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.b
 python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
+On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` first sets
+`light.gc` to 1 when the new image does not carry that string: it would put the factory's 2.8 on every pixel.
+
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads
 to `/update`, waits for the reboot, then fails unless cfg is unchanged apart from

@@ -1,1 +1,1 @@
-{"light":{"gc":{"bri":1,"col":2.8,"val":2.8}},"hw":{"led":{"maxpwr":2800,"fps":42}},"ota":{"same-subnet":false},"um":{"AudioReactive":{"config":{"squelch":4}}}}
+{"light":{"gc":{"bri":1,"col":2.8,"val":2.8}},"hw":{"led":{"maxpwr":2800,"fps":42}},"ota":{"same-subnet":false},"if":{"live":{"no-gc":true}},"um":{"AudioReactive":{"config":{"squelch":4}}},"wledlab":{"info":{"gamma":"source-0.14.4"}}}

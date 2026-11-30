@@ -71,12 +71,13 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 diff --git a/wled00/colors.cpp b/wled00/colors.cpp
 --- a/wled00/colors.cpp
 +++ b/wled00/colors.cpp
-@@ -276,6 +276,13 @@ void loadCustomPalettes() {
+@@ -276,6 +276,14 @@ void loadCustomPalettes() {
        DEBUGFX_PRINTF_P(PSTR("Reading palette from %s\n"), fileName);
        if (readObjectFromFile(fileName, nullptr, &pDoc)) {
          JsonArray pal = pDoc[F("palette")];
 +        #ifdef WLED_GAMMA_AT_SOURCE
-+        // WLED 0.14 gammas a custom palette's stops at load; a file holding a fork built-in gradient ("builtin") does not
++        // WLED 0.14 puts its table (gc.val, whatever gc.col says) on a custom palette's stops at load; a file holding a
++        // fork built-in gradient ("builtin") keeps its stops
 +        const bool builtin = !pDoc[F("builtin")].isNull();
 +        const auto stop = [builtin](uint8_t v) -> uint8_t { return builtin ? v : gamma8(v); };
 +        #else
@@ -85,7 +86,7 @@ diff --git a/wled00/colors.cpp b/wled00/colors.cpp
          if (!pal.isNull() && pal.size()>3) { // not an empty palette (at least 2 entries)
            memset(tcp, 255, sizeof(tcp));
            if (pal[0].is<int>() && pal[1].is<const char *>()) {
-@@ -286,7 +293,7 @@ void loadCustomPalettes() {
+@@ -286,7 +294,7 @@ void loadCustomPalettes() {
                uint8_t rgbw[] = {0,0,0,0};
                if (colorFromHexString(rgbw, pal[i+1].as<const char *>())) { // will catch non-string entires
                  tcp[ j ] = (uint8_t) pal[ i ].as<int>(); // index
@@ -94,7 +95,7 @@ diff --git a/wled00/colors.cpp b/wled00/colors.cpp
                  DEBUGFX_PRINTF_P(PSTR("%2u -> %3d [%3d,%3d,%3d]\n"), i, int(tcp[j]), int(tcp[j+1]), int(tcp[j+2]), int(tcp[j+3]));
                  j += 4;
                }
-@@ -296,7 +303,7 @@ void loadCustomPalettes() {
+@@ -296,7 +304,7 @@ void loadCustomPalettes() {
              palSize -= palSize % 4; // make sure size is multiple of 4
              for (size_t i=0; i<palSize && pal[i].as<int>()<256; i+=4) {
                tcp[ i ] = (uint8_t) pal[ i ].as<int>(); // index
@@ -106,17 +107,15 @@ diff --git a/wled00/colors.cpp b/wled00/colors.cpp
 diff --git a/wled00/colors.h b/wled00/colors.h
 --- a/wled00/colors.h
 +++ b/wled00/colors.h
-@@ -49,9 +49,16 @@ class NeoGammaWLEDMethod {
-     static uint8_t gammaT_inv[];
+@@ -50,8 +50,14 @@ class NeoGammaWLEDMethod {
  };
  #define gamma32(c) NeoGammaWLEDMethod::Correct32(c)
+ #define gamma8(c)  NeoGammaWLEDMethod::rawGamma8(c)
 +#ifdef WLED_GAMMA_AT_SOURCE
-+// WLED 0.14 placement: gamma8 is NeoGammaWLEDMethod::Correct (gc.col on/off), and the output carries no gamma to invert
-+#define gamma8(c)  NeoGammaWLEDMethod::Correct(c)
++// WLED 0.14 placement: the output carries no gamma, so there is none to invert
 +#define gamma32inv(c) (c)
 +#define gamma8inv(c)  (c)
 +#else
- #define gamma8(c)  NeoGammaWLEDMethod::rawGamma8(c)
  #define gamma32inv(c) NeoGammaWLEDMethod::inverseGamma32(c)
  #define gamma8inv(c)  NeoGammaWLEDMethod::rawInverseGamma8(c)
 +#endif
@@ -136,6 +135,16 @@ diff --git a/wled00/json.cpp b/wled00/json.cpp
          while (iStart < iStop) seg.setRawPixelColor(iStart++, c); // sets pixel color without 1D->2D expansion, grouping or spacing
          iSet = 0;
        }
+@@ -709,6 +712,9 @@ void serializeInfo(JsonObject root)
+   root[F("release")] = releaseString;
+   root[F("repo")] = repoString;
+   root[F("deviceId")] = getDeviceId();
++  #ifdef WLED_GAMMA_AT_SOURCE
++  root[F("gamma")] = F("source-0.14.4"); // the colour gamma sits on the source and none on the output (wledlab reads it)
++  #endif
+ 
+   JsonObject leds = root.createNestedObject(F("leds"));
+   leds[F("count")] = strip.getLengthTotal();
 diff --git a/wled00/udp.cpp b/wled00/udp.cpp
 --- a/wled00/udp.cpp
 +++ b/wled00/udp.cpp
