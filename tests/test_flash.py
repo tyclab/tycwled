@@ -319,13 +319,15 @@ class BootingLamp:
     the entry. A segment write sets the fields it names on the segment with its id, clears "ps" unless "pd" names it,
     and ends a running playlist when it names an effect. /json/state leaves out the name of a segment without one.
 
+    A write to a segment the lamp does not have makes it, up to `max_segments` (WLED's getMaxSegments).
+
     Faults: `untaken` names segment fields a write does not set (each keeps what the boot gave it); `house_rule` is a
     preset a home automation recalls right after a recall of the tool's."""
 
     def __init__(self, state, presets, boot=0):
         self.state, self.presets, self.vid = copy.deepcopy(state), presets, 2611140
         self.cfg = {"def": {"ps": boot, "on": True, "bri": 128}, "ota": {"lock": False}}
-        self.untaken, self.house_rule, self.posts = set(), None, []
+        self.untaken, self.house_rule, self.posts, self.max_segments = set(), None, [], 32
 
     def info(self, *args):
         return {"ver": "16.0.1", "vid": self.vid, "release": "ESP32", "mac": "00005e005301",
@@ -361,8 +363,12 @@ class BootingLamp:
             if any("fx" in write for write in body["seg"]):
                 self.state["pl"] = -1
             for write in body["seg"]:
-                seg = next(seg for seg in self.state["seg"] if seg["id"] == write["id"])
-                seg.update({k: copy.deepcopy(v) for k, v in write.items() if k not in self.untaken})
+                seg = next((seg for seg in self.state["seg"] if seg["id"] == write["id"]), None)
+                if seg is None and len(self.state["seg"]) < self.max_segments:
+                    seg = {}
+                    self.state["seg"].append(seg)
+                if seg is not None:
+                    seg.update({k: copy.deepcopy(v) for k, v in write.items() if k not in self.untaken})
             self.state["ps"] = body.get("pd", -1)
 
     def recall(self, ps):
@@ -376,13 +382,15 @@ class BootingLamp:
 
 class LookAfterFlash(unittest.TestCase):
     """The look a flash puts back is checked by the rule install's restore_look uses: a playlist the lamp played must
-    play again, and its own entries decide brightness and segments; any other look must read back its brightness, every
-    segment field it carries with the segment's name, and the preset it was."""
+    play again, and its own entries decide brightness and segments; any other look must read back its brightness, the
+    same segments, every segment field it carries with the segment's name and whether it is on, and the preset it was."""
 
     PRESETS = {"0": {},
                "1": {"n": "Eyes", "on": True, "bri": 120, "seg": [segment(53, "squid-eyes.gif")]},
                "2": {"n": "Ink", "on": True, "bri": 120, "seg": [segment(53, "squid-ink.gif")]},
                "3": {"n": "Edge Lake", "on": True, "bri": 200, "seg": [segment(9, sx=60, pal=11)]},
+               "4": {"n": "Pair", "on": True, "bri": 120,
+                     "seg": [segment(0), segment(53, "squid-ink.gif", id=1, start=34)]},
                "20": {"n": "Cycle", "on": True, "playlist": {"ps": [3, 1], "dur": [300, 300], "r": 0, "end": 0}},
                "21": {"n": "Squid", "on": True, "playlist": {"ps": [1, 2], "dur": [300, 300], "r": 0, "end": 0}}}
 
@@ -456,6 +464,27 @@ class LookAfterFlash(unittest.TestCase):
                                    self.PRESETS)
                 lamp.untaken = {field}
                 self.assert_differs(lamp)
+
+    def test_a_segment_that_comes_back_on_differs(self):
+        # The segment was switched off; its "on" does not take, so it stays lit as the boot left it.
+        lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [segment(9, on=False)]}, self.PRESETS)
+        lamp.untaken = {"on"}
+        self.assert_differs(lamp)
+        self.assertIs(lamp.state["seg"][0]["on"], True)
+
+    def test_a_segment_more_or_fewer_than_before_differs(self):
+        # The boot preset Pair leaves a second segment the look does not have; a lamp at its segment limit does not make
+        # the look's second one.
+        with self.subTest("more"):
+            lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [segment(9)]}, self.PRESETS, boot=4)
+            self.assert_differs(lamp)
+            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0, 1])
+        with self.subTest("fewer"):
+            two = [segment(9, stop=34), segment(53, "squid-eyes.gif", id=1, start=34)]
+            lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": two}, self.PRESETS)
+            lamp.max_segments = 1
+            self.assert_differs(lamp)
+            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0])
 
     def test_an_unnamed_segment_that_reads_back_without_a_name_is_restored(self):
         # The boot preset plays a GIF; the flash writes "" over its name, and WLED then reports no "n" (json.cpp).
@@ -969,12 +998,13 @@ class FailedUpload(unittest.TestCase):
     LOOK = ("lamp", "/json/state", {"on": False, "bri": 129, "mainseg": 0, "tt": 0,
                                     "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}]})
 
-    def flash(self, page, info_after, restarted=None, run=None, info=None):
-        """cmd_flash with the lamp answering the upload with `page` and the undo's /json/info with `info_after` (an
-        exception is raised). The clock stands at 1000 and moves in the tool's sleeps and by two seconds in every
-        state post (a post that had to be tried again). Returns the exit message, stderr (`said`), the state posts
-        and the wait_for_restart mock."""
-        answers, clock, said = [info or self.INFO, {"ota": {}}, self.STATE, info_after], [1000.0], io.StringIO()
+    def flash(self, page, info_after, restarted=None, run=None, info=None, state_after=None):
+        """cmd_flash with the lamp answering the upload with `page`, the undo's /json/info with `info_after` (an
+        exception is raised) and the state read after the look with `state_after` (the state from before). The clock
+        stands at 1000 and moves in the tool's sleeps and by two seconds in every state post (a post that had to be
+        tried again). Returns the exit message, stderr (`said`), the state posts and the wait_for_restart mock."""
+        answers = [info or self.INFO, {"ota": {}}, self.STATE, info_after, state_after or self.STATE]
+        clock, said = [1000.0], io.StringIO()
 
         def get(*args, **kwargs):
             answer = answers.pop(0)
@@ -1026,6 +1056,14 @@ class FailedUpload(unittest.TestCase):
                 self.assertRegex(result.message, rf"^The lamp could not be put back as it was \({type(error).__name__}: .*\): "
                                                  "check it$")
                 self.assertEqual(result.posts, [])
+
+    def test_a_look_that_does_not_take_after_the_undo_is_named(self):
+        for change in ({"bri": 1}, {"seg": [{"id": 0, "fx": 0, "sx": 0}]}):
+            with self.subTest(change=change):
+                result = self.flash(REFUSED_PAGE, self.INFO | {"uptime": 4}, state_after=self.STATE | change)
+                self.assertEqual(result.posts, [self.LOOK])
+                self.assertEqual(result.message, "The lamp restarted by itself, runs vid 2611180 and its look does not "
+                                                 "read back as before the upload: check it")
 
     def test_a_lamp_that_does_not_come_back_from_that_restart_is_named(self):
         result = self.flash(REFUSED_PAGE, self.INFO | {"uptime": 5004}, restarted=None)

@@ -1156,8 +1156,11 @@ def look_restored(before, after):
     # Which playlist plays, if any, must be as before; a playlist's own entries then decide brightness and segments.
     same = after.get("on") == before.get("on") and after.get("pl", -1) == before.get("pl", -1)
     if "seg" in request:
+        # A look is also which segments the lamp has and whether each is on; a preset's check reads neither.
+        same = same and set(now) == {seg.get("id") for seg in request["seg"]}
         same = same and after.get("bri") == before.get("bri") and all(
-            now.get(seg.get("id"), {}).get(key) == seg.get(key) for seg in request["seg"] for key in SEGMENT_KEYS if key in seg)
+            now.get(seg.get("id"), {}).get(key) == seg.get(key)
+            for seg in request["seg"] for key in SEGMENT_KEYS + ("on",) if key in seg)
         # The name is the GIF an Image look plays, the only field two such looks differ in; WLED reports no "n" for a
         # segment without a name (json.cpp serializeSegment), and look_request writes "" for it.
         same = same and all(now.get(seg.get("id"), {}).get("n", "") == seg["n"] for seg in request["seg"])
@@ -1667,8 +1670,11 @@ def undo_failed_upload(a, info0, state0, answer):
                 return "The lamp did not come back from the restart that undoes the upload's segment reset: check it"
         time.sleep(5)
         post(a.host, "/json/state", look_request(state0))
+        time.sleep(1.5)
+        back = look_restored(state0, get(a.host, "/json/state"))
         return (f"The lamp {'restarted by itself' if alone else 'was restarted to undo the segment reset of the upload'}, "
-                f"runs vid {info.get('vid')} and got its look back")
+                f"runs vid {info.get('vid')} and " +
+                ("got its look back" if back else "its look does not read back as before the upload: check it"))
     except Exception as e:  # whatever the lamp answers on the way, the report ends in a sentence about the lamp
         return f"The lamp could not be put back as it was ({type(e).__name__}: {' '.join(str(e).split())}): check it"
 
