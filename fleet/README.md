@@ -238,8 +238,11 @@ python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.b
 python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
-On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` first sets
-`light.gc` to 1 when the new image does not carry that string: it would put the factory's 2.8 on every pixel.
+On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` sets
+`light.gc` to 1 just before the upload when the new image does not carry that string: it would put the
+factory's 2.8 on every pixel. The old gamma goes back only where the old image still runs: after a
+failed upload when the lamp reports that image's `vid` and `"gamma"`, after an accepted one when the lamp
+booted an image with `"gamma"` again (the flash says so), and when unlocking OTA fails before the upload.
 
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads

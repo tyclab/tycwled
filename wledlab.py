@@ -1656,6 +1656,28 @@ def undo_failed_upload(a, info0, state0, answer):
         return f"The lamp could not be put back as it was ({type(e).__name__}: {' '.join(str(e).split())}): check it"
 
 
+def gamma_reset(a, expected_cfg, gamma_before):
+    """Sets the lamp's colour gamma to 1 for an image that puts it on the output; returns the cfg the flash expects."""
+    post(a.host, "/json/cfg", {"light": {"gc": OUTPUT_GAMMA_OFF}})
+    now = get(a.host, "/json/cfg")
+    if colour_gamma(now) != 1:
+        sys.exit("REFUSED: the lamp keeps its colour gamma, which this image would put on the output; nothing flashed")
+    print(f"light.gc: {json.dumps(gamma_before)} -> {json.dumps(OUTPUT_GAMMA_OFF)}: this image puts no gamma on the source")
+    return _merged(expected_cfg, {"light": {"gc": now["light"]["gc"]}})
+
+
+def gamma_restore(a, info0, gamma_before):
+    """After a failed upload: the old colour gamma goes back only to the old image, which keeps it on the source."""
+    try:
+        info = get(a.host, "/json/info")
+        if info.get("gamma") == SOURCE_GAMMA and info.get("vid") == info0.get("vid"):
+            post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+            return f"; its colour gamma is back at {json.dumps(gamma_before)}"
+        return f"; it runs vid {info.get('vid')} without the gamma on the source, so its colour gamma stays 1"
+    except Exception as e:
+        return f"; its colour gamma stays 1 ({type(e).__name__}): check it"
+
+
 def cmd_flash(a):
     if not os.path.isfile(a.firmware):
         sys.exit(f"REFUSED: no firmware file at {a.firmware}; the lamp was not asked anything")
@@ -1672,15 +1694,10 @@ def _cmd_flash(a, access):
         refusal = release_refusal(a.firmware, info0.get("release"))
         if refusal:
             sys.exit(f"REFUSED: {refusal}")
-    if info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware):
-        # The lamp's gc.col sits on the source now; the image would put it on every pixel and halve the light.
-        gamma0 = cfg0["light"]["gc"]
-        post(a.host, "/json/cfg", {"light": {"gc": OUTPUT_GAMMA_OFF}})
-        cfg0 = get(a.host, "/json/cfg")
-        if colour_gamma(cfg0) != 1:
-            sys.exit("REFUSED: the lamp keeps its colour gamma, which this image would put on the output; nothing flashed")
-        print(f"light.gc: {json.dumps(gamma0)} -> {json.dumps(OUTPUT_GAMMA_OFF)}: this image puts no gamma on the source")
-        a.gamma_before = gamma0
+    # The lamp's gc.col sits on the source; an image without that would put it on every pixel and halve the light.
+    # Set to 1 just before the upload (gamma_reset), so no refusal on the way leaves the lamp at 1.
+    reset_gamma = info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware)
+    gamma_before = cfg0["light"]["gc"] if reset_gamma else None
     expected_cfg = cfg0
     if a.cfg_migration:
         try:
@@ -1698,10 +1715,17 @@ def _cmd_flash(a, access):
         with os.fdopen(os.open(os.path.join(snap, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
             f.write(data)
     print(f"{a.host} before: {info0['ver']} vid {info0['vid']} rel {info0.get('release')} up {info0['uptime']}s -> snapshot {snap}")
-    if access:
-        access.unlock_ota(cfg0.get("ota", {}))
-    elif cfg0.get("ota", {}).get("lock"):
+    if not access and cfg0.get("ota", {}).get("lock"):
         sys.exit("REFUSED: OTA is locked; supply --credentials-file")
+    if reset_gamma:
+        expected_cfg = gamma_reset(a, expected_cfg, gamma_before)
+    if access:
+        try:
+            access.unlock_ota(cfg0.get("ota", {}))
+        except BaseException:
+            if gamma_before:  # nothing was uploaded: the image that keeps the gamma on the source still runs
+                post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+            raise
     # skipValidation=1 before the file: the release check is release_refusal() above, not the lamp's (see there).
     cmd = ["curl", "-s", "-m", "300", "-F", "skipValidation=1", "-F", f"update=@{a.firmware}", f"http://{a.host}/update"]
     r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
@@ -1709,9 +1733,10 @@ def _cmd_flash(a, access):
         answer = page_text(r.stdout)
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
-        if getattr(a, "gamma_before", None):  # the old image stays, and so does its gamma
-            post(a.host, "/json/cfg", {"light": {"gc": a.gamma_before}})
-        sys.exit(undo_failed_upload(a, info0, state0, answer))
+        report = undo_failed_upload(a, info0, state0, answer)
+        if gamma_before:
+            report += gamma_restore(a, info0, gamma_before)
+        sys.exit(report)
     t0 = time.time()
     time.sleep(8)
     info1 = wait_for_restart(a.host, t0, a.timeout)
@@ -1722,6 +1747,11 @@ def _cmd_flash(a, access):
     if a.cfg_migration and (info1.get("ver") != "16.0.1" or info1.get("release") != info0.get("release")):
         sys.exit("firmware does not match the reviewed 16.0.1 migration; stop")
     time.sleep(5)  # first boot after a flash rewrites cfg.json; read it after that settles
+    if gamma_before and info1.get("gamma") == SOURCE_GAMMA:
+        post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+        expected_cfg = _merged(expected_cfg, {"light": {"gc": gamma_before}})
+        print(f"light.gc: back to {json.dumps(gamma_before)}: the lamp runs vid {info1.get('vid')} with the gamma on "
+              "the source, not the image uploaded")
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")

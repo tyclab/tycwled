@@ -555,6 +555,80 @@ class GammaPlacement(unittest.TestCase):
         self.assertEqual(str(stop.exception), "uploaded")
         return [c for c in calls if c[0] == "post"], reads["cfg"]
 
+    def run_flash(self, upload, lock=False, access=None):
+        """A whole flash of an image without source gamma onto a GLORB at gc 2.8 that runs one with it. `upload`
+        decides what the lamp runs afterwards: ("source" or "output", curl's exit). Returns the exit message, the
+        lamp's last gc and image, and what was printed."""
+        lamp = {"image": "source", "gc": {"bri": 1, "col": 2.8, "val": 2.8}, "uptime": 600}
+
+        def info():
+            return self.GLORB | {"vid": 2611300 if lamp["image"] == "source" else 2611211, "uptime": lamp["uptime"]} | \
+                ({"gamma": "source-0.14.4"} if lamp["image"] == "source" else {})
+
+        def get(host, path):
+            return {"/json/info": info(), "/json/cfg": {"light": {"gc": copy.deepcopy(lamp["gc"])}, "ota": {"lock": lock}},
+                    "/json/state": {"seg": [], "on": True, "bri": 45}}[path]
+
+        def post(host, path, body):
+            if path == "/json/cfg":
+                lamp["gc"] = copy.deepcopy(body["light"]["gc"])
+
+        def run(cmd, **kw):
+            lamp["image"], code = upload
+            lamp["uptime"] = 5
+            return SimpleNamespace(returncode=code, stdout="Update successful!" if code == 0 else "", stderr="")
+
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as snap:
+            firmware = os.path.join(snap, "firmware.bin")
+            with open(firmware, "wb") as f:
+                f.write(image("ESP32-S3_8MB_qspi"))
+            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
+            with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
+                    patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
+                    patch.object(wledlab.time, "sleep"), patch.object(wledlab, "wait_for_restart", side_effect=lambda *x: info()), \
+                    contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    wledlab._cmd_flash(args, access)
+                    message = None
+                except (SystemExit, RuntimeError) as stop:
+                    message = str(stop)
+        return message, lamp, printed.getvalue()
+
+    def test_a_failed_upload_puts_the_gamma_back_only_on_the_image_that_keeps_it_on_the_source(self):
+        message, lamp, _ = self.run_flash(("source", 28))  # refused: the old image runs on
+        self.assertEqual((lamp["image"], lamp["gc"]["col"]), ("source", 2.8))
+        self.assertIn("its colour gamma is back", message)
+        message, lamp, _ = self.run_flash(("output", 28))  # curl timed out, but the lamp took the image
+        self.assertEqual((lamp["image"], lamp["gc"]["col"]), ("output", 1))
+        self.assertIn("runs vid 2611211 without the gamma on the source, so its colour gamma stays 1", message)
+
+    def test_a_refusal_before_the_upload_leaves_the_gamma_as_it_was(self):
+        message, lamp, _ = self.run_flash(("output", 0), lock=True)
+        self.assertEqual(message, "REFUSED: OTA is locked; supply --credentials-file")
+        self.assertEqual(lamp["gc"]["col"], 2.8)
+
+    def test_a_failure_to_unlock_ota_puts_the_gamma_back(self):
+        class Access:
+            def unlock_ota(self, ota):
+                raise RuntimeError("no answer")
+
+        message, lamp, _ = self.run_flash(("output", 0), lock=True, access=Access())
+        self.assertEqual(message, "no answer")
+        self.assertEqual((lamp["image"], lamp["gc"]["col"]), ("source", 2.8))
+
+    def test_a_lamp_back_on_the_old_image_gets_its_gamma_back_and_says_so(self):
+        message, lamp, printed = self.run_flash(("source", 0))  # accepted, but the old partition booted
+        self.assertIsNone(message, printed)
+        self.assertEqual(lamp["gc"]["col"], 2.8)
+        self.assertIn("light.gc: back to", printed)
+        self.assertIn("cfg: unchanged", printed)
+        message, lamp, printed = self.run_flash(("output", 0))  # the image went on: gc 1 stays
+        self.assertIsNone(message, printed)
+        self.assertEqual(lamp["gc"]["col"], 1)
+        self.assertNotIn("back to", printed)
+
     def test_an_image_without_source_gamma_gets_a_lamp_whose_colour_gamma_is_1(self):
         # A rollback to an older fleet_glorb or a stock image on a GLORB that runs the factory's gamma on the source
         posts, cfg = self.preflight(self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 2.8, "val": 2.8}, False)
