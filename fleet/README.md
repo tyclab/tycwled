@@ -33,6 +33,71 @@ the fleet's pinned release includes its fix.
 `adffde4b8bf03f8a506ab0477a42b977215c3a34`. Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
 
+[`patches/image-heap-floor.patch`](patches/image-heap-floor.patch) and
+[`patches/image-file-buffer.patch`](patches/image-file-buffer.patch) are named after what they fix; no
+upstream issue covers it. The Image effect's GIF decoder (23,988 bytes on the ESP32) and open file (about
+5 kB, 1.5 kB with the buffer patch) sit in the internal heap outside WLED's rule of keeping 15 kB
+(`MIN_HEAP_SIZE`) of contiguous heap free; a GIF look left about 29 kB less than other looks on every lamp
+that plays one, the lamp switched off included. On TycDodecaLinks at 18:52 UTC on 2026-11-29, while Home
+Assistant reached none of the Wi-Fi lamps for about 25 s, something else took 45,580 of the 52,852 bytes
+left beside the squid GIF (largest free block 1,460 bytes); WLED's heap guard switched the segment to Solid
+(syslog error code 8), black in the squid look, until Home Assistant sent the look again. The buffer patch
+keeps the file's stdio buffer at LittleFS's 512-byte cache instead of 4096 bytes. The floor patch gives the
+decoder and the file back, and loads a GIF only where the load leaves 15 kB free:
+
+- **Playing:** every 200 ms a draw reads the largest free block; under 15 kB it gives both back. The lamp
+  shows the frame it showed last, still; brightness, opacity and on/off act on it as on any frame.
+- **Not drawn for 2 s** (switched off after its fade, live data without override, a frozen segment):
+  `WLED::loop()` reads the largest free block every 200 ms instead and gives both back only under 15 kB.
+  With room the GIF stays loaded and plays on at once when it is drawn again. Under ESP-IDF 4.4's TLSF a
+  freed decoder block takes the next decoder only if it merges with at least 572 bytes free beside it (the
+  24,000-byte request rounds up to the class from 24,576 bytes), and long-lived blocks that arrive while the
+  lamp is off fill such a block first; a GIF given back whenever it was not drawn could then stay a still
+  frame after switching on where WLED without the patches plays on. Off shows dark, live data the stream,
+  frozen the frozen frame. While draws ask for the GIF, `WLED::loop()` leaves the check to them: its check
+  shares the 200 ms clock with a draw's retry of a refused load and runs several times per frame, so it
+  would keep moving that retry and leave a given-back GIF still for seconds after room returns (1.5 to 3.4
+  s in the model). A frame time above 2 s (a usermod's; WLED's longest is 1 s at fps 1) only moves
+  the check from the draw to `WLED::loop()`. Nothing is given back while another task has the strip
+  suspended (a segment change from the web server), and of two `endImagePlayback()` calls at once (the
+  release and the web server's `~Segment`, `setGeometry()` or `resetSegments()`) only one frees.
+- **Loading** (a new GIF look, switched on again, live data ended, unfrozen, room again after a release):
+  the load's blocks are tried first with an allocation that fails softly (`new` would abort the lamp: the
+  build has no C++ exceptions): the decoder and 1,648 bytes for the file. The file's five blocks and FILE
+  lock take 1,536 bytes with their heap overhead (16 bytes each) for the longest segment name; 128 more
+  cover TLSF remainders too small to split and LittleFS's growing descriptor cache; the probe asks for 16
+  bytes less, as its one block carries that overhead itself. The GIF loads only if the
+  largest free block is then still 15 kB or more, and starts at its first frame. Otherwise it is tried
+  again every 200 ms without opening the file, and the segment keeps its pixels: the last frame of a GIF it
+  showed before, black after a change of effect (WLED clears a segment then).
+- A change to another effect runs that effect as usual. A squeeze that keeps the largest block under the
+  guard's 14 kB for three 5 s checks even with the GIF given back still ends in Solid.
+- **PSRAM** (the GLORBs, ESP32-S3): `malloc()` and `new` put blocks above 4 kB in PSRAM there
+  (`CONFIG_SPIRAM_USE_MALLOC`), the decoder too, outside the internal heap the floor reads. The probe tries
+  the decoder where `new` will put it and the file's blocks in internal RAM, and a decoder in PSRAM is
+  never given back: that would free nothing the floor reads and only restart the GIF. The GLORBs' largest
+  internal block stayed above about 82 kB for 7 days, so this keeps the rule right rather than fixing a
+  failure seen. Without PSRAM (the classic ESP32s) the decoder lies in internal RAM and nothing changes.
+
+The curtain plays its GIFs with a largest free block of 23,540 bytes (19,444 at its heap-low lines), so its
+loads leave the floor free and stay allowed, also at the low: the decoder lands in a block other than the
+largest, and the file's reserve takes 1.7 kB of it (a reserve of 5 kB refused them there).
+[`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after the release
+build, in a heap model with fragments under two allocators (ESP-IDF 4.4's TLSF as the lamps run it, and
+best fit): the theme cycle, heap squeezes while playing (also two in a row, and one to just under the
+floor), switched off, live and frozen, long-lived blocks arriving while it is off with room, a GIF step at
+the curtain's heap low, one free block swept in 8-byte steps across what a load needs (40,000 to 42,000
+bytes), an effect change ending a given-back GIF, a squeeze that ends while `WLED::loop()` passes every 2 or
+3 ms between frames (elsewhere it passes once a frame), another task suspending the strip for 3 s and ending
+the image while the idle check frees it, the logged collapse and the reversed patches (which reproduce the
+collapse). A third model adds a PSRAM pool for an ESP32-S3, with `malloc()`'s two tries and PSRAM first for
+`MALLOC_CAP_DEFAULT`: a GIF look short of internal heap for the decoder, then the internal heap just under
+the floor while it plays and while it is off. 27 planted faults are each caught (24 in both classic models,
+3 with PSRAM), among them file reserves 256 and 640 bytes short. The model is one pool: on a lamp
+`heap_caps_malloc()` tries the heap of each internal RAM region in turn and finds a fit only within one, so
+where a block lands among the regions can differ from the model. The Exoy and cube images apply these
+patches too.
+
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,
 [WLED #4658](https://github.com/wled/WLED/pull/4658)) `Segment::resetIfRequired()` blanks the
