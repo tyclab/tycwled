@@ -1,8 +1,8 @@
 """The GLORB build runs WLED 0.14.4's engine around the effects, as the factory firmware does.
 
 The patches' own code is compiled on the host against 0.14.4's arithmetic: NeoPixelBusLg 2.7.5's dimming and
-0.14.4's current limit and its gamma table. fleet/check_glorb_engine.py runs the same checks, the frame gate and the
-whole bus path on the configured firmware source after the CI build.
+0.14.4's current limit, its gamma table and beat88 on strip.now. fleet/check_glorb_engine.py runs the same checks, the
+frame gate and the whole bus path on the configured firmware source after the CI build.
 """
 import json
 import re
@@ -52,6 +52,10 @@ class Helpers(unittest.TestCase):
         source = f"#define WLED_GAMMA_AT_SOURCE {gamma}\n" + engine.function(new_side("glorb-source-gamma.patch"),
                                                                              "gammaAtSource32")
         engine.compile_and_run(engine.COLOUR + source + engine.GAMMA_DRIVER)
+
+    def test_beat88_follows_strip_now(self):
+        source = engine.function(new_side("beat88-strip-now.patch"), "beat88")
+        engine.compile_and_run(engine.COLOUR + engine.BEAT_PRELUDE + source + engine.BEAT_DRIVER)
 
 
 class Configuration(unittest.TestCase):

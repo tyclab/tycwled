@@ -5,7 +5,8 @@ Runs the configured firmware code (fleet_glorb's compile database: patched, with
 - output stage: every byte BusDigital hands to NeoPixelBus is NeoPixelBusLg 2.7.5's (v * (bri + 1)) >> 8 of the colour
   before brightness (RgbColor.h:254-257, NeoPixelBusLg.h:67-71), with 0.14.4's current limit
   (FX_fcn.cpp:1263-1325), and WS2812FX::show() is the only writer of the bus;
-- gamma: segment colours and palettes 2-5 take 0.14.4's table (colors.cpp:362-366, FX_fcn.cpp:238-251,1189).
+- gamma: segment colours and palettes 2-5 take 0.14.4's table (colors.cpp:362-366, FX_fcn.cpp:238-251,1189);
+- beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer().
 """
 
 import argparse
@@ -210,6 +211,31 @@ int main() {
 }
 """
 
+BEAT_PRELUDE = r"""
+struct Strip { unsigned long now; } strip;
+unsigned long fakeMillis;
+unsigned long millis() { return fakeMillis; }
+"""
+
+BEAT_DRIVER = r"""
+int main() {
+  // follows strip.now: with millis() elsewhere the result must not move
+  for (uint32_t t : {0u, 1u, 999u, 65535u, 123456789u, 4294967295u}) {
+    for (uint32_t bpm : {1u, 256u, 30720u, 65535u}) {
+      strip.now = t;
+      fakeMillis = t + 777;
+      const uint16_t a = beat88(bpm, 0);
+      fakeMillis = t - 4242;
+      if (beat88(bpm, 0) != a) FAIL("beat88 reads millis(), not strip.now\n");
+      if (a != uint16_t(((t - 0) * bpm * 280) >> 16)) FAIL("beat88(%u) at %u: %u\n", bpm, t, a);
+      strip.now = t + 100;
+      if (beat88(bpm, 100) != a) FAIL("beat88 timebase argument\n");
+    }
+  }
+  std::puts("beat88 follows strip.now");
+}
+"""
+
 GATE_DRIVER = r"""
 unsigned long fakeMillisValue;
 unsigned long millis() { return fakeMillisValue; }
@@ -287,6 +313,7 @@ def only_writer(database, fx_source, bus_source):
 def verify(database):
     fx = preprocess(database, "FX_fcn.cpp")
     bus = preprocess(database, "bus_manager.cpp")
+    util = preprocess(database, "util.cpp")
     for fps, loop in ((42, 50), (42, 280), (42, 450), (42, 900), (41, 280), (60, 280)):
         compile_and_run(COLOUR + GATE_DRIVER.replace("%(gate)s", gate(fx)), str(fps), str(loop))
     helpers = function(bus, "dimLikeWLED014") + "\n" + function(bus, "limitBriLikeWLED014")
@@ -303,6 +330,7 @@ def verify(database):
     if palette.count("paletteColor(") != 9 or "gammaAtSource32(colors[i])" not in palette:
         raise ValueError("palettes 2-5 do not take the gamma on the segment colours")
     print("segment colours and palettes 2-5 carry 0.14.4's gamma", flush=True)
+    compile_and_run(COLOUR + BEAT_PRELUDE + function(util, "beat88") + BEAT_DRIVER)
 
 
 if __name__ == "__main__":

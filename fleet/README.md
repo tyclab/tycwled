@@ -43,6 +43,13 @@ segment is unfrozen and clears the pixel buffer a resize allocates. On the black
 the spare, stock build 2610050 lit 0 of 120 pixels after such a request, the patched build 2611092
 all 120.
 
+[`patches/beat88-strip-now.patch`](patches/beat88-strip-now.patch) makes `beat88()` (and `beat16`,
+`beat8` and the `beatsin` functions on it) read `strip.now`, the effect clock, as WLED 0.14 did through
+FastLED's `get_millisecond_timer()`; WLED 16 reads `millis()`, so neither WLED sync nor a JSON `tb` moved
+stock effects such as Colorwaves, and two controllers on one preset differed by their boot times. Without
+sync the phase now restarts when the lamp is switched on from off (WLED resets `strip.now` then, as 0.14
+did), and every call in one frame reads that frame's time. The Exoy and cube images apply it too.
+
 The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
 (`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
 

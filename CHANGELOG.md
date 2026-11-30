@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   (`cfg-overrides.json`; both lamps read 0). `fleet/check_glorb_engine.py` runs the configured firmware
   code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of 4.0 s. None of this is
   measured on a lamp yet.
+- `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and
+  the Exoy and cube images: WLED sync and a JSON `tb` now move stock effects such as Colorwaves, and
+  without sync their phase restarts when the lamp is switched on from off.
 
 - The GLORBs' arm waves run at half speed with the colour turning round the ball, and the two balls
   turn it opposite ways (operator, 2026-11-25, with the frames streamed to the lamps: "window sided
