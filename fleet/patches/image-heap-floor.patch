@@ -11,7 +11,7 @@ index 6201a19..dcc3c69 100644
  
  //improv.cpp
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..fb764b7 100644
+index d74afc6..d94c2bb 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
 @@ -3,6 +3,7 @@
@@ -116,9 +116,9 @@ index d74afc6..fb764b7 100644
 +// decoder only if it merges with free space beside it (good fit rounds the request up to the next 1,024-byte class).
 +// WLED::loop() calls this outside service(), where another task's suspend()/waitForIt() does not hold it off: it waits
 +// while the strip is suspended, and of two endImagePlayback() calls at once (the other from ~Segment, setGeometry() or
-+// resetSegments()) one frees. While draws ask for the image the draw checks instead. Either way it is given back until a
-+// draw finds room: without IMAGE_IDLE_MS fleet/check_image_heap.py sees only its 200 ms checks shift by a frame, so no
-+// check there holds IMAGE_IDLE_MS.
++// resetSegments()) one frees. While draws ask for the image the draw checks instead: this check shares the 200 ms clock
++// with the draw's retry of a refused load, and WLED::loop() runs several passes per frame, so checking here too would
++// keep moving that retry and leave a given-back GIF still for seconds after room returns.
 +void releaseIdleImage() {
 +  if (strip.isSuspended()) return;
 +  if (!activeSeg || millis() - lastImageDraw <= IMAGE_IDLE_MS || millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return;

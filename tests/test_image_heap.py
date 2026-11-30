@@ -6,7 +6,8 @@ guard purge, a lost effect and an abort as failures, and the release runs it. Gi
 database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
 after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off (squeezed, and
 with room in both heap models), the curtain at its heap low, one free block too small for the file beside the decoder
-and the floor (both heap models) and a PSRAM board's GIF on that source and on planted faults.
+and the floor (both heap models), a squeeze ending while WLED::loop() passes several times per frame and a PSRAM
+board's GIF on that source and on planted faults.
 """
 import os
 import shutil
@@ -134,6 +135,13 @@ class ConfiguredSource(unittest.TestCase):
             broken = heap.planted(self.source, "probe-no-file-reserve")
             band = heap.variant(self.paths, broken, self.work / f"no-reserve-{model}", ("band",), model)["band"]["band"]
             self.assertGreater(band["decoder_allocs"], 10, model)  # given back and loaded again every 200 ms
+
+    def test_with_loop_passes_between_frames_a_given_back_gif_loads_at_its_first_retry(self):
+        retry = heap.variant(self.paths, self.source, self.work / "retry", ("retry",))["retry"]["retry"]
+        self.assertTrue(0 <= retry["reload_ms"] <= 250, retry)
+        broken = heap.planted(self.source, "no-draw-stamp")  # the loop's check keeps moving the draw's retry
+        retry = heap.variant(self.paths, broken, self.work / "no-draw-stamp", ("retry",))["retry"]["retry"]
+        self.assertGreater(retry["reload_ms"], 1000, retry)
 
     def test_on_psram_the_decoder_loads_short_of_internal_heap_and_is_never_given_back(self):
         verdicts = heap.psram_checks(heap.variant(self.paths, self.source, self.work / "psram", model=heap.PSRAM))

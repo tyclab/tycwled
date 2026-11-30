@@ -394,15 +394,16 @@ static uint32_t pixelHash() {
 
 void releaseIdleImage() __attribute__((weak));  // image-heap-floor.patch, called by WLED::loop()
 static bool g_realtime = false;                 // live data without override: WLED::loop() runs no service()
-static void tick() {  // one 25 ms pass of WLED::loop(): service() unless off or live, the idle release, the heap guard
-  g_ms += 25;
+static unsigned long g_pass = 25;  // ms per pass of WLED::loop(): one a frame unless a scenario sets it
+static void tick() {  // one pass of WLED::loop(): service() unless off or live, the idle release, the heap guard
+  g_ms += g_pass;
   if ((g_on || g_ms < g_fadeUntil) && !g_realtime) strip.service();
   if (releaseIdleImage) releaseIdleImage();
   heapGuard();
   g_minLargest = std::min(g_minLargest, modelLargest());
   g_minFree = std::min(g_minFree, modelFree());
 }
-static void run(unsigned long ms) { for (unsigned long t = 0; t < ms; t += 25) tick(); }
+static void run(unsigned long ms) { for (unsigned long t = 0; t < ms; t += g_pass) tick(); }
 
 struct Look {  // one segment object of a JSON body, the fields HA's squid_lamps / the lamp's presets 6 and 7 set
   const char *name; uint8_t fx, sx, ix, pal, m12; uint32_t col0;
@@ -620,7 +621,7 @@ static void unsqueeze() { for (void *p : g_stall) { free(p); run(62); } g_stall.
 static unsigned framesIn(unsigned ms) {
   unsigned n = 0;
   uint32_t h = pixelHash();
-  for (unsigned t = 0; t < ms; t += 25) { tick(); uint32_t k = pixelHash(); if (k != h) { n++; h = k; } }
+  for (unsigned t = 0; t < ms; t += g_pass) { tick(); uint32_t k = pixelHash(); if (k != h) { n++; h = k; } }
   return n;
 }
 static void report(const char *name, std::initializer_list<std::pair<const char *, long>> values) {
@@ -980,6 +981,27 @@ static void scenarioPsram() {
   unsqueeze();
 }
 
+// On the lamp WLED::loop() runs several passes per frame, here one every 2 ms between the Exoys' 25 ms frames (fps 40).
+// The GIF is given back in a 45,580-byte squeeze, refused loads follow every 200 ms, then the squeeze ends at once: the
+// next retry loads it, unless the loop's floor check, sharing the 200 ms clock, keeps moving that retry.
+static void scenarioRetry() {
+  g_pass = 2;
+  applyLook(kSquid, -1, 0);
+  run(10000);
+  squeezeBy(45580);
+  run(3000);
+  const long liveHeld = g_gifLive;
+  for (void *p : g_stall) free(p);
+  g_stall.clear(); g_stallBytes = 0;
+  const unsigned long t0 = g_ms;
+  const long a0 = g_gifAllocs;
+  while (g_gifAllocs == a0 && g_ms - t0 < 10000) tick();
+  const long reload = g_gifAllocs > a0 ? (long)(g_ms - t0) : -1;
+  const unsigned frames = framesIn(2000);
+  report("retry", {{"decoder_live_held", liveHeld}, {"reload_ms", reload}, {"frames_after", frames},
+                   {"purges", g_guardPurges}});
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) { fprintf(stderr, "usage: harness <gif> <presets.json> <scenario> [second gif]\n"); return 2; }
   auto load = [](const char *src, const char *as) {
@@ -1024,6 +1046,7 @@ int main(int argc, char **argv) {
   } else if (sc == "nearfloor") { scenarioNearFloor();
   } else if (sc == "endwaiting") { scenarioEndWaiting();
   } else if (sc == "psram") { scenarioPsram();
+  } else if (sc == "retry") { scenarioRetry();
   } else if (sc == "swap") {
     SwapReport r = scenarioSwap();
     g_json << "\n  ],\n  \"swap\":{\"decoder_allocs\":" << r.allocs << ",\"largest_before\":" << r.largestBefore

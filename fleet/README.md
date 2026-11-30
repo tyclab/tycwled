@@ -54,7 +54,10 @@ decoder and the file back, and loads a GIF only where the load leaves 15 kB free
   24,000-byte request rounds up to the class from 24,576 bytes), and long-lived blocks that arrive while the
   lamp is off fill such a block first; a GIF given back whenever it was not drawn could then stay a still
   frame after switching on where WLED without the patches plays on. Off shows dark, live data the stream,
-  frozen the frozen frame. A frame time above 2 s (a usermod's; WLED's longest is 1 s at fps 1) only moves
+  frozen the frozen frame. While draws ask for the GIF, `WLED::loop()` leaves the check to them: its check
+  shares the 200 ms clock with a draw's retry of a refused load and runs several times per frame, so it
+  would keep moving that retry and leave a given-back GIF still for seconds after room returns (1.5 to 3.4
+  s in the model). A frame time above 2 s (a usermod's; WLED's longest is 1 s at fps 1) only moves
   the check from the draw to `WLED::loop()`. Nothing is given back while another task has the strip
   suspended (a segment change from the web server), and of two `endImagePlayback()` calls at once (the
   release and the web server's `~Segment`, `setGeometry()` or `resetSegments()`) only one frees.
@@ -84,11 +87,12 @@ build, in a heap model with fragments under two allocators (ESP-IDF 4.4's TLSF a
 best fit): the theme cycle, heap squeezes while playing (also two in a row, and one to just under the
 floor), switched off, live and frozen, long-lived blocks arriving while it is off with room, a GIF step at
 the curtain's heap low, one free block with room for the decoder and the floor but not the file, an effect
-change ending a given-back GIF, another task suspending the strip for 3 s and ending the image while the
+change ending a given-back GIF, a squeeze that ends while `WLED::loop()` passes every 2 ms between frames
+(elsewhere it passes once a frame), another task suspending the strip for 3 s and ending the image while the
 idle check frees it, the logged collapse and the reversed patches (which reproduce the collapse). A third
 model adds a PSRAM pool for an ESP32-S3: a GIF look short of internal heap for the decoder, then the
-internal heap just under the floor while it plays and while it is off. 23 planted faults are each caught
-(20 in both classic models, 3 with PSRAM). The model is one pool: on a lamp `heap_caps_malloc()` tries the
+internal heap just under the floor while it plays and while it is off. 25 planted faults are each caught
+(22 in both classic models, 3 with PSRAM). The model is one pool: on a lamp `heap_caps_malloc()` tries the
 heap of each internal RAM region in turn and finds a fit only within one, so where a block lands among the
 regions can differ from the model. The Exoy and cube images apply these patches too.
 

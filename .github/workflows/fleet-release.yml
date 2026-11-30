@@ -114,7 +114,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       # One classic-ESP32 leg is enough: every env compiles the same image_loader.cpp, and the check models that chip's
-      # heap, and an ESP32-S3's with PSRAM. It runs the reversed patches and 23 planted faults too (check_image_heap.py).
+      # heap, and an ESP32-S3's with PSRAM. It runs the reversed patches and 25 planted faults too (check_image_heap.py).
       - name: Check the Image effect's heap floor on the configured source
         if: matrix.env == 'fleet_esp32'
         run: |

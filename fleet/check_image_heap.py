@@ -6,8 +6,9 @@ WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through H
 times; heap squeezes while the GIF plays (also two in a row, and one to just under the floor), while the lamp is off,
 during live data and with the segment frozen; long-lived blocks arriving while it is off with room; the logged collapse
 of 2026-11-29; a GIF look short of the heap, and one with room for the decoder and the floor but not the file; a new
-GIF while given back; a nameless segment under the floor; an effect change ending a given-back image; loads into a
-second block, into a given-back decoder's block and at the curtain's heap low; another task suspending the strip for
+GIF while given back; a nameless segment under the floor; an effect change ending a given-back image; the squeeze
+ending with WLED::loop() passing every 2 ms between frames, as it runs several passes per frame on the lamp; loads into
+a second block, into a given-back decoder's block and at the curtain's heap low; another task suspending the strip for
 3 s, and ending the image while the idle check frees it; and segment moves (also under ASan/UBSan). The heap is a
 model of a classic ESP32's internal heap, free regions with coalescing (fleet/image_heap/harness.cpp), run with two
 allocators: ESP-IDF 4.4's TLSF as the lamps run it, and best fit. A third model, TLSF with PSRAM, is an ESP32-S3 like
@@ -16,8 +17,8 @@ internal heap just under the floor while it plays and while it is off.
 
 In each classic model the image patches are then reversed on a copy, which must reproduce the collapse (heap guard
 purge, the look left on Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze
-while off and the abort of a failing decoder allocation. Twenty-three faults are planted in the configured
-image_loader.cpp, each of which must fail a check: twenty in both classic models, three in the PSRAM model.
+while off and the abort of a failing decoder allocation. Twenty-five faults are planted in the configured
+image_loader.cpp, each of which must fail a check: twenty-two in both classic models, three in the PSRAM model.
 """
 
 import argparse
@@ -41,7 +42,7 @@ PSRAM = "TLSF with PSRAM"  # an ESP32-S3 whose malloc() puts blocks above 4 kB i
 FLAGS = {**MODELS, PSRAM: ["-DHEAP_TLSF", "-DHEAP_PSRAM"]}
 SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
              "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend",
-             "offband", "band", "nearfloor", "endwaiting")
+             "offband", "band", "nearfloor", "endwaiting", "retry")
 PSRAM_SCENARIOS = ("psram",)
 
 FX_FCN = [
@@ -105,6 +106,8 @@ FAULTS = {
                           "MIN_HEAP_SIZE + sizeof(AnimatedGIF) + IMAGE_FILE_RESERVE) return false;\n"),
     "end-keeps-waiting": ("  gifDecodeFailed = false;\n  imageWaiting = false;\n  activeSeg = nullptr;",
                           "  gifDecodeFailed = false;\n  activeSeg = nullptr;"),
+    "no-draw-stamp": ("  lastImageDraw = millis();\n", ""),
+    "idle-no-idle-time": ("millis() - lastImageDraw <= IMAGE_IDLE_MS || ", ""),
     "floor-at-guard": ("if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage();",
                        "if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE - 1024) { releaseImage();"),
     # judged in the PSRAM model: without PSRAM each of these runs as the configured source does
@@ -288,6 +291,9 @@ def checks(results, fixed, reference_squid=None):
                 get("endwaiting", "decoder_live_waiting") == 0 and get("endwaiting", "refused_load") == 1
                 and get("endwaiting", "decoder_allocs_first_draw") == 1 and get("endwaiting", "frames_after", 0) > 0
                 and get("endwaiting", "mode_after") == FX_IMAGE,
+            "loop passes every 2 ms between frames: a given-back GIF loads at its first retry once room returns":
+                get("retry", "decoder_live_held") == 0 and 0 <= get("retry", "reload_ms", -1) <= 250
+                and get("retry", "frames_after", 0) > 0 and get("retry", "purges") == 0,
         })
         if reference_squid is not None:
             decoder = r["cycle"].get("sizeof_AnimatedGIF_host", 0)
