@@ -11,6 +11,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The GLORB build runs WLED 0.14.4's transitions (`fleet/patches/glorb-transition.patch`, only in `fleet_glorb`):
+  the brightness ramp, `light.tr.mode`/`fx`/`pal` as 0.14.4 reads and writes them, the first change of a transition
+  storing the segment, the old effect with its own state over the same LEDs, every write at the segment's opacity
+  (per-LED JSON and realtime data on the main segment too), the LEDs kept across an effect change and 0.14.4's
+  `beginStrip()`. `/json/info` reports `"transition": "transitions-0.14.4"`, and `flash` expects the three cfg keys
+  to come with that image and go with it. `fleet/check_glorb_transition.py` runs the code against 0.14.4. The
+  factory's boot frames are not yet recorded against the port (`fleet/README.md`).
 - The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
   only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
   as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all

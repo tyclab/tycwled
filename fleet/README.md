@@ -73,15 +73,16 @@ change asks for a frame only when segment 0's next 0.14.4 frame is more than 22 
 after a Solid frame outside a transition, else the frame time, which every factory effect returns). The boot is 0.14.4's
 `beginStrip()` with WLED 16's bus and relay start: the transition as the cfg sets it, `applyPreset()` queues the boot
 preset for the first loop pass, `colorUpdated()` applies 0.14.4's `col[]` (255, 160, 0) and starts the transitions; the
-fork's default colour is blue (its `Segment` constructor stores 255, as read from image ba2decaa). Not as 0.14.4: WLED 16
+fork's default colour is blue (`DEFAULT_COLOR` 0x0000FF: its `Segment` constructor stores 255 by the first port's
+reading of image ba2decaa, not re-checked). Not as 0.14.4: WLED 16
 renders every segment every frame (0.14.4 leaves a Solid segment alone for 350 ms), an Image effect that is the old
 effect of a transition draws at its ticks only, and the Image frame the transition keeps holds the opacity it was drawn
 with. A flash onto this image adds `light.tr.mode`, `fx` and `pal` to cfg.json (`/json/info` `"transition"` reports
 `transitions-0.14.4`); `wledlab.py flash` expects them there, and gone after a flash to an image without them.
 
 Open: the factory's boot and its preset-to-preset transitions are not recorded against the port. The factory's first
-frames after power-on (the S-continuous references of 2026-11-30, brightness 45 and 255) show the boot preset's segment
-at progress 0, which stock 0.14.4 does not obviously produce: its `colorUpdated()` starts a colour transition from the
+frames after power-on (the S-continuous references of 2026-11-30, brightness 45 and 255) show, by the first port's
+reading, the boot preset's segment at progress 0, which stock 0.14.4 does not obviously produce: its `colorUpdated()` starts a colour transition from the
 constructor's colour before the queued preset applies. Ending every transition after the boot or taking the segment's
 values first (`setValuesFromMainSeg()`) fit those frames as well, and the image has not shown either; the port runs stock
 0.14.4 until a bench recording settles the cause:
