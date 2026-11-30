@@ -52,6 +52,20 @@ did), and every call in one frame reads that frame's time. The Exoy and cube ima
 
 The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
 (`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
+[`patches/glorb-transition.patch`](patches/glorb-transition.patch) (`WLED_TRANSITION_0_14`) runs WLED 0.14.4's
+transitions and boot; the factory image's `beginStrip`, `stateUpdated`, `handleTransitions` and `Segment::startTransition`
+are stock 0.14.4 (checked in image ba2decaa). The global brightness follows the float share of the transition time,
+refreshed once it grows by 0.004, and every state update restarts it from its current value. A segment stores its state
+at the first change of a transition only (with `light.tr.fx` its effect and data; `light.tr.pal` decides whether palettes
+blend, both read from cfg). Colours blend with 0.14.4's 16-bit weights, so a colour blended with itself loses one step:
+every preset recall, also of the same preset, lowers the segment colours by one for 700 ms. The old effect runs after the
+new one into the same buffer, blended over it by the remaining progress, with the new segment's colours and palette and
+its call counter held; the opacity applies at every write. At boot a lamp that boots on shows no black frame; the fork's
+default colour is blue (its `Segment` constructor stores 255); the boot preset meets a segment in no transition, as the
+factory's first frame shows (the boot segment at progress 0, byte for byte at brightness 45 and 255; why the stock code
+would differ is not found); the brightness fade started in `beginStrip` continues. Those first frames depend on
+`millis()` and on the time from `beginStrip` to the first loop pass (576.5 to 579.2 ms on the factory, from its first
+frame), which the factory recordings do not carry.
 [`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
 (render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
 serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.

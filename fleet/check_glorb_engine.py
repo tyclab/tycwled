@@ -299,10 +299,20 @@ struct Segment {
   static uint32_t _currentColors[3]; static CRGBPalette16 _currentPalette, _randomPalette;
   void setDrawDimensions() {}
   bool isInTransition() const { return trans; }
+  unsigned mockProg = 0xFFFF; static bool paletteFade014;  // the transition patch reads progress() itself
+  uint16_t progress() const { return trans ? mockProg : 0xFFFFu; }
   void loadPalette(CRGBPalette16 &targetPalette, uint8_t pal);
   void beginDraw(uint16_t prog);
 };
 uint32_t Segment::_currentColors[3];
+bool Segment::paletteFade014 = false;
+// WLED 0.14.4 colors.cpp color_blend(c1, c2, blend, b16 = true): what a transition blends with (glorb-transition.patch)
+uint32_t blend014ref(uint32_t a, uint32_t b, unsigned p) {
+  if (p == 0) return a;
+  if (p == 0xFFFF) return b;
+  return RGBW32((R(b) * p + R(a) * (0xFFFFu - p)) >> 16, (G(b) * p + G(a) * (0xFFFFu - p)) >> 16,
+                (B(b) * p + B(a) * (0xFFFFu - p)) >> 16, (W(b) * p + W(a) * (0xFFFFu - p)) >> 16);
+}
 CRGBPalette16 Segment::_currentPalette, Segment::_randomPalette;
 """
 
@@ -322,9 +332,10 @@ int main() {
     for (int i = 0; i < 3; i++) same("segment colour", Segment::_currentColors[i], g014(now[i]));
     seg.trans = true;  // a colour transition: the blend first, then the gamma, once
     for (unsigned prog : {0u, 1u, 0x4000u, 0x8000u, 0xC000u, 0xFFFEu}) {
+      seg.mockProg = prog;
       seg.beginDraw(prog);
       for (int i = 0; i < 3; i++) same("segment colour in a transition", Segment::_currentColors[i],
-                                       g014(color_blend16(before[i], now[i], prog)));
+                                       g014(blend014ref(before[i], now[i], prog)));
     }
     seg.trans = false;
     // every entry of palettes 2-5 against the gamma of the segment colour it comes from (FX_fcn.cpp loadPalette)
@@ -463,7 +474,8 @@ def gamma_program(fx, col, js, udp):
     per_led = between(js, "uint32_t c = (uint32_t((byte(rgbw[3]) << 24)", "while (iStart < iStop)")
     return "\n".join([
         COLOUR, GAMMA_PRELUDE, klass, tables, function(col, "NeoGammaWLEDMethod::calcGammaTable"),
-        function(col, "NeoGammaWLEDMethod::Correct"), function(col, "color_blend"), blend16, SEGMENT_MOCK,
+        function(col, "NeoGammaWLEDMethod::Correct"), function(col, "color_blend"), function(col, "color_blend014"), blend16,
+        SEGMENT_MOCK,
         function(fx, "Segment::loadPalette"), function(fx, "Segment::beginDraw"),
         "bool outputGamma() {", between(show, "bool useGammaCorrection", "for (size_t i = 0; i < totalLen"),
         "return useGammaCorrection; }",
