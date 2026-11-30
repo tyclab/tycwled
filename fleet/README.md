@@ -542,9 +542,13 @@ Presets 1 to 7 are the remote's looks on every lamp. The curtain uses this order
 Squid Eyes stays available as preset 8 in WLED and Home Assistant. The old curtain presets 2
 and 3 were identical; their single remaining copy is 6. On the couch, the Moon, the GLORBs and
 the Exoys, slots 1–5 and 8 play the squid's arm waves with matching names and 6 shows the lamp's own
-look (on the Exoys Edge Twinklefox). On the Moon and the GLORBs 7 "TycStation" plays the lamp's
-`tycstation-<size>.gif` (since 2026-11-23); the couch and the Exoys keep their own look on 7 (DJ Light,
-Edge Colorwaves). The Exoys follow the rule since 2026-11-18 (operator: "fully integrate both into house
+look on the curtain's palette, Ocean (Moon Blurz, GLORBs Hiphotic, Exoys Edge Twinklefox). On the Moon
+and the GLORBs 7 "TycStation" plays the lamp's `tycstation-<size>.gif` (since 2026-11-23); the Exoys play
+Edge Colorwaves on the TycStation palette (ID 255). The couch's DJ Light on 6 and 7 takes its colours
+from the sound and no palette. Operator, 2026-11-30: "no living room light scenes all devices should
+match". Every GIF plays at Image speed 96 and the couch's and the Exoys' looks on 6 and 7 at 0.8 of
+their earlier pace (operator, 2026-11-30: "slow down all animations ... all down 20%";
+`tests/test_presets.py` `Themes`). The Exoys follow the rule since 2026-11-18 (operator: "fully integrate both into house
 modes etc. also on remotes"): the looks that stood on their squid slots keep their names and fields in
 23 to 28 (Exoy both from 1, Edge Flow from 2, Edge Aurora from 3, Edge Pacifica from 4, Edge Plasma
 from 5, Edge Comets from 8), and the boot playlist 20 plays the same ten looks in the same order.
@@ -553,7 +557,7 @@ The GLORBs' installed presets are [`overlays/glorb-links-presets.json`](overlays
 and [`overlays/glorb-rechts-presets.json`](overlays/glorb-rechts-presets.json): the same presets, each
 naming its ball's arm-wave file (`tests/test_presets.py` keeps them equal otherwise).
 Every port look (`glorb/wled16-port/presets.json`, the factory's field for field) is preserved:
-original slots 1, 2, 3, 4, 5 and 7 live in 19, 6, 18, 15, 16 and 17 respectively. Anything that
+original slots 1, 2, 3, 4, 5 and 7 live in 19, 20, 18, 15, 16 and 17 respectively. Anything that
 is not a look (a boot layout, a test pattern) belongs above 7. The couch's boot layout is
 preset 250; in slot 2 it switched the strip off from the remote (2026-11-10).
 

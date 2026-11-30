@@ -36,6 +36,12 @@ FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/
          EXOY: (None, ("20", "21", "22", "30", "31", "250"))}
 
 
+# The Image effect's speed on every look: WLED 16.0.1 shows a GIF frame for its delay times (2 - speed / 128)
+# (image_loader.cpp), so 96 plays every GIF at 0.8 of its drawn pace (operator, 2026-11-30: "slow down all
+# animations ... all down 20%").
+IMAGE_SPEED = 96
+
+
 def effect_segments(preset):
     return [s for s in preset.get("seg", []) if s.get("stop") != 0]
 
@@ -122,7 +128,8 @@ class Buttons(unittest.TestCase):
         self.assertTrue(all(name.startswith("Squid ") for name in names.values()), names)
         # The segment hatyc packages/squid.yaml sends: every field WLED reports for a segment.
         image = {"grp": 1, "spc": 0, "of": 0, "on": True, "frz": False, "bri": 255, "cct": 127, "set": 0,
-                 "col": [[0, 0, 0], [0, 0, 0], [0, 0, 0]], "fx": 53, "sx": 128, "ix": 0, "pal": 0, "c1": 128, "c2": 128,
+                 "col": [[0, 0, 0], [0, 0, 0], [0, 0, 0]], "fx": 53, "sx": IMAGE_SPEED, "ix": 0, "pal": 0, "c1": 128,
+                 "c2": 128,
                  "c3": 16, "sel": True, "rev": False, "mi": False, "o1": False, "o2": False, "o3": False, "si": 0,
                  "m12": 0, "bm": 0}
         for path, (gif, stop, stop_y) in self.FOLLOWERS.items():
@@ -141,19 +148,55 @@ class Buttons(unittest.TestCase):
                 self.assertNotIn(53, [s.get("fx") for s in presets["7"]["seg"]], f"{path} preset 7 plays no GIF")
 
     def test_the_glorbs_keep_every_port_look_off_the_squid_buttons(self):
-        moved = {"1": "19", "2": "6", "3": "18", "4": "15", "5": "16", "7": "17"}
+        moved = {"1": "19", "2": "20", "3": "18", "4": "15", "5": "16", "7": "17"}
         for side in ("links", "rechts"):
             fleet = self.load(f"fleet/overlays/glorb-{side}-presets.json")
             for k, look in PORT.items():
                 self.assertEqual(fleet[moved.get(k, k)], {field: val for field, val in look.items() if field != "bri"}, f"{side}: port preset {k}")
             self.assertEqual(sorted(fleet, key=int),
-                             sorted(set(PORT) - set(moved) | set(moved.values()) | set("1234578"), key=int), side)
+                             sorted(set(PORT) - set(moved) | set(moved.values()) | set("12345678"), key=int), side)
 
     def test_the_two_glorbs_presets_differ_only_in_the_arm_wave_file(self):
         # One file per ball since 2026-11-25 (the colour turns opposite ways); every other field stays one set.
         links, rechts = (json.dumps(self.load(f"fleet/overlays/glorb-{side}-presets.json")) for side in ("links", "rechts"))
         self.assertIn("squid-arms-links-20x6.gif", links)
         self.assertEqual(links.replace("squid-arms-links-20x6.gif", "squid-arms-rechts-20x6.gif"), rechts)
+
+
+class Themes(unittest.TestCase):
+    """Slots 6 and 7 are the curtain's themes PS Fuzzy Noise and TycStation on every lamp (hatyc packages/squid.yaml
+    recalls them). Operator, 2026-11-30: "no living room light scenes all devices should match"."""
+
+    @staticmethod
+    def looks(path, slot):
+        preset = json.load(open(os.path.join(HERE, "..", path)))[slot]
+        return [(s["fx"], s["pal"], s["sx"]) for s in effect_segments(preset)]
+
+    def test_every_gif_plays_at_the_slowed_speed(self):
+        for path in FLEET:
+            for k, p in json.load(open(os.path.join(HERE, "..", path))).items():
+                self.assertEqual([s["sx"] for s in effect_segments(p) if s["fx"] == 53 and s["sx"] != IMAGE_SPEED], [],
+                                 f"{path} preset {k}")
+
+    def test_slot_6_runs_on_the_curtains_palette(self):
+        (_, ocean, _), = self.looks("curtain/presets.json", "6")
+        self.assertEqual(ocean, 9)  # WLED's Ocean
+        for path in ("fleet/overlays/moon-presets.json", "fleet/overlays/glorb-links-presets.json",
+                     "fleet/overlays/glorb-rechts-presets.json", EXOY):
+            self.assertEqual({pal for _, pal, _ in self.looks(path, "6")}, {ocean}, path)
+
+    def test_the_exoys_slot_7_runs_on_the_tycstation_palette(self):
+        # The usermod palette "TycStation 0" is ID 255 on every lamp (usermods/tycstation_fx/README.md).
+        self.assertEqual({pal for _, pal, _ in self.looks(EXOY, "7")}, {255})
+
+    def test_the_slowed_stock_looks(self):
+        # 0.8 of the pace each look had: Twinklefox ticks every 22 + (100 - speed) / 2 ms (100 -> 88: 22 -> 28),
+        # Colorwaves steps by 10 + speed (60 -> 46: 70 -> 56), DJ Light ticks every (256 - speed) / 2 ms
+        # (128 -> 96: 64 -> 80), WLED 16.0.1 FX.cpp.
+        self.assertEqual(self.looks(EXOY, "6"), [(80, 9, 88)] * 2)
+        self.assertEqual(self.looks(EXOY, "7"), [(67, 255, 46)] * 2)
+        for slot in "67":
+            self.assertEqual(self.looks("fleet/overlays/couch-presets.json", slot), [(159, 0, 96)] * 3)
 
 
 class Playlists(unittest.TestCase):
