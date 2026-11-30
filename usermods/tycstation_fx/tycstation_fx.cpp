@@ -44,10 +44,19 @@ float strength() {
   return 1 - SEGMENT.intensity / 510.f * (1 - drive);
 }
 
+// Whether show() puts the colour gamma on the output; a WLED_GAMMA_AT_SOURCE build (fleet_glorb) never does.
+bool outputGamma() {
+#ifdef WLED_GAMMA_AT_SOURCE
+  return false;
+#else
+  return gammaCorrectCol;
+#endif
+}
+
 // A strip passes (i, 0) or (0, i); a matrix (x, y).
 void put(int x, int y, tycfx::Rgb c) {
   uint8_t o[3];
-  tycfx::encode(c, gammaCorrectCol, o);
+  tycfx::encode(c, outputGamma(), o);
   if (SEGMENT.is2D()) SEGMENT.setPixelColorXY(x, y, RGBW32(o[0], o[1], o[2], 0));
   else SEGMENT.setPixelColor(x + y, RGBW32(o[0], o[1], o[2], 0));
 }
@@ -121,12 +130,12 @@ class TycStationFx : public Usermod {
   // The registered stops follow the lamp's colour gamma setting, also when it changes at runtime.
   void loadPalette() {
     uint8_t stops[20];
-    tycfx::paletteBytes(gammaCorrectCol, stops);
+    tycfx::paletteBytes(outputGamma(), stops);
     CRGBPalette16 pal;
     pal.loadDynamicGradientPalette(stops);
     for (auto &p : usermodPalettes)
       if (p.name == kName) p.palette = pal;
-    encoded = !gammaCorrectCol;
+    encoded = !outputGamma();
   }
 
  public:
@@ -140,7 +149,7 @@ class TycStationFx : public Usermod {
     loadPalette();
   }
   void loop() override {
-    if (encoded == gammaCorrectCol) loadPalette();
+    if (encoded == outputGamma()) loadPalette();
   }
 };
 

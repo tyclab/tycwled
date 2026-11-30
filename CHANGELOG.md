@@ -11,6 +11,34 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
+  only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
+  as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all
+  return `FRAMETIME`; this build drew every 23.36 ms). Each channel leaves as NeoPixelBusLg dims it,
+  (v × (bri + 1)) >> 8, with 0.14.4's current limit, instead of WLED 16's video scaling, which at
+  brightness 45 lit 14 % more LEDs and never left the brightest channel even. The gamma sits where 0.14.4
+  puts it, as `gc.col`/`gc.val` say: segment colours, palettes 2-5, per-LED JSON colours, realtime input
+  without `no-gc`, an effect's own `gamma8` and custom palette files at load; none on the output and no
+  inverse table. `cfg-overrides.json` carries the factory's `gc` (2.8) and squelch 4 (both lamps read 0),
+  and the six palette files name their factory palette (`"builtin"`), which keeps their stops.
+  AudioReactive's limiter runs once per 429 µs microphone step, as 0.14.4 once per main-loop pass; at
+  the lamps' 3,538-3,553 loops a second it fell 1.53 times as fast. `fleet/check_glorb_engine.py` runs
+  the configured firmware code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of
+  4.0 s. On an image without it that gamma halves the light: the image reports `"gamma": "source-0.14.4"`
+  in `/json/info`, `install --cfg` refuses `cfg-overrides.json` on a lamp that does not, `flash` sets a
+  GLORB's `gc` to 1 before an image without it goes on, and the overrides pin `if.live.no-gc` (the
+  factory's), so realtime streams stay out of the gamma. Install the palettes before flashing this image.
+  None of this is measured on a lamp yet.
+- `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
+  with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
+- `wledlab.py flash` turns an Exoy lamp's `um.Exoy.orig_limit` off just before an image without
+  `"exoy_output": "original-direct"` goes on, and back on only where the old image still runs.
+- `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench
+  comparisons (`fleet/patches/telemetry-frames.patch`); no release builds it.
+- `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and
+  the Exoy and cube images: WLED sync and a JSON `tb` now move stock effects such as Colorwaves, and
+  without sync their phase restarts when the lamp is switched on from off.
+
 - The GLORBs' arm waves run at half speed with the colour turning round the ball, and the two balls
   turn it opposite ways (operator, 2026-11-25, with the frames streamed to the lamps: "window sided
   with colour turning animation should 1/2 speed", "No both glorbs ship window side", "clour should

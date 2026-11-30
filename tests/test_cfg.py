@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -31,6 +32,42 @@ class CfgPayload(unittest.TestCase):
     def test_explicit_nw_in_overrides_wins(self):
         body = wledlab.cfg_payload({**OVERRIDES, "nw": {"espnow": False}}, LAMP)
         self.assertEqual(body["nw"], {"espnow": False})
+
+    def test_a_usermod_override_keeps_every_usermod_block_of_the_lamp(self):
+        # A /json/cfg write with "um" runs every usermod's readFromConfig(); syslog_events.cpp reads a missing host,
+        # port or hostname as its default. The GLORB overrides set AudioReactive's squelch only.
+        lamp = json.loads(json.dumps(LAMP))
+        lamp["um"] = {
+            "AudioReactive": {"enabled": True, "digitalmic": {"type": 5, "pin": [11, 12, 10, -1]},
+                              "config": {"squelch": 0, "gain": 60, "AGC": 1}, "dynamics": {"limiter": True}},
+            "Syslog": {"enabled": True, "host": "192.0.2.41", "port": 1515, "hostname": "wled-glorb-links",
+                       "heartbeat-min": 60, "heap-low-kb": 20}}
+        _, overrides = wledlab.cfg_requirements(json.loads((Path(ROOT) / "glorb/wled16-port/cfg-overrides.json").read_text()))
+        self.assertIn("um", overrides)
+        body = wledlab.cfg_payload(overrides, lamp)
+        self.assertEqual(set(body["um"]), set(lamp["um"]))
+        self.assertEqual(body["um"]["Syslog"], lamp["um"]["Syslog"])
+        want = json.loads(json.dumps(lamp["um"]["AudioReactive"]))
+        want["config"]["squelch"] = overrides["um"]["AudioReactive"]["config"]["squelch"]
+        self.assertEqual(body["um"]["AudioReactive"], want)
+        self.assertEqual(wledlab.cfg_unapplied(overrides, {**lamp, "um": body["um"], "light": overrides["light"],
+                                                          "hw": overrides["hw"], "ota": overrides["ota"],
+                                                          "if": overrides["if"]}), [])
+
+    def test_an_overrides_conditions_name_top_level_info_keys(self):
+        # The GLORB's ("gamma", from glorb-source-gamma.patch) and the Exoys' ("exoy_output", from the Exoy image) are
+        # top-level /json/info keys; the condition block never goes to the lamp.
+        for path, key, value in (("glorb/wled16-port/cfg-overrides.json", "gamma", "source-0.14.4"),
+                                 ("fleet/overlays/exoy-links-domraem.json", "exoy_output", "original-direct"),
+                                 ("fleet/overlays/exoy-rechts-domraem.json", "exoy_output", "original-direct")):
+            with self.subTest(path=path):
+                needs, body = wledlab.cfg_requirements(json.loads((Path(ROOT) / path).read_text()))
+                self.assertEqual(needs, {key: value})
+                self.assertNotIn("wledlab", body)
+        self.assertEqual(wledlab.cfg_requirements({"id": {"name": "TycMoon"}}), ({}, {"id": {"name": "TycMoon"}}))
+
+    def test_no_usermod_block_goes_out_without_a_usermod_override(self):
+        self.assertNotIn("um", wledlab.cfg_payload(OVERRIDES, {**LAMP, "um": {"Syslog": {"host": "192.0.2.41"}}}))
 
 
 class CfgUnapplied(unittest.TestCase):

@@ -86,7 +86,13 @@
       }
     },
     "Exoy": {
-      "period_us": 0
+      "period_us": 0,
+      "orig_limit": true
+    }
+  },
+  "wledlab": {
+    "info": {
+      "exoy_output": "original-direct"
     }
   }
 }

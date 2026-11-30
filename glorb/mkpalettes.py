@@ -4,7 +4,9 @@
 WLED re-encoded its built-in gradient palettes after 0.14, so the same palette ID no
 longer holds the same bytes. The port therefore ships the factory stops verbatim as
 WLED custom palettes and points the presets at those IDs — do not substitute a
-built-in ID or refit an approximation.
+built-in ID or refit an approximation. Each file names its factory palette as "builtin": WLED
+0.14.4 puts the colour gamma on a custom palette's stops at load and on none of its built-ins, and
+the GLORB build (WLED_GAMMA_AT_SOURCE) does the same, so these files keep their stops as they are.
 
 `--check` verifies the committed files instead of writing them (make lint).
 """
@@ -52,7 +54,7 @@ def build():
             raise SystemExit(f"palette {pid}: {len(stops)} stops, WLED accepts at most 18")
         if any(not 0 <= v <= 255 for v in flat):
             raise SystemExit(f"palette {pid}: channel/index outside 0..255")
-        out[slot] = (f"palette{slot}.json", {"palette": flat}, pid, names[pid])
+        out[slot] = (f"palette{slot}.json", {"palette": flat, "builtin": pid}, pid, names[pid])
     return out
 
 

@@ -16,8 +16,8 @@ const LOOK = {
   // stores it as 2 cs, under one tick, so the Image effect shows each frame for exactly one tick. wave: one wave, half
   // the speed of LOOK.arms; L: the loop, one turn of the colour round the ball, 10 waves (operator, 2026-11-25, on the
   // lamps: "window sided with colour turning animation should 1/2 speed", "No both glorbs ship window side"). floor:
-  // the glow between crests as a share of the crest in light; below it one output step at the presets' brightness 45
-  // (2 counts) is more than a fifth of an LED's light.
+  // the glow between crests as a share of the crest in light; below it a 2-count output step at brightness 45 is
+  // more than a fifth of an LED's light.
   glorb: { L: 40, wave: 4, delay: 1 / 43, floor: .25 },
 };
 const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
@@ -288,7 +288,7 @@ function tycFlow(w, h) {
 // longitude 2π(x + .5) / 20, as the lightshow places it (lightshow #124). look(u, d, t)
 // gives [colour, level] at u, -1 to 1 across the front display, d the angle from the front's centre, lon the column's
 // longitude in turns from the front, -.5 to .5. A back LED shows its mirror image on the front (operator, 2026-11-09:
-// "a 'front' display and backside ambient"). Colour gamma 1.0.
+// "a 'front' display and backside ambient"). No output gamma: the GLORB build puts none on its wire.
 function ball(L, delay, look) {
   const { front, span, backLevel } = LOOK.ball, half = Math.min(1, span) * Math.PI;
   return { w: 20, h: 6, lampGamma: 1, L, delay, draw(g, t) {
@@ -306,7 +306,7 @@ function ball(L, delay, look) {
 // and the gradient out to red and back to blue (poles) lies once round the ball and turns round it once a loop: `dir`
 // 1 towards higher columns (TycGlorbRechts, by the window), -1 the other way (TycGlorbLinks; operator, 2026-11-25:
 // "clour should rotate in the other direction on left one"). The level is set in light and drawn as its 2.8th root,
-// which the file's 2.8 table turns back into that light; every LED then moves by at most one output step a frame
+// which the file's 2.8 table turns back into that light; every LED then moves by at most 2 counts a frame at 45
 // (tests/test_squid_gifs.py). One colour table for the whole loop would round the levels by more than that step: each
 // frame carries its own.
 const ballArms = dir => {

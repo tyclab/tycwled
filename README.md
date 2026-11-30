@@ -132,9 +132,11 @@ adding a palette or another file leaves the lamp's look alone.
 compares every segment field. `--effects` compares the lamp's `/json/eff`
 against `effects.json` only after the uploads and exits on a mismatch, so
 check the IDs (`GET /json/eff`) before running `install` on a new build.
-`--cfg` posts the overrides — gamma, FPS and the power cap; see the gamma
-note under "GLORB facts" for why it is 1.0 and not the factory's 2.8 — and
-reads every key back. Do not post that file with a bare `curl`: WLED 16
+`--cfg` posts the overrides — the factory's gamma, FPS, the power cap and the
+factory's microphone squelch 4; see the gamma note under "GLORB facts" for why
+only a `fleet_glorb` image may carry that gamma — and reads every key back. An
+override with a `um` block goes out over the lamp's own usermod blocks: such a
+write runs every usermod's settings reader, and Syslog's resets what it lacks. Do not post that file with a bare `curl`: WLED 16
 drops every paired ESP-NOW remote on a `/json/cfg` write that carries no
 `nw` block (`cfg.cpp` clears the list before it looks for one, since
 PR 4654), so `--cfg` sends the lamp's own `espnow` flag and remote list
@@ -271,13 +273,39 @@ Two measurement rules learned the hard way:
   200–195; WLED loads a custom palette through the same
   `loadDynamicGradientPalette` as a built-in gradient, so identical stops give
   an identical `CRGBPalette16`.
-- **The port must run `light.gc` at 1.0, not the factory's 2.8.** WLED 0.14.4
-  gamma-corrects user-set colours and custom palettes at load, never rendered
-  effect output; WLED 16 gamma-corrects the whole frame in `show()`. So the
-  factory's `gc 2.8` never touches a palette-driven preset on the fork, and
-  copying it to the port applies a transform the reference lamp does not —
-  which cost half the light output. Verified: setting `gc` to 1.0 moved the
-  current ratios on presets 4/2/9 from 0.473/0.588/0.699 to 1.047/1.104/0.979.
+- **Gamma sits on the source, never on the output.** WLED 0.14.4
+  gamma-corrects user-set colours, palettes 2-5, per-LED JSON colours, realtime
+  input (unless `no-gc`) and custom palette files at load, never rendered
+  effect output; stock WLED 16 gamma-corrects the whole frame in `show()`. On a
+  stock 16 build the factory's `gc 2.8` therefore cost half the light output
+  (current ratios on presets 4/2/9 0.473/0.588/0.699, 1.047/1.104/0.979 at
+  `gc` 1.0). `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`) puts the gamma where
+  0.14.4 does, as `gc.col`/`gc.val` say, forces the output gamma off and
+  inverts none, so `cfg-overrides.json` carries the factory's `gc` exactly,
+  and `if.live.no-gc` (the factory's too), which keeps realtime streams out of
+  that gamma. Such an image reports `"gamma": "source-0.14.4"` in `/json/info`:
+  `install --cfg` refuses those overrides on a lamp that does not (their
+  `"wledlab"` block asks for it), and `flash` sets such a lamp's `gc` to 1
+  before it puts on an image without that string. The six port palettes name
+  their factory palette (`"builtin"`), which keeps their stops as they are, as
+  0.14.4 keeps its built-ins. WLED's palette editor writes a palette without
+  that key (`cpal.htm` `toJSON`), so a port palette saved from it takes the
+  gamma at the next load and shows darker; reinstall it with `install`.
+- **`fleet_glorb` runs the factory's 0.14.4 engine around the effects**
+  (`fleet/patches/glorb-*.patch`, defines set only in `glorb_port`;
+  `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after
+  every CI build). A frame starts once more than 1000 / fps ms have passed
+  (0.14.4 `nowUp > next_time`): 24 ms at fps 42, as the factory image recorded
+  on the bench (24.00 ms mean in all 24 recordings of the 12 presets; every one
+  of the six effects returns `FRAMETIME`), where WLED 16 drew every 23 ms. The
+  gamma is 0.14.4's (above). Each channel leaves as
+  NeoPixelBusLg dims it, (v × (bri + 1)) >> 8 of the colour before brightness,
+  with 0.14.4's current limit, instead of WLED 16's video scaling (rounded, the
+  lowest bit kept on every channel above a quarter of the brightest, which at
+  brightness 45 lit 14 % more LEDs). AudioReactive's limiter runs once per
+  429 µs microphone step, as 0.14.4 runs it once per main-loop pass. WLED 16's
+  built-in palette tables (0, 6, 11, 12 and 13-71) still differ from 0.14.4's;
+  the factory presets use none of them.
 - **Unmapped raster cells are part of the algorithm.** The ledmap sends 40 of
   the 120 raster cells to -1, and 0.14.4 maps every effect pixel access through
   the ledmap immediately — writes to those cells are dropped and reads come

@@ -17,7 +17,8 @@ Subcommands
                    target vs reference (1.0 = same physical LED count, 1.5 =
                    identity mapping on a 120-cell / 80-LED GLORB)
   push-frame       push one identical frame to both lamps (per-LED JSON API,
-                   inverse gamma for 0.14 which gamma-corrects that input)
+                   inverse gamma for a lamp that gamma-corrects that input:
+                   0.14, or fleet_glorb while its gc.col is not 1)
   install          upload ledmap / presets / palettes byte-exact, reload, verify
   flash            OTA a firmware image, wait for the reboot, prove cfg and
                    presets came through unchanged and the saved state returned
@@ -50,13 +51,15 @@ Recorded knowledge (GLORB, WLED 16.0.1):
     Custom palette IDs count down from 200 (palette0 = 200).
   * {"rmcpal":N} deletes /paletteN.json and reloads the custom palettes; a
     delete through /edit leaves the palette list as it was until a reboot.
-  * 16's built-in palettes are re-encoded for its per-pixel gamma; with
-    light.gc off, use custom palettes with the 0.14 stop values instead.
+  * 16's built-in palettes are re-encoded for its per-pixel gamma; use custom
+    palettes with the 0.14 stop values instead ("builtin" keeps fleet_glorb's
+    source gamma off their stops).
   * Stock Colorwaves' hue triangle sweeps palette index 0-127 only. The GLORB
     fork's does NOT -- it spans the whole palette and advances per row, so the
     port reimplements it rather than compressing a palette to compensate.
-  * 16 applies gamma to every rendered pixel, 0.14 only to input colours:
-    light.gc = {bri:1,col:1,val:1} for the 0.14 look with palette effects.
+  * stock 16 applies gamma to every rendered pixel, 0.14 only to input colours:
+    fleet_glorb does as 0.14 and takes the factory's light.gc; a stock 16
+    build needs light.gc = {bri:1,col:1,val:1} for the 0.14 look.
   * liveview load slows frame-bound effects; use long simultaneous windows.
 """
 import argparse
@@ -1231,7 +1234,14 @@ def _cmd_install(a, access=None):
                 print("previous presets put back:", "OK" if upload_presets(a.host, held) else "FAILED")
             sys.exit("presets.json did not arrive on the lamp as written")
     if a.cfg:
-        overrides = json.load(open(a.cfg)); before = get(a.host, "/json/cfg")
+        needs, overrides = cfg_requirements(json.load(open(a.cfg)))
+        if needs:
+            info = get(a.host, "/json/info")
+            unmet = [f"{k} {info.get(k)!r}, wanted {v!r}" for k, v in needs.items() if info.get(k) != v]
+            if unmet:
+                sys.exit(f"REFUSED: {a.cfg} needs a lamp whose /json/info reads {needs}; it reads {'; '.join(unmet)}. "
+                         "Nothing written: flash an image that carries it first")
+        before = get(a.host, "/json/cfg")
         if not cfg_unapplied(overrides, before):
             # A body that names the outputs makes the lamp build them again (cfg.cpp sets doInitBusses, wled.cpp
             # runs finalizeInit), and every effect starts over: what the lamp already reads back is not written.
@@ -1362,19 +1372,33 @@ def _cmd_install(a, access=None):
             sys.exit("the look from before the install did not come back")
 
 
+def _merged(base, over):
+    out = json.loads(json.dumps(base))
+    for k, v in over.items():
+        out[k] = _merged(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else json.loads(json.dumps(v))
+    return out
+
+
 def cfg_payload(overrides, current):
     """The /json/cfg body for `overrides` on a lamp whose cfg reads `current`.
 
     WLED 16 clears the paired ESP-NOW remotes on every /json/cfg write that carries no
     "nw" block: cfg.cpp runs linked_remotes.clear() before it looks for nw.linked_remote
     (since PR 4654, 16.0.0 through main). So the lamp's own espnow flag and remote list
-    ride along, unless the overrides set "nw" themselves."""
+    ride along, unless the overrides set "nw" themselves.
+
+    A write with a "um" block runs every usermod's readFromConfig() on it (cfg.cpp), and one
+    that reads a missing key as its default (syslog_events.cpp: host, port, hostname) resets
+    it. So an override's "um" goes out over the lamp's own usermod blocks."""
     payload = json.loads(json.dumps(overrides))
     nw = current.get("nw") if isinstance(current, dict) else None
     if "nw" not in payload and isinstance(nw, dict):
         carry = {k: nw[k] for k in ("espnow", "linked_remote") if k in nw}
         if carry:
             payload["nw"] = carry
+    um = current.get("um") if isinstance(current, dict) else None
+    if isinstance(payload.get("um"), dict) and isinstance(um, dict):
+        payload["um"] = _merged(um, payload["um"])
     return payload
 
 
@@ -1515,6 +1539,43 @@ def cfg_migrate_015_to_16(before, info):
 WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an image (wled_metadata.cpp)
 
 
+# A build that puts the colour gamma on the source and none on the output (fleet_glorb, WLED_GAMMA_AT_SOURCE) reports
+# this as /json/info "gamma" and carries the string in its image. Any other image applies gc.col to every pixel in
+# show(), so the factory's 2.8 meant for the source halves its light.
+SOURCE_GAMMA = "source-0.14.4"
+OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
+# An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value
+# and carries the string; on any other Exoy image um.Exoy.orig_limit true processes the output twice.
+EXOY_DIRECT = "original-direct"
+
+
+def exoy_orig_limit(cfg):
+    return (((cfg or {}).get("um") or {}).get("Exoy") or {}).get("orig_limit") is True
+
+
+def image_has_exoy_direct(path):
+    with open(path, "rb") as f:
+        return EXOY_DIRECT.encode() in f.read()
+
+
+def colour_gamma(cfg):
+    gc = ((cfg or {}).get("light") or {}).get("gc") or {}
+    return float(gc.get("col", 1))
+
+
+def image_has_source_gamma(path):
+    with open(path, "rb") as f:
+        return SOURCE_GAMMA.encode() in f.read()
+
+
+def cfg_requirements(overrides):
+    """An override file's own conditions ("wledlab": {"info": {key: value}}: the lamp's /json/info must read them),
+    and the body that goes to the lamp without them."""
+    body = json.loads(json.dumps(overrides))
+    needs = body.pop("wledlab", {})
+    return needs.get("info", {}), body
+
+
 def image_release(path):
     """(release name, description version) a WLED 16 image declares, found as the firmware finds it (wled_metadata.cpp
     findWledMetadata): the first wled_metadata_t (packed: magic, desc_version, wled_version[48], release_name[48], hash,
@@ -1607,6 +1668,55 @@ def undo_failed_upload(a, info0, state0, answer):
         return f"The lamp could not be put back as it was ({type(e).__name__}: {' '.join(str(e).split())}): check it"
 
 
+def gamma_reset(a, expected_cfg, gamma_before):
+    """Sets the lamp's colour gamma to 1 for an image that puts it on the output; returns the cfg the flash expects."""
+    post(a.host, "/json/cfg", {"light": {"gc": OUTPUT_GAMMA_OFF}})
+    now = get(a.host, "/json/cfg")
+    if colour_gamma(now) != 1:
+        sys.exit("REFUSED: the lamp keeps its colour gamma, which this image would put on the output; nothing flashed")
+    print(f"light.gc: {json.dumps(gamma_before)} -> {json.dumps(OUTPUT_GAMMA_OFF)}: this image puts no gamma on the source")
+    return _merged(expected_cfg, {"light": {"gc": now["light"]["gc"]}})
+
+
+def old_image(info0, info):
+    """The lamp still runs the image it ran before the flash."""
+    return info.get("vid") == info0.get("vid") and info.get("exoy_output") == info0.get("exoy_output")
+
+
+def exoy_set(a, cfg0, expected_cfg, on):
+    """Writes um.Exoy.orig_limit over the lamp's own usermod blocks and remotes (cfg_payload); returns the expected cfg."""
+    post(a.host, "/json/cfg", cfg_payload({"um": {"Exoy": {"orig_limit": on}}}, cfg0))
+    if not on:
+        if exoy_orig_limit(get(a.host, "/json/cfg")):
+            sys.exit("REFUSED: the lamp keeps um.Exoy.orig_limit true, which this image would apply twice; nothing flashed")
+        print(f"um.Exoy.orig_limit: true -> false: this image does not report exoy_output {EXOY_DIRECT!r}")
+    return _merged(expected_cfg, {"um": {"Exoy": {"orig_limit": on}}})
+
+
+def exoy_restore(a, info0, cfg0, expected_cfg):
+    """After a failed upload: orig_limit goes back on only on the old image."""
+    try:
+        info = get(a.host, "/json/info")
+        if old_image(info0, info):
+            exoy_set(a, cfg0, expected_cfg, True)
+            return "; um.Exoy.orig_limit is back at true"
+        return f"; it runs vid {info.get('vid')}, so um.Exoy.orig_limit stays false"
+    except Exception as e:
+        return f"; um.Exoy.orig_limit stays false ({type(e).__name__}): check it"
+
+
+def gamma_restore(a, info0, gamma_before):
+    """After a failed upload: the old colour gamma goes back only to the old image, which keeps it on the source."""
+    try:
+        info = get(a.host, "/json/info")
+        if info.get("gamma") == SOURCE_GAMMA and info.get("vid") == info0.get("vid"):
+            post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+            return f"; its colour gamma is back at {json.dumps(gamma_before)}"
+        return f"; it runs vid {info.get('vid')} without the gamma on the source, so its colour gamma stays 1"
+    except Exception as e:
+        return f"; its colour gamma stays 1 ({type(e).__name__}): check it"
+
+
 def cmd_flash(a):
     if not os.path.isfile(a.firmware):
         sys.exit(f"REFUSED: no firmware file at {a.firmware}; the lamp was not asked anything")
@@ -1623,6 +1733,12 @@ def _cmd_flash(a, access):
         refusal = release_refusal(a.firmware, info0.get("release"))
         if refusal:
             sys.exit(f"REFUSED: {refusal}")
+    # The lamp's gc.col sits on the source; an image without that would put it on every pixel and halve the light.
+    # Set to 1 just before the upload (gamma_reset), so no refusal on the way leaves the lamp at 1.
+    reset_gamma = info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware)
+    gamma_before = cfg0["light"]["gc"] if reset_gamma else None
+    # The same for an Exoy lamp's orig_limit: off just before the upload when the image does not send the originals.
+    reset_exoy = exoy_orig_limit(cfg0) and not image_has_exoy_direct(a.firmware)
     expected_cfg = cfg0
     if a.cfg_migration:
         try:
@@ -1640,10 +1756,21 @@ def _cmd_flash(a, access):
         with os.fdopen(os.open(os.path.join(snap, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
             f.write(data)
     print(f"{a.host} before: {info0['ver']} vid {info0['vid']} rel {info0.get('release')} up {info0['uptime']}s -> snapshot {snap}")
-    if access:
-        access.unlock_ota(cfg0.get("ota", {}))
-    elif cfg0.get("ota", {}).get("lock"):
+    if not access and cfg0.get("ota", {}).get("lock"):
         sys.exit("REFUSED: OTA is locked; supply --credentials-file")
+    if reset_gamma:
+        expected_cfg = gamma_reset(a, expected_cfg, gamma_before)
+    if reset_exoy:
+        expected_cfg = exoy_set(a, cfg0, expected_cfg, False)
+    if access:
+        try:
+            access.unlock_ota(cfg0.get("ota", {}))
+        except BaseException:
+            if gamma_before:  # nothing was uploaded: the image that keeps the gamma on the source still runs
+                post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+            if reset_exoy:
+                exoy_set(a, cfg0, expected_cfg, True)
+            raise
     # skipValidation=1 before the file: the release check is release_refusal() above, not the lamp's (see there).
     cmd = ["curl", "-s", "-m", "300", "-F", "skipValidation=1", "-F", f"update=@{a.firmware}", f"http://{a.host}/update"]
     r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
@@ -1651,7 +1778,12 @@ def _cmd_flash(a, access):
         answer = page_text(r.stdout)
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
-        sys.exit(undo_failed_upload(a, info0, state0, answer))
+        report = undo_failed_upload(a, info0, state0, answer)
+        if gamma_before:
+            report += gamma_restore(a, info0, gamma_before)
+        if reset_exoy:
+            report += exoy_restore(a, info0, cfg0, expected_cfg)
+        sys.exit(report)
     t0 = time.time()
     time.sleep(8)
     info1 = wait_for_restart(a.host, t0, a.timeout)
@@ -1662,6 +1794,14 @@ def _cmd_flash(a, access):
     if a.cfg_migration and (info1.get("ver") != "16.0.1" or info1.get("release") != info0.get("release")):
         sys.exit("firmware does not match the reviewed 16.0.1 migration; stop")
     time.sleep(5)  # first boot after a flash rewrites cfg.json; read it after that settles
+    if gamma_before and info1.get("gamma") == SOURCE_GAMMA:
+        post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+        expected_cfg = _merged(expected_cfg, {"light": {"gc": gamma_before}})
+        print(f"light.gc: back to {json.dumps(gamma_before)}: the lamp runs vid {info1.get('vid')} with the gamma on "
+              "the source, not the image uploaded")
+    if reset_exoy and old_image(info0, info1):
+        expected_cfg = exoy_set(a, cfg0, expected_cfg, True)
+        print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
@@ -1726,7 +1866,9 @@ def main():
     s.add_argument("--restore-preset", type=int, default=1, help="preset both lamps end on"); s.set_defaults(fn=cmd_check_ledmap)
     s = sub.add_parser("push-frame", help="push one identical frame to both lamps via the per-LED JSON API")
     s.add_argument("--ref"); s.add_argument("--target"); s.add_argument("--frame", help="JSON list of hex colours, default: uniform grey 40")
-    s.add_argument("--ref-input-gamma", action="store_true", help="ref is 0.14 (gamma-corrects per-LED input)"); s.add_argument("--target-input-gamma", action="store_true"); s.set_defaults(fn=cmd_push_frame)
+    s.add_argument("--ref-input-gamma", action="store_true", help="ref gamma-corrects per-LED input: WLED 0.14, or fleet_glorb while its gc.col is not 1")
+    s.add_argument("--target-input-gamma", action="store_true", help="target gamma-corrects per-LED input: WLED 0.14, or fleet_glorb while its gc.col is not 1")
+    s.set_defaults(fn=cmd_push_frame)
     s = sub.add_parser("verify", help="acceptance check: current ratio plus structural criteria (V-hist, hue EMD, saturation, spatial std, activity, peak, lit, mean V) from a same-window liveview capture")
     s.add_argument("--ref", required=True, help="factory lamp"); s.add_argument("--target", required=True, help="ported lamp"); s.add_argument("--presets-file", required=True)
     s.add_argument("--samples", type=int, default=200, help="current samples per preset (default 200)"); s.add_argument("--interval", type=float, default=0.5, help="seconds between samples (default 0.5 → 100 s window)")
