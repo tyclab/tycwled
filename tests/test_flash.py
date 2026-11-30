@@ -752,6 +752,82 @@ class ExoyOriginalBytes(unittest.TestCase):
         self.assertEqual((lamp["image"], lamp["um"]["Exoy"]["orig_limit"]), ("old", True))
 
 
+class TransitionKeys(unittest.TestCase):
+    """fleet_glorb with WLED 0.14.4's transitions (/json/info "transition" "transitions-0.14.4") reads and writes
+    light.tr.mode, fx and pal, of which WLED 16 writes none: flash expects them to come with that image and to go with
+    it, and fails on every other change as before."""
+
+    GLORB = {"ver": "16.0.1", "release": "ESP32-S3_8MB_qspi", "mac": "00005e005302", "gamma": "source-0.14.4"}
+
+    def run_flash(self, before, after, stored=None):
+        """A whole flash from a lamp that runs `before` ("transitions" or "plain") to one that runs `after` once it
+        restarts. `stored` is what its cfg.json holds for mode, fx and pal (an image with the transitions reads it)."""
+        lamp = {"image": before, "uptime": 600}
+
+        def cfg():
+            out = {"light": {"gc": {"bri": 1, "col": 2.8, "val": 2.8}, "tr": {"dur": 7, "rpc": 5, "hrp": True}},
+                   "hw": {"led": {"total": 120}}, "ota": {"lock": False}}
+            if lamp["image"] == "transitions":
+                out["light"]["tr"] |= wledlab.TRANSITION_014_DEFAULTS | (stored or {})
+            return out
+
+        def info():
+            return self.GLORB | {"vid": 2611300 if lamp["image"] == "transitions" else 2611211, "uptime": lamp["uptime"]} | \
+                ({"transition": "transitions-0.14.4"} if lamp["image"] == "transitions" else {})
+
+        def get(host, path):
+            return {"/json/info": info(), "/json/cfg": cfg(), "/json/state": {"seg": [], "on": True, "bri": 45}}[path]
+
+        def run(cmd, **kw):
+            lamp["image"], lamp["uptime"] = after, 5
+            return SimpleNamespace(returncode=0, stdout="Update successful!", stderr="")
+
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as snap:
+            firmware = os.path.join(snap, "firmware.bin")
+            with open(firmware, "wb") as f:
+                f.write(image("ESP32-S3_8MB_qspi") + b"gamma\0source-0.14.4\0transition\0transitions-0.14.4\0")
+            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
+            with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post"), \
+                    patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
+                    patch.object(wledlab.time, "sleep"), patch.object(wledlab, "wait_for_restart", side_effect=lambda *x: info()), \
+                    contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    wledlab._cmd_flash(args, None)
+                    message = None
+                except SystemExit as stop:
+                    message = str(stop)
+        return message, printed.getvalue()
+
+    def test_onto_the_transition_image_the_keys_come(self):
+        message, printed = self.run_flash("plain", "transitions")
+        self.assertIsNone(message, printed)
+        self.assertIn("light.tr.mode: <absent> -> true, light.tr.fx: <absent> -> true, light.tr.pal: <absent> -> 0", printed)
+        self.assertIn("cfg: unchanged", printed)
+
+    def test_off_it_they_go(self):
+        message, printed = self.run_flash("transitions", "plain")
+        self.assertIsNone(message, printed)
+        self.assertIn("light.tr.mode: true -> <absent>, light.tr.fx: true -> <absent>, light.tr.pal: 0 -> <absent>", printed)
+
+    def test_from_it_to_it_and_back_on_the_old_partition_nothing_comes_or_goes(self):
+        for before, after in (("transitions", "transitions"), ("plain", "plain")):
+            with self.subTest(before=before, after=after):
+                message, printed = self.run_flash(before, after)
+                self.assertIsNone(message, printed)
+                self.assertNotIn("light.tr.", printed)
+
+    def test_a_stored_value_other_than_the_default_is_still_drift(self):
+        message, printed = self.run_flash("plain", "transitions", stored={"pal": 1})
+        self.assertEqual(message, "flash changed more than the firmware; restore from the snapshot")
+        self.assertIn("cfg drift: light.tr.pal: 0 -> 1", printed)
+
+    def test_the_expected_cfg_gets_no_keys_it_did_not_have(self):
+        cfg = {"light": {"gc": {"col": 1}}}
+        self.assertEqual(wledlab.transition_cfg(cfg, {"transition": wledlab.TRANSITION_014}), (cfg, []))
+
+
 class ImageRelease(unittest.TestCase):
     def write(self, data):
         handle, path = tempfile.mkstemp(suffix=".bin")

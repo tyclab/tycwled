@@ -1,5 +1,5 @@
 diff --git a/wled00/FX.h b/wled00/FX.h
-index a8f6e1c..b4ae6be 100644
+index a8f6e1c..55fab64 100644
 --- a/wled00/FX.h
 +++ b/wled00/FX.h
 @@ -42,7 +42,11 @@
@@ -14,7 +14,7 @@ index a8f6e1c..b4ae6be 100644
  #define DEFAULT_C1         (uint8_t)128
  #define DEFAULT_C2         (uint8_t)128
  #define DEFAULT_C3         (uint8_t)16
-@@ -534,10 +538,18 @@ class Segment {
+@@ -534,7 +538,11 @@ class Segment {
      inline static void addUsedSegmentData(int len) { Segment::_usedSegmentData = max(0, int(Segment::_usedSegmentData) + len); }  // clamp negative results to 0
  
      inline uint32_t *getPixels() const                              { return pixels; }
@@ -25,59 +25,97 @@ index a8f6e1c..b4ae6be 100644
 +    #endif
      inline uint32_t getPixelColorRaw(unsigned i) const              { return pixels[i]; };
    #ifndef WLED_DISABLE_2D
-+    #ifdef WLED_TRANSITION_0_14
-+    inline void     setPixelColorXYRaw(unsigned x, unsigned y, uint32_t c) const  { setPixelColorRaw(x + y*Segment::vWidth(), c); }
-+    #else
      inline void     setPixelColorXYRaw(unsigned x, unsigned y, uint32_t c) const  { auto XY = [](unsigned X, unsigned Y){ return X + Y*Segment::vWidth(); }; pixels[XY(x,y)] = c; }
-+    #endif
-     inline uint32_t getPixelColorXYRaw(unsigned x, unsigned y) const              { auto XY = [](unsigned X, unsigned Y){ return X + Y*Segment::vWidth(); }; return pixels[XY(x,y)]; };
-   #endif
-     void resetIfRequired();         // sets all SEGENV variables to 0 and clears data buffer
-@@ -550,8 +562,17 @@ class Segment {
+@@ -546,12 +554,21 @@ class Segment {
+     // transition functions
+     void stopTransition();                  // ends transition mode by destroying transition structure (does nothing if not in transition)
+     void updateTransitionProgress() const;  // sets transition progress (0-65535) based on time passed since transition start
++    #ifdef WLED_TRANSITION_0_14
++    inline void handleTransition()            { if (isInTransition() && progress() == 0xFFFFU) endTransition014(); }
++    #else
+     inline void handleTransition() {
        updateTransitionProgress();
        if (isInTransition() && progress() == 0xFFFFU) stopTransition();
      }
-+    #ifdef WLED_TRANSITION_0_14
-+    uint16_t progress() const;                // WLED 0.14.4: from millis() at every call
-+    #else
-     inline uint16_t progress() const          { return isInTransition() ? _t->_progress : 0xFFFFU; } // relies on handleTransition()/updateTransitionProgress() to update progression variable
 +    #endif
 +    #ifdef WLED_TRANSITION_0_14
-+    // WLED 0.14.4 keeps no second buffer: only service() runs the old effect, blendSegment() sees none
-+    inline Segment *getOldSegment() const     { return isInTransition() && _paint014 == this ? _t->_oldSegment : nullptr; }
++    uint16_t progress() const;                // WLED 0.14.4: from millis() at every call
++    inline Segment *getOldSegment() const     { return nullptr; } // 0.14.4 keeps no second buffer (service014())
 +    #else
+     inline uint16_t progress() const          { return isInTransition() ? _t->_progress : 0xFFFFU; } // relies on handleTransition()/updateTransitionProgress() to update progression variable
      inline Segment *getOldSegment() const     { return isInTransition() ? _t->_oldSegment : nullptr; }
 +    #endif
  
      inline static void modeBlend(bool blend)  { Segment::_modeBlend = blend; }  // for isPreviousMode()
      inline static void setClippingRect(int startX, int stopX, int startY = 0, int stopY = 1) { _clipStart = startX; _clipStop = stopX; _clipStartY = startY; _clipStopY = stopY; };
-@@ -560,6 +581,13 @@ class Segment {
+@@ -560,6 +577,22 @@ class Segment {
      static void handleRandomPalette();
  
    public:
 +#ifdef WLED_TRANSITION_0_14
-+    static const Segment *_paint014;          // the segment whose effects run (also while its old effect runs), else nullptr
-+    static bool _paintOn014;                  // on/off of the effect that paints (0.14.4 swaps it for the old effect)
-+    static bool modeBlending014, paletteFade014; // cfg light.tr.fx and light.tr.pal (0.14.4 modeBlending, paletteFade)
++    // WLED 0.14.4's transitions, fleet/patches/glorb-transition.patch
++    static constexpr uint8_t TR014_ANY = 0, TR014_FADE = 1, TR014_FX = 2, TR014_PAL = 3; // the cfg switch a change needs
++    static const Segment *_paint014;              // the segment whose currentBri() every write takes, else nullptr
++    static bool fadeTransition014, modeBlending014; // cfg light.tr.mode, light.tr.fx (0.14.4 fadeTransition, modeBlending)
++    static uint8_t paletteFade014;                // cfg light.tr.pal (0.14.4 strip.paletteFade)
++    unsigned long next014 = 0;                    // 0.14.4 next_time
++    bool imageOwn014 = false;                     // the old segment's pixels hold the image effect's own last frame
 +    static uint32_t paint014(uint32_t under, uint32_t c);
-+    inline void endTransition014() { stopTransition(); }
++    void startTransition014(uint16_t dur, uint8_t kind);
++    void blendInTransition014();
++    void swapEnv014(Segment &o);
++    void service014(unsigned long nowUp);
++    void resetIfRequired014();
++    void endTransition014();
 +#endif
  
      Segment(uint16_t sStart=0, uint16_t sStop=30, uint16_t sStartY = 0, uint16_t sStopY = 1)
      : colors{BLACK,BLACK,BLACK} // set colors to black, will be updated to orange if segment is created as "auto segment" or from UI
+diff --git a/wled00/FX_2Dfcn.cpp b/wled00/FX_2Dfcn.cpp
+index a0cc3c4..ebcffa0 100644
+--- a/wled00/FX_2Dfcn.cpp
++++ b/wled00/FX_2Dfcn.cpp
+@@ -189,7 +189,11 @@ void IRAM_ATTR_YN Segment::setPixelColorXY(int x, int y, uint32_t col) const
+ {
+   if (!isActive()) return; // not active
+   if ((unsigned)x >= vWidth() || (unsigned)y >= vHeight()) return;  // if pixel would fall out of virtual segment just exit
++  #ifdef WLED_TRANSITION_0_14
++  setPixelColorRaw(x + y * vWidth(), col); // WLED 0.14.4 setPixelColorXY() takes currentBri() (paint014())
++  #else
+   setPixelColorXYRaw(x, y, col);
++  #endif
+ }
+ 
+ #ifdef WLED_USE_AA_PIXELS
 diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
-index 99cca9d..476aa15 100644
+index 0ede8b5..af0ffce 100644
 --- a/wled00/FX_fcn.cpp
 +++ b/wled00/FX_fcn.cpp
-@@ -51,6 +51,35 @@ uint16_t      Segment::_lastPaletteChange = 0; // in seconds; perhaps it should
+@@ -51,6 +51,132 @@ uint16_t      Segment::_lastPaletteChange = 0; // in seconds; perhaps it should
  uint16_t      Segment::_nextPaletteBlend  = 0; // in millis
  
  bool     Segment::_modeBlend = false;
 +#ifdef WLED_TRANSITION_0_14
 +const Segment *Segment::_paint014 = nullptr;
-+bool     Segment::_paintOn014 = true;
++bool     Segment::fadeTransition014 = true;   // WLED 0.14.4 wled.h fadeTransition, modeBlending; FX.h paletteFade(0)
 +bool     Segment::modeBlending014 = true;
-+bool     Segment::paletteFade014 = false;
++uint8_t  Segment::paletteFade014 = 0;
++
++// WLED 0.14.4 FX_fcn.cpp:195-201: a reset frees the effect data, the LEDs keep the last composite
++void Segment::resetIfRequired014() {
++  deallocateData();
++  next014 = 0; step = 0; call = 0; aux0 = 0; aux1 = 0;
++  reset = false;
++  #ifdef WLED_ENABLE_GIF
++  endImagePlayback(this);
++  #endif
++}
++
++void Segment::endTransition014() {
++  if (imageOwn014 && mode == FX_MODE_IMAGE && _t->_oldSegment) memcpy(pixels, _t->_oldSegment->pixels, length() * sizeof(uint32_t));
++  imageOwn014 = false;
++  stopTransition();
++}
 +
 +// WLED 0.14.4 FX_fcn.cpp:345-351
 +uint16_t Segment::progress() const {
@@ -88,30 +126,10 @@ index 99cca9d..476aa15 100644
 +  return 0xFFFFU;
 +}
 +
-+// WLED 0.14.4 FX_2Dfcn.cpp setPixelColorXY: each write takes the segment's currentBri() (FastLED scale8, FASTLED_SCALE8_FIXED),
-+// and the old effect, which runs after the new one into the same LED buffer, blends over it by 0xFFFF - progress()
-+uint32_t Segment::paint014(uint32_t under, uint32_t c) {
-+  const Segment &s = *_paint014;
-+  const unsigned prog = s.progress();
-+  unsigned bri = _paintOn014 ? s.opacity : 0;
-+  if (prog < 0xFFFFU) bri = (bri * prog + s._t->_bri * (0xFFFFU - prog)) / 0xFFFFU;
-+  if (bri < 255) {
-+    const unsigned k = bri + 1;
-+    c = RGBW32((R(c) * k) >> 8, (G(c) * k) >> 8, (B(c) * k) >> 8, (W(c) * k) >> 8);
-+  }
-+  return _modeBlend ? color_blend014(under, c, 0xFFFFU - prog) : c;
-+}
-+#endif
- uint16_t Segment::_clipStart = 0;
- uint16_t Segment::_clipStop = 0;
- uint8_t  Segment::_clipStartY = 0;
-@@ -298,6 +327,24 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
- // note: _t is the temporary segment that holds the values transitioned from (palette, colors, brightness,...) and the current segment holds the "to" values
- //       if this is a non FADE transition or an FX change, the _oldSegment is created which is a full copy of the segment before the change
- void Segment::startTransition(uint16_t dur, bool segmentCopy) {
-+  #ifdef WLED_TRANSITION_0_14
-+  // WLED 0.14.4 FX_fcn.cpp:286-321: the first change stores the segment as it was (with light.tr.fx its effect, state and
-+  // data), later changes during the transition store nothing and do not restart it
++// WLED 0.14.4 FX_fcn.cpp:286-321 and its setters: a change starts a transition only with its cfg switch; the first change
++// stores the segment as it was (with light.tr.fx also its effect state and data), later ones store nothing, restart nothing
++void Segment::startTransition014(uint16_t dur, uint8_t kind) {
++  if ((kind == TR014_FADE && !fadeTransition014) || (kind == TR014_FX && !modeBlending014) || (kind == TR014_PAL && !paletteFade014)) return;
 +  if (dur == 0) {
 +    if (isInTransition()) _t->_dur = 0; // handleTransition() ends it
 +    return;
@@ -119,32 +137,131 @@ index 99cca9d..476aa15 100644
 +  if (isInTransition()) return;
 +  _t = new(std::nothrow) Transition(dur);
 +  if (!_t) return;
++  imageOwn014 = false;
++  loadPalette(_t->_palT, palette);
++  _t->_palette = palette;
 +  _t->_bri = on ? opacity : 0;
 +  _t->_cct = cct;
-+  _t->_palette = palette;
-+  loadPalette(_t->_palT, palette);
-+  for (int i = 0; i < NUM_COLORS; i++) _t->_colors[i] = colors[i];
++  for (unsigned i = 0; i < NUM_COLORS; i++) _t->_colors[i] = colors[i];
 +  if (modeBlending014) _t->_oldSegment = new(std::nothrow) Segment(*this);
++}
++
++// WLED 0.14.4 Segment::currentColor() and setCurrentPalette(), each from its own progress()
++void Segment::blendInTransition014() {
++  for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = color_blend014(_t->_colors[i], colors[i], progress());
++  const unsigned prog = progress();
++  if (paletteFade014 && prog < 0xFFFFU) {
++    unsigned noOfBlends = ((255U * prog) / 0xFFFFU) - _t->_prevPaletteBlends;
++    for (unsigned i = 0; i < noOfBlends; i++, _t->_prevPaletteBlends++) nblendPaletteTowardPalette(_t->_palT, Segment::_currentPalette, 48);
++    Segment::_currentPalette = _t->_palT;
++  }
++}
++
++// WLED 0.14.4 FX_fcn.cpp:722-771 and FX_2Dfcn.cpp setPixelColorXY(): every write takes currentBri() (FastLED scale8 with
++// FASTLED_SCALE8_FIXED); the old effect's writes blend over the LED by 0xFFFF - progress()
++uint32_t Segment::paint014(uint32_t under, uint32_t c) {
++  const Segment &s = *_paint014;
++  const unsigned prog = s.progress();
++  unsigned bri = s.on ? s.opacity : 0;
++  if (prog < 0xFFFFU) bri = (bri * prog + s._t->_bri * (0xFFFFU - prog)) / 0xFFFFU;
++  if (bri < 255) {
++    const unsigned k = bri + 1;
++    c = RGBW32((R(c) * k) >> 8, (G(c) * k) >> 8, (B(c) * k) >> 8, (W(c) * k) >> 8);
++  }
++  return _modeBlend ? color_blend014(under, c, 0xFFFFU - s.progress()) : c;
++}
++
++// WLED 0.14.4 FX_fcn.cpp:354-433 swapSegenv() and restoreSegenv(): the state the old effect runs with
++void Segment::swapEnv014(Segment &o) {
++  std::swap(options, o.options);
++  for (unsigned i = 0; i < NUM_COLORS; i++) std::swap(colors[i], o.colors[i]);
++  std::swap(speed, o.speed);
++  std::swap(intensity, o.intensity);
++  std::swap(custom1, o.custom1);
++  std::swap(custom2, o.custom2);
++  const uint8_t c3 = custom3; custom3 = o.custom3; o.custom3 = c3;
++  const bool k1 = check1, k2 = check2, k3 = check3;
++  check1 = o.check1; check2 = o.check2; check3 = o.check3;
++  o.check1 = k1; o.check2 = k2; o.check3 = k3;
++  std::swap(aux0, o.aux0);
++  std::swap(aux1, o.aux1);
++  std::swap(step, o.step);
++  std::swap(call, o.call);
++  std::swap(data, o.data);
++  std::swap(_dataLen, o._dataLen);
++}
++
++// WLED 0.14.4 FX_fcn.cpp:1176-1215: the colours and palette once, the new effect, then, while currentMode() returns the old
++// one, the old effect on this segment with its own state, into the same LEDs; the call counter counts the new effect only.
++// The image effect draws only at its frame ticks: it starts from its own last frame, as an effect that draws every frame,
++// also once the transition ends (endTransition014()).
++void Segment::service014(unsigned long nowUp) {
++  beginDraw(progress());
++  strip._currentSegment = this;
++  Segment *old = isInTransition() ? _t->_oldSegment : nullptr;
++  const uint8_t oldMode = modeBlending014 && old && progress() < 0xFFFFU ? old->mode : mode;
++  const bool image = mode == FX_MODE_IMAGE && oldMode != mode && old->pixels && old->length() == length();
++  _paint014 = this;
++  if (image && imageOwn014) memcpy(pixels, old->pixels, length() * sizeof(uint32_t));
++  imageOwn014 = image;
++  strip._mode[mode]();
++  if (oldMode != mode) {
++    if (image) memcpy(old->pixels, pixels, length() * sizeof(uint32_t));
++    modeBlend(true);
++    swapEnv014(*old);
++    setDrawDimensions();
++    strip._mode[oldMode]();
++    swapEnv014(*old);
++    setDrawDimensions();
++    modeBlend(false);
++  }
++  _paint014 = nullptr;
++  call++;
++  const bool solid = mode == FX_MODE_STATIC && !strip.isOffRefreshRequired() && !isInTransition();
++  if (nowUp > next014 || strip._triggered) next014 = nowUp + (solid ? 350 : strip.getFrameTime());
++}
++#endif
+ uint16_t Segment::_clipStart = 0;
+ uint16_t Segment::_clipStop = 0;
+ uint8_t  Segment::_clipStartY = 0;
+@@ -211,6 +337,10 @@ void Segment::deallocateData() {
+   */
+ void Segment::resetIfRequired() {
+   if (!reset || !isActive()) return;
++  #ifdef WLED_TRANSITION_0_14
++  resetIfRequired014();
++  return;
++  #endif
+   //DEBUG_PRINTF_P(PSTR("-- Segment reset: %p\n"), this);
+   if (data && _dataLen > 0) {
+     if (_dataLen > FAIR_DATA_PER_SEG) deallocateData(); // do not keep large allocations
+@@ -298,6 +428,10 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
+ // note: _t is the temporary segment that holds the values transitioned from (palette, colors, brightness,...) and the current segment holds the "to" values
+ //       if this is a non FADE transition or an FX change, the _oldSegment is created which is a full copy of the segment before the change
+ void Segment::startTransition(uint16_t dur, bool segmentCopy) {
++  #ifdef WLED_TRANSITION_0_14
++  startTransition014(dur, TR014_ANY);
 +  return;
 +  #endif
    if (dur == 0 || !isActive()) {
      if (isInTransition()) _t->_dur = 0;
      return;
-@@ -415,7 +462,21 @@ void Segment::beginDraw(uint16_t prog) {
+@@ -395,6 +529,9 @@ uint8_t Segment::currentCCT() const {
+ 
+ // will return segment's opacity during a transition (blending it with old in case of FADE transition)
+ uint8_t Segment::currentBri() const {
++  #ifdef WLED_TRANSITION_0_14
++  return 255; // WLED 0.14.4 applies the opacity at every write (paint014()), blendSegment() layers at full strength
++  #endif
+   unsigned prog = progress();
+   unsigned curBri = on ? opacity : 0;
+   if (prog < 0xFFFFU) {
+@@ -415,7 +552,12 @@ void Segment::beginDraw(uint16_t prog) {
    for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = colors[i];
    // load palette into _currentPalette
    loadPalette(Segment::_currentPalette, palette);
 +  #ifdef WLED_TRANSITION_0_14
-+  // WLED 0.14.4 Segment::currentColor() and setCurrentPalette(), each from its own progress()
-+  if (isInTransition()) {
-+    for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = color_blend014(_t->_colors[i], colors[i], progress());
-+    const unsigned p = progress();
-+    if (paletteFade014 && p < 0xFFFFU) {
-+      unsigned noOfBlends = ((255U * p) / 0xFFFFU) - _t->_prevPaletteBlends;
-+      for (unsigned i = 0; i < noOfBlends; i++, _t->_prevPaletteBlends++) nblendPaletteTowardPalette(_t->_palT, Segment::_currentPalette, 48);
-+      Segment::_currentPalette = _t->_palT;
-+    }
-+  }
++  if (isInTransition()) blendInTransition014();
 +  if (false) {
 +  #else
    if (isInTransition() && prog < 0xFFFFU && blendingStyle == TRANSITION_FADE) {
@@ -152,89 +269,95 @@ index 99cca9d..476aa15 100644
      // blend colors
      for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = color_blend16(_t->_colors[i], colors[i], prog);
      // blend palettes
-@@ -602,6 +663,9 @@ Segment &Segment::setMode(uint8_t fx, bool loadDefaults) {
+@@ -554,7 +696,11 @@ Segment &Segment::setColor(uint8_t slot, uint32_t c) {
+     if (slot == 1 && c != BLACK) return *this; // on/off segment cannot have secondary color non black
+   }
+   //DEBUG_PRINTF_P(PSTR("- Starting color transition: %d [0x%X]\n"), slot, c);
++  #ifdef WLED_TRANSITION_0_14
++  startTransition014(strip.getTransition(), TR014_FADE);
++  #else
+   startTransition(strip.getTransition(), blendingStyle != TRANSITION_FADE); // start transition prior to change
++  #endif
+   colors[slot] = c;
+   stateChanged = true; // send UDP/WS broadcast
+   return *this;
+@@ -568,7 +714,11 @@ Segment &Segment::setCCT(uint16_t k) {
+   }
+   if (cct != k) {
+     //DEBUG_PRINTF_P(PSTR("- Starting CCT transition: %d\n"), k);
++    #ifdef WLED_TRANSITION_0_14
++    startTransition014(strip.getTransition(), TR014_FADE);
++    #else
+     startTransition(strip.getTransition(), false); // start transition prior to change (no need to copy segment)
++    #endif
+     cct = k;
+     stateChanged = true; // send UDP/WS broadcast
+   }
+@@ -578,7 +728,11 @@ Segment &Segment::setCCT(uint16_t k) {
+ Segment &Segment::setOpacity(uint8_t o) {
+   if (opacity != o) {
+     //DEBUG_PRINTF_P(PSTR("- Starting opacity transition: %d\n"), o);
++    #ifdef WLED_TRANSITION_0_14
++    startTransition014(strip.getTransition(), TR014_FADE);
++    #else
+     startTransition(strip.getTransition(), blendingStyle != TRANSITION_FADE); // start transition prior to change
++    #endif
+     opacity = o;
+     stateChanged = true; // send UDP/WS broadcast
+   }
+@@ -589,7 +743,11 @@ Segment &Segment::setOption(uint8_t n, bool val) {
+   bool prev = (options >> n) & 0x01;
+   if (val == prev) return *this;
+   //DEBUG_PRINTF_P(PSTR("- Starting option transition: %d\n"), n);
++  #ifdef WLED_TRANSITION_0_14
++  if (n == SEG_OPTION_ON) startTransition014(strip.getTransition(), TR014_FADE);
++  #else
+   if (n == SEG_OPTION_ON) startTransition(strip.getTransition(), blendingStyle != TRANSITION_FADE); // start transition prior to change
++  #endif
+   if (val) options |=   0x01 << n;
+   else     options &= ~(0x01 << n);
+   stateChanged = true; // send UDP/WS broadcast
+@@ -602,7 +760,11 @@ Segment &Segment::setMode(uint8_t fx, bool loadDefaults) {
    if (fx >= strip.getModeCount()) fx = 0; // set solid mode
    // if we have a valid mode & is not reserved
    if (fx != mode) {
 +    #ifdef WLED_TRANSITION_0_14
-+    if (modeBlending014) // WLED 0.14.4: an effect change starts a transition only with light.tr.fx
-+    #endif
++    startTransition014(strip.getTransition(), TR014_FX);
++    #else
      startTransition(strip.getTransition(), true); // set effect transitions (must create segment copy)
++    #endif
      mode = fx;
      int sOpt;
-@@ -642,6 +706,9 @@ Segment &Segment::setPalette(uint8_t pal) {
+     // load default values from effect string
+@@ -642,7 +804,11 @@ Segment &Segment::setPalette(uint8_t pal) {
    }
    if (pal != palette) {
      //DEBUG_PRINTF_P(PSTR("- Starting palette transition: %d\n"), pal);
 +    #ifdef WLED_TRANSITION_0_14
-+    if (paletteFade014) // WLED 0.14.4: a palette change starts a transition only with light.tr.pal
-+    #endif
++    startTransition014(strip.getTransition(), TR014_PAL);
++    #else
      startTransition(strip.getTransition(), blendingStyle != TRANSITION_FADE); // start transition prior to change (no need to copy segment)
++    #endif
      palette = pal;
      stateChanged = true; // send UDP/WS broadcast
-@@ -1361,8 +1428,33 @@ void WS2812FX::service() {
+   }
+@@ -1356,6 +1522,10 @@ void WS2812FX::service() {
+       // if we arrive here, its always showtime (timeToShow == true)
+       doShow = true;
        if (!frozen) { //only run effect function if not frozen
++        #ifdef WLED_TRANSITION_0_14
++        seg.service014(nowUp);
++        continue;
++        #endif
          // Effect blending
          uint16_t prog = seg.progress();
-+        #ifdef WLED_TRANSITION_0_14
-+        // WLED 0.14.4 FX_fcn.cpp:1197-1210: the old effect runs while currentMode() still returns it, after the new one,
-+        // into the same LED buffer, with the new segment's colours and palette and its call counter held
-+        Segment::_paint014 = &seg;          // getOldSegment() answers only for the segment in service
-+        Segment *segO014 = seg.getOldSegment();
-+        const bool runOld014 = segO014 && seg.progress() < 0xFFFFU && segO014->mode != seg.mode;
-+        #endif
          seg.beginDraw(prog);                // set up parameters for get/setPixelColor() (will also blend colors and palette if blend style is FADE)
-         _currentSegment = &seg;             // set current segment for effect functions (SEGMENT & SEGENV)
-+        #ifdef WLED_TRANSITION_0_14
-+        Segment::_paint014 = &seg;
-+        Segment::_paintOn014 = seg.on;
-+        _mode[seg.mode]();
-+        seg.call++;
-+        if (runOld014) {
-+          uint32_t *own = segO014->pixels;
-+          segO014->pixels = seg.pixels;
-+          Segment::modeBlend(true);
-+          Segment::_paintOn014 = segO014->on;
-+          _currentSegment = segO014;
-+          _mode[segO014->mode]();
-+          Segment::modeBlend(false);
-+          segO014->pixels = own;
-+        }
-+        Segment::_paint014 = nullptr;
-+        if (false) {
-+        #endif
-         // workaround for on/off transition to respect blending style
-         _mode[seg.mode]();                  // run new/current mode (needed for bri workaround)
-         seg.call++;
-@@ -1379,6 +1471,9 @@ void WS2812FX::service() {
-           segO->call++;                     // increment old mode run counter
-           Segment::modeBlend(false);        // unset flag
-         }
-+        #ifdef WLED_TRANSITION_0_14
-+        }
-+        #endif
-       }
-     }
-   }
-@@ -1471,7 +1566,11 @@ void WS2812FX::blendSegment(const Segment &topSegment) const {
-   const size_t  stopIndx   = startIndx + length;
-   const unsigned progress  = topSegment.progress();
-   const unsigned progInv   = 0xFFFFU - progress;
-+  #ifdef WLED_TRANSITION_0_14
-+  uint8_t       opacity    = 255; // WLED 0.14.4 applies currentBri() at every write (Segment::paint014())
-+  #else
-   uint8_t       opacity    = topSegment.currentBri(); // returns transitioned opacity for style FADE
-+  #endif
-   uint8_t       cct        = topSegment.currentCCT();
-   if (gammaCorrectCol) opacity = gamma8inv(opacity); // use inverse gamma on brightness for correct color scaling after gamma correction (see #5343 for details)
- 
-@@ -1835,7 +1934,12 @@ void WS2812FX::setBrightness(uint8_t b, bool direct) {
+@@ -1823,7 +1993,11 @@ void WS2812FX::setBrightness(uint8_t b, bool direct) {
    BusManager::setBrightness(scaledBri(b));
    if (!direct) {
      unsigned long t = millis();
 +    #ifdef WLED_TRANSITION_0_14
-+    // WLED 0.14.4 FX_fcn.cpp setBrightness(): only when the next frame is more than 22 ms away (next_time = start + frame time)
-+    if (_lastServiceShow + _frametime > t + 22 && t - _lastShow > (_frametime < 16 ? 8U : 15U)) trigger();
++    if (_segments[0].next014 > t + 22 && t - _lastShow > MIN_SHOW_DELAY) trigger(); // WLED 0.14.4 FX_fcn.cpp:1424
 +    #else
      if (t - _lastShow > min(_frametime, uint16_t(FRAMETIME_FIXED))) trigger(); //apply brightness change immediately if no refresh soon, but don't speed up above 42fps
 +    #endif
@@ -242,31 +365,36 @@ index 99cca9d..476aa15 100644
  }
  
 diff --git a/wled00/cfg.cpp b/wled00/cfg.cpp
-index b2b2623..88911a8 100644
+index b2b2623..ccf5896 100644
 --- a/wled00/cfg.cpp
 +++ b/wled00/cfg.cpp
-@@ -537,6 +537,10 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
+@@ -535,7 +535,14 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
+   JsonObject light_tr = light["tr"];
+   int tdd = light_tr["dur"] | -1;
    if (tdd >= 0) transitionDelay = transitionDelayDefault = tdd * 100;
-   strip.setTransition(transitionDelayDefault);
-   CJSON(randomPaletteChangeTime, light_tr[F("rpc")]);
 +  #ifdef WLED_TRANSITION_0_14
-+  CJSON(Segment::modeBlending014, light_tr["fx"]); // WLED 0.14.4 cfg.cpp:361,365
++  CJSON(Segment::fadeTransition014, light_tr["mode"]); // WLED 0.14.4 cfg.cpp:360-365
++  CJSON(Segment::modeBlending014, light_tr["fx"]);
 +  CJSON(Segment::paletteFade014, light_tr["pal"]);
++  strip.setTransition(Segment::fadeTransition014 ? transitionDelayDefault : 0);
++  #else
+   strip.setTransition(transitionDelayDefault);
 +  #endif
+   CJSON(randomPaletteChangeTime, light_tr[F("rpc")]);
    CJSON(useHarmonicRandomPalette, light_tr[F("hrp")]);
  
-   JsonObject light_nl = light["nl"];
-@@ -1077,6 +1081,10 @@ void serializeConfig(JsonObject root) {
+@@ -1076,6 +1083,11 @@ void serializeConfig(JsonObject root) {
+ 
    JsonObject light_tr = light.createNestedObject("tr");
    light_tr["dur"] = transitionDelayDefault / 100;
-   light_tr[F("rpc")] = randomPaletteChangeTime;
 +  #ifdef WLED_TRANSITION_0_14
++  light_tr["mode"] = Segment::fadeTransition014; // WLED 0.14.4 cfg.cpp:832-835: pal an integer
 +  light_tr["fx"] = Segment::modeBlending014;
 +  light_tr["pal"] = Segment::paletteFade014;
 +  #endif
+   light_tr[F("rpc")] = randomPaletteChangeTime;
    light_tr[F("hrp")] = useHarmonicRandomPalette;
  
-   JsonObject light_nl = light.createNestedObject("nl");
 diff --git a/wled00/colors.cpp b/wled00/colors.cpp
 index 6a8580f..7b72a99 100644
 --- a/wled00/colors.cpp
@@ -303,68 +431,114 @@ index 898eb76..52bdf88 100644
  inline uint32_t color_blend16(uint32_t c1, uint32_t c2, uint16_t b) { return color_blend(c1, c2, b >> 8); };
  [[gnu::hot, gnu::pure]] uint32_t color_add(uint32_t, uint32_t, bool preserveCR = false);
  [[gnu::hot, gnu::pure]] uint32_t color_fade(uint32_t c1, uint8_t amount, bool video = false);
+diff --git a/wled00/json.cpp b/wled00/json.cpp
+index b27280f..b555ca4 100644
+--- a/wled00/json.cpp
++++ b/wled00/json.cpp
+@@ -328,6 +328,9 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
+     unsigned iStart = 0, iStop = 0;
+     unsigned iSet = 0; //0 nothing set, 1 start set, 2 range set
+ 
++    #ifdef WLED_TRANSITION_0_14
++    Segment::_paint014 = &seg; // WLED 0.14.4 json.cpp:293: the segment's setPixelColor() takes its currentBri()
++    #endif
+     for (size_t i = 0; i < iarr.size(); i++) {
+       if (iarr[i].is<JsonInteger>()) {
+         if (!iSet) {
+@@ -360,6 +363,9 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
+         iSet = 0;
+       }
+     }
++    #ifdef WLED_TRANSITION_0_14
++    Segment::_paint014 = nullptr;
++    #endif
+     strip.trigger(); // force segment update
+   }
+   // send UDP/WS if segment options changed (except selection; will also deselect current preset)
+@@ -403,17 +409,26 @@ bool deserializeState(JsonObject root, byte callMode, byte presetId)
+     tr = root[F("transition")] | -1;
+     if (tr >= 0) {
+       transitionDelay = tr * 100;
++      #ifdef WLED_TRANSITION_0_14
++      if (Segment::fadeTransition014) // WLED 0.14.4 json.cpp:340,348: with light.tr.mode only
++      #endif
+       strip.setTransition(transitionDelay);
+     }
+   }
+ 
+   blendingStyle = root[F("bs")] | blendingStyle;
+   blendingStyle &= 0x1F;
++  #ifdef WLED_TRANSITION_0_14
++  blendingStyle = TRANSITION_FADE; // WLED 0.14.4 fades only
++  #endif
+ 
+   // temporary transition (applies only once)
+   tr = root[F("tt")] | -1;
+   if (tr >= 0) {
+     jsonTransitionOnce = true;
++    #ifdef WLED_TRANSITION_0_14
++    if (Segment::fadeTransition014)
++    #endif
+     strip.setTransition(tr * 100);
+   }
+ 
+@@ -715,6 +730,9 @@ void serializeInfo(JsonObject root)
+   #ifdef WLED_GAMMA_AT_SOURCE
+   root[F("gamma")] = F("source-0.14.4"); // the colour gamma sits on the source and none on the output (wledlab reads it)
+   #endif
++  #ifdef WLED_TRANSITION_0_14
++  root[F("transition")] = F("transitions-0.14.4"); // cfg light.tr.mode, fx and pal are read and written (wledlab reads it)
++  #endif
+ 
+   JsonObject leds = root.createNestedObject(F("leds"));
+   leds[F("count")] = strip.getLengthTotal();
 diff --git a/wled00/led.cpp b/wled00/led.cpp
-index 131ff95..91b6fa7 100644
+index 131ff95..83de66e 100644
 --- a/wled00/led.cpp
 +++ b/wled00/led.cpp
-@@ -74,11 +74,16 @@ void applyBri() {
+@@ -74,12 +74,66 @@ void applyBri() {
  
  
  //applies global brightness and sets it as the "current" brightness (no transition)
 +#ifdef WLED_TRANSITION_0_14
++void applyFinalBri() { // WLED 0.14.4 led.cpp:88-92: only stateUpdated() asks for a frame, the end of a transition does not
++  briOld = bri;
++  briT = bri;
++  applyBri();
++}
++
 +static float tperLast014 = 0; // WLED 0.14.4 tperLast
-+#endif
- void applyFinalBri() {
-   briOld = bri;
-   briT = bri;
-   applyBri();
-+  #ifndef WLED_TRANSITION_0_14 // WLED 0.14.4: only stateUpdated() asks for a frame, the end of a transition does not
-   strip.trigger(); // force one last update
-+  #endif
- }
- 
- 
-@@ -122,11 +127,30 @@ void stateUpdated(byte callMode) {
-   // notify usermods of state change
-   UsermodManager::onStateChange(callMode);
- 
-+  #ifdef WLED_TRANSITION_0_14
-+  // WLED 0.14.4 led.cpp:136-155: every state update (re)starts the transition, the first one puts every segment into it
-+  if (strip.getTransition() == 0) {
-+    jsonTransitionOnce = false;
-+    transitionActive = false;
-+    applyFinalBri();
-+    strip.trigger();
-+  } else {
++
++// WLED 0.14.4 led.cpp:136-155: every state update (re)starts the transition from briT, the first one puts every segment
++// into it; without light.tr.mode the brightness is final at once
++static void stateTransition014() {
++  if (Segment::fadeTransition014) {
++    if (strip.getTransition() == 0) {
++      jsonTransitionOnce = false;
++      transitionActive = false;
++      applyFinalBri();
++      strip.trigger();
++      return;
++    }
 +    if (transitionActive) {
 +      briOld = briT;
 +      tperLast014 = 0;
 +    } else
 +      strip.setTransitionMode(true);
 +    transitionActive = true;
-+    transitionStartTime = now;
++    transitionStartTime = millis();
++  } else {
++    applyFinalBri();
++    strip.trigger();
 +  }
-+  if (false) {
-+  #else
-   if (strip.getTransition() == 0) {
-     jsonTransitionOnce = false;
-     transitionActive = false;
-     applyFinalBri();
-   } else {
-+  #endif
-     if (transitionActive) {
-       briOld = briT;
-     } else if (bri != briOld || stateChanged)
-@@ -163,7 +187,28 @@ void handleTransitions() {
-   //handle still pending interface update
-   updateInterfaces(interfaceUpdateCallMode);
- 
-+  #ifdef WLED_TRANSITION_0_14
-+  // WLED 0.14.4 led.cpp:185-206: briT from the float share of the time, refreshed once that share grew by 0.004
-   if (transitionActive && strip.getTransition() > 0) {
++}
++
++// WLED 0.14.4 led.cpp:185-206: briT from the float share of the transition time, refreshed once that share grew by 0.004
++static void handleTransitions014() {
++  if (transitionActive && strip.getTransition() > 0) {
 +    float tper = (millis() - transitionStartTime)/(float)strip.getTransition();
 +    if (tper >= 1.0f) {
-+      strip.setTransitionMode(false); // stop all transitions
++      strip.setTransitionMode(false);
 +      if (jsonTransitionOnce) strip.setTransition(transitionDelay);
 +      transitionActive = false;
 +      jsonTransitionOnce = false;
@@ -377,25 +551,97 @@ index 131ff95..91b6fa7 100644
 +    briT = briOld + ((bri - briOld) * tper);
 +    applyBri();
 +  }
-+  if (false) {
++}
++#else
+ void applyFinalBri() {
+   briOld = bri;
+   briT = bri;
+   applyBri();
+   strip.trigger(); // force one last update
+ }
++#endif
+ 
+ 
+ //called after every state changes, schedules interface updates, handles brightness transition and nightlight activation
+@@ -122,6 +176,9 @@ void stateUpdated(byte callMode) {
+   // notify usermods of state change
+   UsermodManager::onStateChange(callMode);
+ 
++  #ifdef WLED_TRANSITION_0_14
++  stateTransition014();
 +  #else
-+  if (transitionActive && strip.getTransition() > 0) {
+   if (strip.getTransition() == 0) {
+     jsonTransitionOnce = false;
+     transitionActive = false;
+@@ -134,6 +191,7 @@ void stateUpdated(byte callMode) {
+     transitionActive = true;
+     transitionStartTime = now;
+   }
 +  #endif
+   stateChanged = false;
+ }
+ 
+@@ -163,6 +221,9 @@ void handleTransitions() {
+   //handle still pending interface update
+   updateInterfaces(interfaceUpdateCallMode);
+ 
++  #ifdef WLED_TRANSITION_0_14
++  handleTransitions014();
++  #else
+   if (transitionActive && strip.getTransition() > 0) {
      int ti = millis() - transitionStartTime;
      int tr = strip.getTransition();
-     if (ti/tr) {
+@@ -180,6 +241,7 @@ void handleTransitions() {
+     briT = briOld + (deltaBri * ti / tr);
+     if (briTO != briT) applyBri();
+   }
++  #endif
+ }
+ 
+ 
+diff --git a/wled00/set.cpp b/wled00/set.cpp
+index fb516ac..9d3c282 100644
+--- a/wled00/set.cpp
++++ b/wled00/set.cpp
+@@ -1225,6 +1225,9 @@ bool handleSet(AsyncWebServerRequest *request, const String& req, bool apply)
+ 
+   pos = req.indexOf(F("TT="));
+   if (pos > 0) transitionDelay = getNumVal(req, pos);
++  #ifdef WLED_TRANSITION_0_14
++  if (Segment::fadeTransition014) // WLED 0.14.4 set.cpp:1067
++  #endif
+   strip.setTransition(transitionDelay);
+ 
+   //set time (unix timestamp)
+diff --git a/wled00/udp.cpp b/wled00/udp.cpp
+index 8980962..50c7079 100644
+--- a/wled00/udp.cpp
++++ b/wled00/udp.cpp
+@@ -669,7 +669,13 @@ void setRealtimePixel(uint16_t i, byte r, byte g, byte b, byte w)
+   #ifdef WLED_GAMMA_AT_SOURCE // WLED 0.14 (udp.cpp): realtime data takes the colour gamma on input unless no-gc is set
+   if (!arlsDisableGammaCorrection && gammaCorrectCol) { r = gamma8(r); g = gamma8(g); b = gamma8(b); w = gamma8(w); }
+   #endif
++  #ifdef WLED_TRANSITION_0_14
++  if (useMainSegmentOnly) Segment::_paint014 = &strip.getMainSegment(); // WLED 0.14.4 udp.cpp:605-607: seg.setPixelColor()
++  #endif
+   strip.setRealtimePixelColor(pix, RGBW32(r,g,b,w));
++  #ifdef WLED_TRANSITION_0_14
++  Segment::_paint014 = nullptr;
++  #endif
+ }
+ 
+ /*********************************************************************************************\
 diff --git a/wled00/wled.cpp b/wled00/wled.cpp
-index 308c939..def6e9b 100644
+index 308c939..dfb524d 100644
 --- a/wled00/wled.cpp
 +++ b/wled00/wled.cpp
-@@ -599,6 +599,32 @@ void WLED::setup()
+@@ -599,6 +599,28 @@ void WLED::setup()
  
  void WLED::beginStrip()
  {
 +  #ifdef WLED_TRANSITION_0_14
-+  // WLED 0.14.4 wled.cpp:509-531 (the factory's beginStrip, checked against the image): no black frame when the lamp
-+  // boots on, the boot preset is applied in the first loop pass, the brightness fades in from beginStrip on
-+  strip.setTransition(transitionDelayDefault);
++  // WLED 0.14.4 wled.cpp:509-531 with 16's relay and bus start: the transition stays as the cfg set it, applyPreset() only
++  // queues the boot preset for the first loop pass, colorUpdated() applies col[] and starts the transitions
 +  strip.finalizeInit();
 +  strip.makeAutoSegments();
 +  strip.setBrightness(0);
@@ -412,12 +658,25 @@ index 308c939..def6e9b 100644
 +    strip.show();
 +  }
 +  if (bootPreset > 0) applyPreset(bootPreset, CALL_MODE_INIT);
-+  setValuesFromMainSeg(); // the fork's col[] holds its default colour: the boot changes no segment value
 +  colorUpdated(CALL_MODE_INIT);
-+  // The factory applies its boot preset to a segment in no transition (its first frame is the boot segment at progress 0)
-+  for (unsigned i = 0; i < strip.getSegmentsNum(); i++) strip.getSegment(i).endTransition014();
 +  return;
 +  #endif
    // Initialize NeoPixel Strip and button
    strip.setTransition(0); // temporarily prevent transitions to reduce segment copies
    strip.finalizeInit(); // busses created during deserializeConfig() if config existed
+diff --git a/wled00/wled.h b/wled00/wled.h
+index 7f264a2..60c654d 100644
+--- a/wled00/wled.h
++++ b/wled00/wled.h
+@@ -413,7 +413,11 @@ WLED_GLOBAL bool gammaCorrectCol    _INIT(true);  // use gamma correction on col
+ WLED_GLOBAL bool gammaCorrectBri    _INIT(false); // use gamma correction on brightness
+ WLED_GLOBAL float gammaCorrectVal   _INIT(2.2f);  // gamma correction value
+ 
++#ifdef WLED_TRANSITION_0_14
++WLED_GLOBAL byte colPri[] _INIT_N(({ 255, 160, 0, 0 }));   // WLED 0.14.4 col[]: what beginStrip()'s colorUpdated() applies
++#else
+ WLED_GLOBAL byte colPri[] _INIT_N(({ 0, 0, 0, 0 }));   // current RGB(W) primary color. colPri[] should be updated if you want to change the color.
++#endif
+ WLED_GLOBAL byte colSec[] _INIT_N(({ 0, 0, 0, 0 }));   // current RGB(W) secondary color
+ 
+ WLED_GLOBAL byte nightlightTargetBri _INIT(0);      // brightness after nightlight is over

@@ -53,22 +53,66 @@ did), and every call in one frame reads that frame's time. The Exoy and cube ima
 The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
 (`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
 [`patches/glorb-transition.patch`](patches/glorb-transition.patch) (`WLED_TRANSITION_0_14`) runs WLED 0.14.4's
-transitions and boot; the factory image's `beginStrip`, `stateUpdated`, `handleTransitions` and `Segment::startTransition`
-are stock 0.14.4 (checked in image ba2decaa). The global brightness follows the float share of the transition time,
-refreshed once it grows by 0.004, and every state update restarts it from its current value. A segment stores its state
-at the first change of a transition only (with `light.tr.fx` its effect and data; `light.tr.pal` decides whether palettes
-blend, both read from cfg). Colours blend with 0.14.4's 16-bit weights, so a colour blended with itself loses one step:
-every preset recall, also of the same preset, lowers the segment colours by one for 700 ms. The old effect runs after the
-new one into the same buffer, blended over it by the remaining progress, with the new segment's colours and palette and
-its call counter held; the opacity applies at every write. At boot a lamp that boots on shows no black frame; the fork's
-default colour is blue (its `Segment` constructor stores 255); the boot preset meets a segment in no transition, as the
-factory's first frame shows (the boot segment at progress 0, byte for byte at brightness 45 and 255; why the stock code
-would differ is not found); the brightness fade started in `beginStrip` continues. Those first frames depend on
-`millis()` and on the time from `beginStrip` to the first loop pass (576.5 to 579.2 ms on the factory, from its first
-frame), which the factory recordings do not carry.
-[`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
-(render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
-serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
+transitions as the 0.14.4 source writes them; [`check_glorb_transition.py`](check_glorb_transition.py) runs the patched
+functions on the host against that source (in the release CI on the configured fleet_glorb source, in `make test` on the
+patch's lines). The global brightness follows the float share of the transition time, refreshed once it grows by 0.004;
+every state update restarts it from its current value, and only a state update asks for a frame. A change starts a
+transition only with its cfg switch, as 0.14.4's setters do: `light.tr.mode` for colours, opacity, CCT and on/off,
+`light.tr.fx` for effects, `light.tr.pal` for palettes, all three read from and written to cfg.json as 0.14.4 does (`pal`
+an integer, as the factory cfg has it). The first change stores the segment as it was (with `light.tr.fx` its effect
+state and data), later changes during the transition store nothing and restart nothing, and `progress()` reads
+`millis()` at every call. Colours blend with 0.14.4's 16-bit weights, so a colour blended with itself loses one step:
+every preset recall, also of the same preset, lowers the segment colours by one for 700 ms. The new effect runs, then,
+while 0.14.4's `currentMode()` still returns the old one, the old effect on the same segment with its own state (speed,
+sliders, options, `aux0/1`, `step`, data; its call counter held) over the same LEDs, blended by the remaining progress.
+Every write takes the segment's opacity as 0.14.4's `setPixelColor()` did, per-LED JSON and realtime data on the main
+segment (`mso`) included, and the fade is the only blending style. An effect change keeps the LEDs (0.14.4 frees only
+the effect data), so Black Hole and Frizzles start from the previous composite. The Image effect draws only at its frame
+ticks; in a transition it starts every frame from its own last frame, as an effect that draws every frame. A brightness
+change asks for a frame only when segment 0's next 0.14.4 frame is more than 22 ms away (0.14.4's `next_time`: 350 ms
+after a Solid frame outside a transition, else the frame time, which every factory effect returns). The boot is 0.14.4's
+`beginStrip()` with WLED 16's bus and relay start: the transition as the cfg sets it, `applyPreset()` queues the boot
+preset for the first loop pass, `colorUpdated()` applies 0.14.4's `col[]` (255, 160, 0) and starts the transitions; the
+fork's default colour is blue (its `Segment` constructor stores 255, as read from image ba2decaa). Not as 0.14.4: WLED 16
+renders every segment every frame (0.14.4 leaves a Solid segment alone for 350 ms), an Image effect that is the old
+effect of a transition draws at its ticks only, and the Image frame the transition keeps holds the opacity it was drawn
+with. A flash onto this image adds `light.tr.mode`, `fx` and `pal` to cfg.json (`/json/info` `"transition"` reports
+`transitions-0.14.4`); `wledlab.py flash` expects them there, and gone after a flash to an image without them.
+
+Open: the factory's boot and its preset-to-preset transitions are not recorded against the port. The factory's first
+frames after power-on (the S-continuous references of 2026-11-30, brightness 45 and 255) show the boot preset's segment
+at progress 0, which stock 0.14.4 does not obviously produce: its `colorUpdated()` starts a colour transition from the
+constructor's colour before the queued preset applies. Ending every transition after the boot or taking the segment's
+values first (`setValuesFromMainSeg()`) fit those frames as well, and the image has not shown either; the port runs stock
+0.14.4 until a bench recording settles the cause:
+
+1. Fixtures: the factory GLORB on image ba2decaa with its own cfg.json and presets.json, and a port GLORB on
+   `fleet_glorb_telemetry` from the same commit as the release image, installed as in the top README (factory presets,
+   palettes, ledmap, cfg overrides). Each lamp's LED data line on the tap recorder the S-continuous references used, the
+   port's S3 USB serial open for its LFT1 records (TycVirtualLab `vfl/telemetry.py` reads them). Before every run read
+   `sensor.house_mode_code` and `binary_sensor.lightshow_armed`: no run while party or armed.
+
+   ```sh
+   fleet/build.sh ../WLED-v16.0.1 fleet_glorb_telemetry
+   python3 wledlab.py flash --host <port lamp> --firmware fleet/out/fleet_glorb_telemetry.bin --mac <its MAC>
+   ```
+
+2. Boot: boot preset 1, `def.bri` 45 and then 255, `def.on` false and then true; power the lamp on with the recorder
+   running from 1 s before to 3 s after, three times per setting. Compare the first 40 frames: the time from the first
+   frame to the boot preset's first frame, the segment colours and the brightness of every frame against the 0.14.4 ramp,
+   and on the port the LFT1 `millis()` of the first frame and of the frame the boot preset first shows in.
+3. Preset to preset: each lamp on preset 1 for 10 s, then two recalls 300 ms apart, posted from the host and timed there
+   (`python3 -c 'import time,urllib.request as u;r=lambda p:u.urlopen(u.Request("http://<lamp>/json/state",data=p,method="POST"));t=time.monotonic();r(b"{\"ps\":2}");time.sleep(max(0,0.3-(time.monotonic()-t)));r(b"{\"ps\":4}");print(time.monotonic()-t)'`),
+   for the pairs 1→2→4, 4→7→10, 10→12→13 and 1→1→1 (the same preset), at brightness 45 and 255, three times each, the
+   recorder running from 1 s before to 2 s after. Compare frame by frame: the first changed frame, the old effect's share
+   per frame, the one-step colour loss, and that the second recall does not restart the transition (0.14.4 keeps the
+   state of the first change).
+4. Telemetry: the port's LFT1 records carry per frame `millis()`, `strip.now`, the render counters and the bus start, so
+   each port frame maps to the `millis()` its transition progress comes from; the factory frames map through the
+   recorder's clock and the host's post times. Import both with TycVirtualLab's tap importer, as the references were.
+   [`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
+   (render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
+   serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
 
 - `fleet_esp32` is the stock `ESP32` release env (`esp32dev` with
   `audioreactive`) with the same release name. The Couch strip and the Moon

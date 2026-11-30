@@ -12,6 +12,7 @@ on:
       - fleet/build.sh
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
+      - fleet/check_glorb_transition.py
       - fleet/check_glorb_envelope.py
       - fleet/check_glorb_icache.py
       - fleet/platformio_override.ini
@@ -24,6 +25,7 @@ on:
       - fleet/build.sh
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
+      - fleet/check_glorb_transition.py
       - fleet/check_glorb_envelope.py
       - fleet/check_glorb_icache.py
       - fleet/platformio_override.ini

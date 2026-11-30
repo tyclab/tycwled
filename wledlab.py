@@ -1544,9 +1544,32 @@ WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an 
 # show(), so the factory's 2.8 meant for the source halves its light.
 SOURCE_GAMMA = "source-0.14.4"
 OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
+# fleet_glorb runs WLED 0.14.4's transitions (/json/info "transition" with this value, the string in its image) and reads and
+# writes light.tr.mode, fx and pal in cfg.json as 0.14.4 does; WLED 16 writes none. Their values on a cfg without them:
+TRANSITION_014 = "transitions-0.14.4"
+TRANSITION_014_DEFAULTS = {"mode": True, "fx": True, "pal": 0}
 # An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value
 # and carries the string; on any other Exoy image um.Exoy.orig_limit true processes the output twice.
 EXOY_DIRECT = "original-direct"
+
+
+def transition_cfg(expected, info):
+    """The cfg a flash expects for light.tr.mode, fx and pal: an image that reports TRANSITION_014 (/json/info
+    "transition") writes them, from cfg.json or at their defaults; any other image writes none. Returns it and what
+    changed, for the report."""
+    runs = info.get("transition") == TRANSITION_014
+    tr = ((expected or {}).get("light") or {}).get("tr")
+    if not isinstance(tr, dict):
+        return expected, []
+    out, changed = json.loads(json.dumps(expected)), []
+    for key, value in TRANSITION_014_DEFAULTS.items():
+        if runs and key not in tr:
+            out["light"]["tr"][key] = value
+            changed.append(f"light.tr.{key}: <absent> -> {json.dumps(value)}")
+        elif not runs and key in tr:
+            del out["light"]["tr"][key]
+            changed.append(f"light.tr.{key}: {json.dumps(tr[key])} -> <absent>")
+    return out, changed
 
 
 def exoy_orig_limit(cfg):
@@ -1802,6 +1825,10 @@ def _cmd_flash(a, access):
     if reset_exoy and old_image(info0, info1):
         expected_cfg = exoy_set(a, cfg0, expected_cfg, True)
         print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
+    expected_cfg, tr_keys = transition_cfg(expected_cfg, info1)
+    if tr_keys:
+        print(f"{', '.join(tr_keys)}: the lamp runs vid {info1.get('vid')}, which "
+              f"{'reads and writes' if info1.get('transition') == TRANSITION_014 else 'has no'} WLED 0.14.4 transitions")
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")

@@ -8,7 +8,8 @@ Runs the configured firmware code (fleet_glorb's compile database: patched, with
 - gamma: once, at the source, as gc.col/gc.val say (0.14.4 colors.cpp:362-381, FX_fcn.cpp:238-251,1189,
   json.cpp:292, udp.cpp:599-604; custom palettes and gamma8 take the raw table, fcn_declare.h:64), none on the
   output and no inverse table anywhere;
-- beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer().
+- beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer();
+- the transitions, the brightness ramp and the boot as 0.14.4 runs them (check_glorb_transition.py).
 """
 
 import argparse
@@ -300,12 +301,15 @@ struct Segment {
   void setDrawDimensions() {}
   bool isInTransition() const { return trans; }
   unsigned mockProg = 0xFFFF; static bool paletteFade014;  // the transition patch reads progress() itself
+  static const Segment *_paint014;
   uint16_t progress() const { return trans ? mockProg : 0xFFFFu; }
   void loadPalette(CRGBPalette16 &targetPalette, uint8_t pal);
   void beginDraw(uint16_t prog);
+  void blendInTransition014();
 };
 uint32_t Segment::_currentColors[3];
 bool Segment::paletteFade014 = false;
+const Segment *Segment::_paint014 = nullptr;
 // WLED 0.14.4 colors.cpp color_blend(c1, c2, blend, b16 = true): what a transition blends with (glorb-transition.patch)
 uint32_t blend014ref(uint32_t a, uint32_t b, unsigned p) {
   if (p == 0) return a;
@@ -476,12 +480,14 @@ def gamma_program(fx, col, js, udp):
         COLOUR, GAMMA_PRELUDE, klass, tables, function(col, "NeoGammaWLEDMethod::calcGammaTable"),
         function(col, "NeoGammaWLEDMethod::Correct"), function(col, "color_blend"), function(col, "color_blend014"), blend16,
         SEGMENT_MOCK,
-        function(fx, "Segment::loadPalette"), function(fx, "Segment::beginDraw"),
+        function(fx, "Segment::loadPalette"), function(fx, "Segment::blendInTransition014"), function(fx, "Segment::beginDraw"),
         "bool outputGamma() {", between(show, "bool useGammaCorrection", "for (size_t i = 0; i < totalLen"),
         "return useGammaCorrection; }",
         "uint8_t opacityAfterGamma(uint8_t o) { uint8_t opacity = o;", opacity, "return opacity; }",
         "uint32_t perLed(uint8_t *rgbw) {", per_led, "return c; }",
-        "struct { uint32_t last; void setRealtimePixelColor(unsigned, uint32_t c) { last = c; } } strip;",
+        "bool useMainSegmentOnly = false;",
+        "struct { uint32_t last; Segment main; void setRealtimePixelColor(unsigned, uint32_t c) { last = c; }",
+        "         Segment &getMainSegment() { return main; } } strip;",
         "uint16_t arlsOffset = 0;", function(udp, "setRealtimePixel"), GAMMA_DRIVER])
 
 
@@ -649,6 +655,8 @@ def verify(database):
         raise ValueError(f"/json/info does not report gamma {wledlab.SOURCE_GAMMA!r}, which wledlab install and flash read")
     print(f"/json/info reports gamma {wledlab.SOURCE_GAMMA!r}, the string wledlab install and flash look for", flush=True)
     compile_and_run(COLOUR + BEAT_PRELUDE + function(preprocess(database, "util.cpp"), "beat88") + BEAT_DRIVER)
+    import check_glorb_transition  # noqa: E402 -- the transitions on the same configured source
+    check_glorb_transition.verify(database)
 
 
 if __name__ == "__main__":
