@@ -1362,19 +1362,33 @@ def _cmd_install(a, access=None):
             sys.exit("the look from before the install did not come back")
 
 
+def _merged(base, over):
+    out = json.loads(json.dumps(base))
+    for k, v in over.items():
+        out[k] = _merged(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else json.loads(json.dumps(v))
+    return out
+
+
 def cfg_payload(overrides, current):
     """The /json/cfg body for `overrides` on a lamp whose cfg reads `current`.
 
     WLED 16 clears the paired ESP-NOW remotes on every /json/cfg write that carries no
     "nw" block: cfg.cpp runs linked_remotes.clear() before it looks for nw.linked_remote
     (since PR 4654, 16.0.0 through main). So the lamp's own espnow flag and remote list
-    ride along, unless the overrides set "nw" themselves."""
+    ride along, unless the overrides set "nw" themselves.
+
+    A write with a "um" block runs every usermod's readFromConfig() on it (cfg.cpp), and one
+    that reads a missing key as its default (syslog_events.cpp: host, port, hostname) resets
+    it. So an override's "um" goes out over the lamp's own usermod blocks."""
     payload = json.loads(json.dumps(overrides))
     nw = current.get("nw") if isinstance(current, dict) else None
     if "nw" not in payload and isinstance(nw, dict):
         carry = {k: nw[k] for k in ("espnow", "linked_remote") if k in nw}
         if carry:
             payload["nw"] = carry
+    um = current.get("um") if isinstance(current, dict) else None
+    if isinstance(payload.get("um"), dict) and isinstance(um, dict):
+        payload["um"] = _merged(um, payload["um"])
     return payload
 
 
