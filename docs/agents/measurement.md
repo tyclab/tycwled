@@ -2,10 +2,10 @@
 
 Read for this topic; paths below are relative to the repository root unless stated otherwise.
 
-- WLED 16 gammas every rendered pixel; the fork does not. The port runs `gc` 1.0
-  (`glorb/wled16-port/cfg-overrides.json`); `fleet_glorb` puts the fork's 2.8 on segment colours and
-  palettes 2-5 at the source, as 0.14.4 (`WLED_GAMMA_AT_SOURCE`). With matched gamma, the lamps' own mA
-  estimates are comparable and `verify` checks the current ratio.
+- Stock WLED 16 gammas every rendered pixel; the fork does not. `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`)
+  puts the gamma on the source as 0.14.4 and none on the output, so the port carries the factory's `gc`
+  2.8 (`glorb/wled16-port/cfg-overrides.json`); on a stock 16 image that `gc` halves the light. With
+  matched gamma, the lamps' own mA estimates are comparable and `verify` checks the current ratio.
 - 0.14 writes effects THROUGH the ledmap: the 40 unmapped cells drop writes and read black —
   energy sinks in fade/blur loops. The usermod reproduces this via `glorb_cellMapped()` in
   `glorb_fx.cpp`; do not remove that gating.

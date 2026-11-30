@@ -1,38 +1,19 @@
 diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 --- a/wled00/FX_fcn.cpp
 +++ b/wled00/FX_fcn.cpp
-@@ -56,6 +56,18 @@ uint16_t Segment::_clipStop = 0;
- uint8_t  Segment::_clipStartY = 0;
- uint8_t  Segment::_clipStopY = 1;
- 
-+#ifdef WLED_GAMMA_AT_SOURCE
-+// WLED 0.14 gamma placement: segment colours and the colour palettes 2-5 carry the gamma, the output none.
-+// Same table as 0.14's NeoGammaWLEDMethod::calcGammaTable(); the configured (output) gamma stays as set.
-+static uint32_t gammaAtSource32(uint32_t c) {
-+  static uint8_t table[256];
-+  if (table[255] != 255) {
-+    for (size_t i = 0; i < 256; i++) table[i] = (int)(powf((float)i / 255.0f, WLED_GAMMA_AT_SOURCE) * 255.0f + 0.5f);
-+  }
-+  return RGBW32(table[R(c)], table[G(c)], table[B(c)], table[W(c)]);
-+}
-+#endif
-+
- // copy constructor
- Segment::Segment(const Segment &orig) {
-   //DEBUG_PRINTF_P(PSTR("-- Copy segment constructor: %p -> %p\n"), &orig, this);
-@@ -232,6 +244,11 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
+@@ -232,6 +232,11 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
    // palette 0 is a varying palette depending on effect and may be replaced by segment's color if so
    // instructed in color_from_palette()
    if (pal == 0) pal = _default_palette; // _default_palette is set in setMode(), differs depending on effect
-+  #ifdef WLED_GAMMA_AT_SOURCE
-+  const auto paletteColor = [this](unsigned i) { return gammaAtSource32(colors[i]); };
++  #ifdef WLED_GAMMA_AT_SOURCE // WLED 0.14: palettes 2-5 take the colour gamma (gc.col, gc.val) from the segment colours
++  const auto paletteColor = [this](unsigned i) { return gamma32(colors[i]); };
 +  #else
 +  const auto paletteColor = [this](unsigned i) { return colors[i]; };
 +  #endif
    const int umCount   = usermodPalettes.size();
    const int custCount = customPalettes.size();
    if (pal >= FIXED_PALETTE_COUNT) {
-@@ -249,25 +266,25 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
+@@ -249,25 +254,25 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
        targetPalette = _randomPalette; //random palette is generated at intervals in handleRandomPalette()
        break;
      case 2: {//primary color only
@@ -67,13 +48,104 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
          targetPalette = CRGBPalette16(prim,prim,prim,prim,prim,sec,sec,sec,sec,sec,ter,ter,ter,ter,ter,prim);
        } else {
          targetPalette = CRGBPalette16(prim,prim,prim,prim,prim,prim,prim,prim,sec,sec,sec,sec,sec,sec,sec,sec);
-@@ -429,6 +446,9 @@ void Segment::beginDraw(uint16_t prog) {
+@@ -429,6 +434,9 @@ void Segment::beginDraw(uint16_t prog) {
      Segment::_currentPalette = tmpPalette; // copy transitioning/temporary palette
      #endif
    }
-+  #ifdef WLED_GAMMA_AT_SOURCE
-+  for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = gammaAtSource32(_currentColors[i]); // after the blend, as 0.14
++  #ifdef WLED_GAMMA_AT_SOURCE // WLED 0.14: the segment colours take the colour gamma after the transition blend
++  for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = gamma32(_currentColors[i]);
 +  #endif
  }
  
  // relies on WS2812FX::service() to call it for each frame
+@@ -1713,6 +1721,9 @@ void WS2812FX::show() {
+   if (cctFromRgb) BusManager::setSegmentCCT(-1);
+   // use color gamma correction if enabled, not in realtime mode with gamma disabled or currently overriding RT mode
+   bool useGammaCorrection = gammaCorrectCol && !(realtimeMode && arlsDisableGammaCorrection && !realtimeOverride);
++  #ifdef WLED_GAMMA_AT_SOURCE
++  useGammaCorrection = false; // WLED 0.14: the colours carry the gamma, the output none
++  #endif
+ 
+   for (size_t i = 0; i < totalLen; i++) {
+     // when correctWB is true setSegmentCCT() will convert CCT into K with which we can then
+diff --git a/wled00/colors.cpp b/wled00/colors.cpp
+--- a/wled00/colors.cpp
++++ b/wled00/colors.cpp
+@@ -276,6 +276,13 @@ void loadCustomPalettes() {
+       DEBUGFX_PRINTF_P(PSTR("Reading palette from %s\n"), fileName);
+       if (readObjectFromFile(fileName, nullptr, &pDoc)) {
+         JsonArray pal = pDoc[F("palette")];
++        #ifdef WLED_GAMMA_AT_SOURCE
++        // WLED 0.14 gammas a custom palette's stops at load; a file holding a fork built-in gradient ("builtin") does not
++        const bool builtin = !pDoc[F("builtin")].isNull();
++        const auto stop = [builtin](uint8_t v) -> uint8_t { return builtin ? v : gamma8(v); };
++        #else
++        const auto stop = [](uint8_t v) -> uint8_t { return v; };
++        #endif
+         if (!pal.isNull() && pal.size()>3) { // not an empty palette (at least 2 entries)
+           memset(tcp, 255, sizeof(tcp));
+           if (pal[0].is<int>() && pal[1].is<const char *>()) {
+@@ -286,7 +293,7 @@ void loadCustomPalettes() {
+               uint8_t rgbw[] = {0,0,0,0};
+               if (colorFromHexString(rgbw, pal[i+1].as<const char *>())) { // will catch non-string entires
+                 tcp[ j ] = (uint8_t) pal[ i ].as<int>(); // index
+-                for (size_t c=0; c<3; c++) tcp[j+1+c] = rgbw[c]; // only use RGB component
++                for (size_t c=0; c<3; c++) tcp[j+1+c] = stop(rgbw[c]); // only use RGB component
+                 DEBUGFX_PRINTF_P(PSTR("%2u -> %3d [%3d,%3d,%3d]\n"), i, int(tcp[j]), int(tcp[j+1]), int(tcp[j+2]), int(tcp[j+3]));
+                 j += 4;
+               }
+@@ -296,7 +303,7 @@ void loadCustomPalettes() {
+             palSize -= palSize % 4; // make sure size is multiple of 4
+             for (size_t i=0; i<palSize && pal[i].as<int>()<256; i+=4) {
+               tcp[ i ] = (uint8_t) pal[ i ].as<int>(); // index
+-              for (size_t c=0; c<3; c++) tcp[i+1+c] = (uint8_t) pal[i+1+c].as<int>();
++              for (size_t c=0; c<3; c++) tcp[i+1+c] = stop((uint8_t) pal[i+1+c].as<int>());
+               DEBUGFX_PRINTF_P(PSTR("%2u -> %3d [%3d,%3d,%3d]\n"), i, int(tcp[i]), int(tcp[i+1]), int(tcp[i+2]), int(tcp[i+3]));
+             }
+           }
+diff --git a/wled00/colors.h b/wled00/colors.h
+--- a/wled00/colors.h
++++ b/wled00/colors.h
+@@ -49,9 +49,16 @@ class NeoGammaWLEDMethod {
+     static uint8_t gammaT_inv[];
+ };
+ #define gamma32(c) NeoGammaWLEDMethod::Correct32(c)
++#ifdef WLED_GAMMA_AT_SOURCE
++// WLED 0.14 placement: gamma8 is NeoGammaWLEDMethod::Correct (gc.col on/off), and the output carries no gamma to invert
++#define gamma8(c)  NeoGammaWLEDMethod::Correct(c)
++#define gamma32inv(c) (c)
++#define gamma8inv(c)  (c)
++#else
+ #define gamma8(c)  NeoGammaWLEDMethod::rawGamma8(c)
+ #define gamma32inv(c) NeoGammaWLEDMethod::inverseGamma32(c)
+ #define gamma8inv(c)  NeoGammaWLEDMethod::rawInverseGamma8(c)
++#endif
+ [[gnu::hot, gnu::pure]] uint32_t color_blend(uint32_t c1, uint32_t c2 , uint8_t blend);
+ inline uint32_t color_blend16(uint32_t c1, uint32_t c2, uint16_t b) { return color_blend(c1, c2, b >> 8); };
+ [[gnu::hot, gnu::pure]] uint32_t color_add(uint32_t, uint32_t, bool preserveCR = false);
+diff --git a/wled00/json.cpp b/wled00/json.cpp
+--- a/wled00/json.cpp
++++ b/wled00/json.cpp
+@@ -353,6 +353,9 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
+ 
+         if (iSet < 2 || iStop <= iStart) iStop = iStart + 1;
+         uint32_t c = RGBW32(rgbw[0], rgbw[1], rgbw[2], rgbw[3]);
++        #ifdef WLED_GAMMA_AT_SOURCE
++        c = gamma32(c); // WLED 0.14 (json.cpp): per-LED colours take the colour gamma
++        #endif
+         while (iStart < iStop) seg.setRawPixelColor(iStart++, c); // sets pixel color without 1D->2D expansion, grouping or spacing
+         iSet = 0;
+       }
+diff --git a/wled00/udp.cpp b/wled00/udp.cpp
+--- a/wled00/udp.cpp
++++ b/wled00/udp.cpp
+@@ -666,6 +666,9 @@ void handleNotifications()
+ void setRealtimePixel(uint16_t i, byte r, byte g, byte b, byte w)
+ {
+   unsigned pix = i + arlsOffset;
++  #ifdef WLED_GAMMA_AT_SOURCE // WLED 0.14 (udp.cpp): realtime data takes the colour gamma on input unless no-gc is set
++  if (!arlsDisableGammaCorrection && gammaCorrectCol) { r = gamma8(r); g = gamma8(g); b = gamma8(b); w = gamma8(w); }
++  #endif
+   strip.setRealtimePixelColor(pix, RGBW32(r,g,b,w));
+ }
+ 

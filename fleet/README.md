@@ -154,8 +154,9 @@ the loop 40 s); since the GLORB build runs the factory's timing (README, GLORB f
 more than that has passed, every 24 ms, so a wave takes 4.1 s and the loop 41 s. The waves were drawn
 for WLED 16's output scaling, which at brightness 45 kept an LED's brightest channel odd, 23 levels:
 the level is set in light, never below a quarter of the crest, and every LED moves by at most one of
-those 2-count steps a frame. The GLORB build now scales as the factory does (46 levels at 45); the
-files still move every LED by at most 2 counts a frame. One colour table for the loop would round the
+those 2-count steps a frame. The GLORB build now scales as the factory does, 46 levels at 45 one count
+apart, so a frame still moves each LED by at most one of the reviewed steps of light (2/255 of a
+channel's full light), now in at most two smaller ones. One colour table for the loop would round the
 levels by more than a step, so the file carries one table per frame (`frameTables` in draw.js; WLED's
 decoder reads them).
 
@@ -167,9 +168,10 @@ violet and between violet and red, so `mkgifs.py` holds every drawn colour at le
 committed GIF on its lamp's gamma.
 
 The files are drawn for a lamp that applies WLED's output gamma of 2.8, as the curtain, the
-couch, the Moon and the Exoy lamps do. The GLORBs run gamma 1.0 (`glorb/wled16-port/cfg-overrides.json`),
-so their `20x6` files hold the values that table gives the other lamps: every lamp then puts the same
-values on the wire. A lamp whose gamma setting changes needs its file regenerated.
+couch, the Moon and the Exoy lamps do. The GLORBs' build applies no gamma to the output (its gamma sits
+on segment colours and palettes, as the factory's WLED 0.14.4; README, GLORB facts), so their `20x6`
+files hold the values that table gives the other lamps: every lamp then puts the same values on the
+wire. A lamp whose output gamma changes needs its file regenerated.
 
 ## TycStation effects
 

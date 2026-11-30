@@ -288,7 +288,7 @@ function tycFlow(w, h) {
 // longitude 2π(x + .5) / 20, as the lightshow places it (lightshow #124). look(u, d, t)
 // gives [colour, level] at u, -1 to 1 across the front display, d the angle from the front's centre, lon the column's
 // longitude in turns from the front, -.5 to .5. A back LED shows its mirror image on the front (operator, 2026-11-09:
-// "a 'front' display and backside ambient"). Colour gamma 1.0.
+// "a 'front' display and backside ambient"). No output gamma: the GLORB build puts none on its wire.
 function ball(L, delay, look) {
   const { front, span, backLevel } = LOOK.ball, half = Math.min(1, span) * Math.PI;
   return { w: 20, h: 6, lampGamma: 1, L, delay, draw(g, t) {

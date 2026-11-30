@@ -1,8 +1,9 @@
 """The GLORB build runs WLED 0.14.4's engine around the effects, as the factory firmware does.
 
 The patches' own code is compiled on the host against 0.14.4's arithmetic: NeoPixelBusLg 2.7.5's dimming and
-0.14.4's current limit, its gamma table and beat88 on strip.now. fleet/check_glorb_engine.py runs the same checks, the
-frame gate and the whole bus path on the configured firmware source after the CI build.
+0.14.4's current limit, and beat88 on strip.now. fleet/check_glorb_engine.py runs these and the rest on the configured
+firmware source after the CI build: the frame gate, the real BusDigital from its constructor on, and the gamma from
+segment colours, palettes, per-LED JSON, realtime input and custom palette files to the wire.
 """
 import json
 import re
@@ -42,16 +43,9 @@ def glorb_flags():
 class Helpers(unittest.TestCase):
     def test_bus_dimming_and_current_limit_equal_neopixelbuslg_and_0_14_4(self):
         source = new_side("glorb-output-stage.patch")
-        helpers = "#define IRAM_ATTR\n" + engine.function(source, "dimLikeWLED014") + "\n" + engine.function(
-            source, "limitBriLikeWLED014")
+        helpers = (f"#define IRAM_ATTR\n#define MA_FOR_ESP {glorb_flags()['MA_FOR_ESP']}\n"
+                   + engine.function(source, "dimLikeWLED014") + "\n" + engine.function(source, "limitBriLikeWLED014"))
         engine.compile_and_run(engine.COLOUR + engine.ORACLE_LIMIT + helpers + engine.DIM_DRIVER)
-
-    def test_source_gamma_is_0_14_4s_table_at_the_built_value(self):
-        gamma = glorb_flags()["WLED_GAMMA_AT_SOURCE"]
-        self.assertEqual(gamma, "2.8f")  # glorb/factory-0.14.4-GLORB.1.3/cfg.json light.gc.col
-        source = f"#define WLED_GAMMA_AT_SOURCE {gamma}\n" + engine.function(new_side("glorb-source-gamma.patch"),
-                                                                             "gammaAtSource32")
-        engine.compile_and_run(engine.COLOUR + source + engine.GAMMA_DRIVER)
 
     def test_beat88_follows_strip_now(self):
         source = engine.function(new_side("beat88-strip-now.patch"), "beat88")
@@ -68,9 +62,17 @@ class Configuration(unittest.TestCase):
             self.assertTrue(patched, define)
         self.assertEqual(flags["MA_FOR_ESP"], "100")  # 0.14.4 FX_fcn.cpp:1260
 
-    def test_output_gamma_stays_off_so_the_source_gamma_is_the_only_one(self):
+    def test_the_gamma_settings_are_the_factorys_and_the_build_puts_them_on_the_source(self):
         cfg = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())
-        self.assertEqual(cfg["light"]["gc"], {"bri": 1.0, "col": 1.0, "val": 1.0})
+        factory = json.loads((ROOT / "glorb/factory-0.14.4-GLORB.1.3/cfg.json").read_text())
+        self.assertEqual(cfg["light"]["gc"], factory["light"]["gc"])
+        self.assertIn("useGammaCorrection = false;", new_side("glorb-source-gamma.patch"))
+
+    def test_the_tycstation_looks_see_no_output_gamma_on_the_glorb(self):
+        # The arm waves and the TycStation palette hold wire values on a lamp whose show() applies no gamma.
+        source = (ROOT / "usermods/tycstation_fx/tycstation_fx.cpp").read_text()
+        self.assertEqual(source.count("gammaCorrectCol"), 1)
+        self.assertRegex(source, r"#ifdef WLED_GAMMA_AT_SOURCE\s+return false;\s+#else\s+return gammaCorrectCol;")
 
     def test_the_microphone_squelch_is_the_factorys(self):
         port = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())

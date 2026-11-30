@@ -63,7 +63,8 @@ main-loop pass, after that pass's one microphone step; this build calls it once
 per step of the 429 µs clock, so the main loop's own rate no longer sets it
 (`fleet/check_glorb_envelope.py`: a fall from 200 takes 0.613 s at every loop
 period from 50 µs to 5 ms, where calling it once per pass took 0.400 s at the
-lamps' 280 µs). The figures below were recorded before that change. On the
+lamps' 3,538-3,553 loops a second, about 280 µs each, read on 2026-11-30). The
+figures below were recorded before that change. On the
 same bench recordings, 0.85 to 1.10 s after the tone stopped, Running advanced
 this many steps per frame:
 

@@ -13,15 +13,19 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
   only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
-  as on the factory image (24.00 ms on the bench; this build drew every 23.36 ms). Each channel leaves
-  as NeoPixelBusLg dims it, (v × (bri + 1)) >> 8, with 0.14.4's current limit, instead of WLED 16's video
-  scaling, which at brightness 45 lit 14 % more LEDs and never left the brightest channel even. Segment
-  colours and palettes 2-5 take gamma 2.8 at the source, as 0.14.4; the output gamma stays 1.0.
+  as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all
+  return `FRAMETIME`; this build drew every 23.36 ms). Each channel leaves as NeoPixelBusLg dims it,
+  (v × (bri + 1)) >> 8, with 0.14.4's current limit, instead of WLED 16's video scaling, which at
+  brightness 45 lit 14 % more LEDs and never left the brightest channel even. The gamma sits where 0.14.4
+  puts it, as `gc.col`/`gc.val` say: segment colours, palettes 2-5, per-LED JSON colours, realtime input
+  without `no-gc`, an effect's own `gamma8` and custom palette files at load; none on the output and no
+  inverse table. `cfg-overrides.json` carries the factory's `gc` (2.8) and squelch 4 (both lamps read 0),
+  and the six palette files name their factory palette (`"builtin"`), which keeps their stops.
   AudioReactive's limiter runs once per 429 µs microphone step, as 0.14.4 once per main-loop pass; at
-  the lamps' 3,600 loops a second it ran 1.5 times as fast. The microphone squelch is the factory's 4
-  (`cfg-overrides.json`; both lamps read 0). `fleet/check_glorb_engine.py` runs the configured firmware
-  code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of 4.0 s. None of this is
-  measured on a lamp yet.
+  the lamps' 3,538-3,553 loops a second it fell 1.53 times as fast. `fleet/check_glorb_engine.py` runs
+  the configured firmware code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of
+  4.0 s. Install the palettes before and the `cfg-overrides.json` gamma only after flashing this image: on
+  an older image that gamma halves the light. None of this is measured on a lamp yet.
 - `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
   with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
 - `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and

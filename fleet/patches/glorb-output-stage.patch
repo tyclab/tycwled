@@ -1,7 +1,7 @@
 diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
 --- a/wled00/bus_manager.cpp
 +++ b/wled00/bus_manager.cpp
-@@ -126,6 +126,37 @@ uint32_t Bus::autoWhiteCalc(uint32_t c, uint8_t &ww, uint8_t &cw) const {
+@@ -126,6 +126,36 @@ uint32_t Bus::autoWhiteCalc(uint32_t c, uint8_t &ww, uint8_t &cw) const {
  }
  
  
@@ -16,12 +16,11 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
 +// sum: R+G+B+W of every LED before brightness (0.14 power units); returns the brightness to show, sets the estimate
 +uint8_t limitBriLikeWLED014(uint32_t sum, uint8_t bri, uint16_t maxMilliamps, uint8_t milliampsPerLed, uint16_t leds,
 +                            bool hasWhite, uint16_t &milliamps) {
-+  constexpr uint32_t espMilliamps = 100; // 0.14's MA_FOR_ESP
 +  if (maxMilliamps < 150 || milliampsPerLed == 0) { milliamps = 0; return bri; }
 +  uint32_t perLed = milliampsPerLed;
 +  if (milliampsPerLed == 255) perLed = 12; // the caller sums max(r,g,b)*3 for this WS2815 model
 +  if (hasWhite) sum = (sum * 3) >> 2;
-+  uint32_t budget = maxMilliamps - espMilliamps;
++  uint32_t budget = maxMilliamps - MA_FOR_ESP; // 0.14's is 100 mA: the GLORB build sets MA_FOR_ESP to it
 +  budget = budget > leds ? budget - leds : 0;
 +  const uint32_t power = (sum * perLed) / 765;
 +  uint8_t newBri = bri;
@@ -39,7 +38,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
  BusDigital::BusDigital(const BusConfig &bc)
  : Bus(bc.type, bc.start, bc.autoWhite, bc.count, bc.reversed, (bc.refreshReq || bc.type == TYPE_TM1814))
  , _skip(bc.skipAmount) //sacrificial pixels
-@@ -160,6 +191,9 @@ BusDigital::BusDigital(const BusConfig &bc)
+@@ -160,6 +190,9 @@ BusDigital::BusDigital(const BusConfig &bc)
    if (bc.type == TYPE_WS2812_1CH_X3) lenToCreate = NUM_ICS_WS2812_1CH_3X(bc.count); // only needs a third of "RGB" LEDs for NeoPixelBus
    _busPtr = PolyBus::create(_iType, _pins, lenToCreate + _skip);
    _valid = (_busPtr != nullptr) && bc.count > 0;
@@ -49,7 +48,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    // fix for wled#4759
    if (_valid) for (unsigned i = 0; i < _skip; i++) {
      PolyBus::setPixelColor(_busPtr, _iType, i, 0, COL_ORDER_GRB); // set sacrificial pixels to black (CO does not matter here)
-@@ -194,6 +228,19 @@ BusDigital::BusDigital(const BusConfig &bc)
+@@ -194,6 +227,19 @@ BusDigital::BusDigital(const BusConfig &bc)
  // to disable brightness limiter for a bus, set LED current to 0
  
  void BusDigital::estimateCurrent() {
@@ -69,7 +68,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    uint32_t actualMilliampsPerLed = _milliAmpsPerLed;
    if (_milliAmpsPerLed == 255) {
      // use wacky WS2815 power model, see WLED issue #549
-@@ -206,6 +253,9 @@ void BusDigital::estimateCurrent() {
+@@ -206,6 +252,9 @@ void BusDigital::estimateCurrent() {
  }
  
  void BusDigital::applyBriLimit(uint8_t newBri) {
@@ -79,7 +78,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    // a newBri of 0 means calculate per-bus brightness limit
    _NPBbri = 255; // reset, intermediate value is set below, final value is calculated in bus::show()
    if (newBri == 0) {
-@@ -248,6 +298,17 @@ void BusDigital::applyBriLimit(uint8_t newBri) {
+@@ -248,6 +297,17 @@ void BusDigital::applyBriLimit(uint8_t newBri) {
  
  void BusDigital::show() {
    if (!_valid) return;
@@ -97,7 +96,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    _NPBbri = (_NPBbri * _bri) / 255;      // total applied brightness for use in restoreColorLossy (see applyBriLimit())
    PolyBus::show(_busPtr, _iType, _skip); // faster if buffer consistency is not important (no skipped LEDs)
  }
-@@ -273,6 +334,14 @@ void IRAM_ATTR BusDigital::setPixelColor(unsigned pix, uint32_t c) {
+@@ -273,6 +333,14 @@ void IRAM_ATTR BusDigital::setPixelColor(unsigned pix, uint32_t c) {
    uint8_t cctWW = 0, cctCW = 0;
    uint16_t wwcw = 0;
    if (hasWhite()) c = autoWhiteCalc(c, cctWW, cctCW);
@@ -112,7 +111,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    c = color_fade(c, _bri, true); // apply brightness
  
    if (hasCCT()) {
-@@ -313,6 +382,9 @@ uint32_t IRAM_ATTR BusDigital::getPixelColor(unsigned pix) const {
+@@ -313,6 +381,9 @@ uint32_t IRAM_ATTR BusDigital::getPixelColor(unsigned pix) const {
    if (!_valid) return 0;
    if (_reversed) pix = _len - pix -1;
    pix += _skip;
@@ -122,7 +121,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    const uint8_t co = _colorOrderMap.getPixelColorOrder(pix+_start, _colorOrder);
    uint32_t c = restoreColorLossy(PolyBus::getPixelColor(_busPtr, _iType, (_type==TYPE_WS2812_1CH_X3) ? IC_INDEX_WS2812_1CH_3X(pix) : pix, co),_NPBbri);
    if (_type == TYPE_WS2812_1CH_X3) { // map to correct IC, each controls 3 LEDs
-@@ -384,6 +456,10 @@ void BusDigital::begin() {
+@@ -384,6 +455,10 @@ void BusDigital::begin() {
  
  void BusDigital::cleanup() {
    DEBUGBUS_PRINTLN(F("Digital Cleanup."));

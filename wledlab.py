@@ -17,7 +17,8 @@ Subcommands
                    target vs reference (1.0 = same physical LED count, 1.5 =
                    identity mapping on a 120-cell / 80-LED GLORB)
   push-frame       push one identical frame to both lamps (per-LED JSON API,
-                   inverse gamma for 0.14 which gamma-corrects that input)
+                   inverse gamma for a lamp that gamma-corrects that input:
+                   0.14, or fleet_glorb while its gc.col is not 1)
   install          upload ledmap / presets / palettes byte-exact, reload, verify
   flash            OTA a firmware image, wait for the reboot, prove cfg and
                    presets came through unchanged and the saved state returned
@@ -50,13 +51,15 @@ Recorded knowledge (GLORB, WLED 16.0.1):
     Custom palette IDs count down from 200 (palette0 = 200).
   * {"rmcpal":N} deletes /paletteN.json and reloads the custom palettes; a
     delete through /edit leaves the palette list as it was until a reboot.
-  * 16's built-in palettes are re-encoded for its per-pixel gamma; with
-    light.gc off, use custom palettes with the 0.14 stop values instead.
+  * 16's built-in palettes are re-encoded for its per-pixel gamma; use custom
+    palettes with the 0.14 stop values instead ("builtin" keeps fleet_glorb's
+    source gamma off their stops).
   * Stock Colorwaves' hue triangle sweeps palette index 0-127 only. The GLORB
     fork's does NOT -- it spans the whole palette and advances per row, so the
     port reimplements it rather than compressing a palette to compensate.
-  * 16 applies gamma to every rendered pixel, 0.14 only to input colours:
-    light.gc = {bri:1,col:1,val:1} for the 0.14 look with palette effects.
+  * stock 16 applies gamma to every rendered pixel, 0.14 only to input colours:
+    fleet_glorb does as 0.14 and takes the factory's light.gc; a stock 16
+    build needs light.gc = {bri:1,col:1,val:1} for the 0.14 look.
   * liveview load slows frame-bound effects; use long simultaneous windows.
 """
 import argparse
@@ -1740,7 +1743,9 @@ def main():
     s.add_argument("--restore-preset", type=int, default=1, help="preset both lamps end on"); s.set_defaults(fn=cmd_check_ledmap)
     s = sub.add_parser("push-frame", help="push one identical frame to both lamps via the per-LED JSON API")
     s.add_argument("--ref"); s.add_argument("--target"); s.add_argument("--frame", help="JSON list of hex colours, default: uniform grey 40")
-    s.add_argument("--ref-input-gamma", action="store_true", help="ref is 0.14 (gamma-corrects per-LED input)"); s.add_argument("--target-input-gamma", action="store_true"); s.set_defaults(fn=cmd_push_frame)
+    s.add_argument("--ref-input-gamma", action="store_true", help="ref gamma-corrects per-LED input: WLED 0.14, or fleet_glorb while its gc.col is not 1")
+    s.add_argument("--target-input-gamma", action="store_true", help="target gamma-corrects per-LED input: WLED 0.14, or fleet_glorb while its gc.col is not 1")
+    s.set_defaults(fn=cmd_push_frame)
     s = sub.add_parser("verify", help="acceptance check: current ratio plus structural criteria (V-hist, hue EMD, saturation, spatial std, activity, peak, lit, mean V) from a same-window liveview capture")
     s.add_argument("--ref", required=True, help="factory lamp"); s.add_argument("--target", required=True, help="ported lamp"); s.add_argument("--presets-file", required=True)
     s.add_argument("--samples", type=int, default=200, help="current samples per preset (default 200)"); s.add_argument("--interval", type=float, default=0.5, help="seconds between samples (default 0.5 → 100 s window)")
