@@ -11,15 +11,23 @@ index 6201a19..dcc3c69 100644
  
  //improv.cpp
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..cbc5a22 100644
+index d74afc6..c85aa5f 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
-@@ -15,6 +15,43 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
+@@ -3,6 +3,7 @@
+ #ifdef WLED_ENABLE_GIF
+ 
+ #include "GifDecoder.h"
++#include <atomic>
+ 
+ 
+ /*
+@@ -15,6 +16,54 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
  static bool gifDecodeFailed = false;
  static unsigned long lastFrameDisplayTime = 0, currentFrameDelay = 0;
  
 +// Heap floor (tycwled fleet/patches/image-heap-floor.patch). The decoder (sizeof(AnimatedGIF), 23,988 bytes on the
-+// ESP32) and the open file (up to about 4.8 kB) come from new and LittleFS, outside WLED's allocation policy, which
++// ESP32) and the open file (about 1.5 kB) come from new and LittleFS, outside WLED's allocation policy, which
 +// keeps MIN_HEAP_SIZE of contiguous heap free (util.cpp validateFreeHeap()); WLED's heap guard (wled.cpp) switches
 +// every segment to Solid after three 5 s checks below it. So an image loads only where it leaves MIN_HEAP_SIZE free
 +// (imageFits()), gives both back when a draw finds the largest free block under MIN_HEAP_SIZE, and gives both back when
@@ -30,11 +38,22 @@ index d74afc6..cbc5a22 100644
 +#ifndef IMAGE_HEAP_CHECK_MS
 +#define IMAGE_HEAP_CHECK_MS 200
 +#endif
-+#ifndef IMAGE_IDLE_MS
++#ifndef IMAGE_IDLE_MS  // must exceed every frame time (WLED's longest: 1 s at fps 1), or each frame reloads the image
 +#define IMAGE_IDLE_MS 2000
 +#endif
-+static constexpr size_t IMAGE_FILE_RESERVE = 5*1024; // the open file's buffers and handles, 4 kB stdio buffer included
++// A heap block of n bytes on the lamp: 4-byte aligned with CONFIG_HEAP_POISONING_LIGHT's 12 bytes, plus TLSF's header
++static constexpr size_t imageHeapBlock(size_t n) { return ((n + 12 + 3) & ~size_t(3)) + 4; }
++static constexpr size_t IMAGE_PATH_MAX = WLED_MAX_SEGNAME_LEN + 2;  // lastFilename: '/', the segment name, '\0'
++// The open file once setBufferSize(512) (image-file-buffer.patch) has given back fopen()'s 4 kB stdio buffer, which
++// it does before decoder.alloc(): make_shared<VFSFileImpl> 100 bytes, its path copy, esp_littlefs's vfs_littlefs_file_t
++// 96 with the path inline, the LittleFS cache 512, the stdio buffer 512 and the FreeRTOS mutex of newlib's FILE lock 84
++// (firmware.elf: DWARF sizes, the allocations of vfs_littlefs_open() and __sfp()): 1,536 bytes with the longest name.
++// 128 more for TLSF remainders too small to split (12 bytes a block at most) and esp_littlefs's fd cache growing; the
++// probe is one block, so one block's overhead less.
++static constexpr size_t IMAGE_FILE_RESERVE = imageHeapBlock(100) + imageHeapBlock(IMAGE_PATH_MAX)
++    + imageHeapBlock(96 + IMAGE_PATH_MAX) + 2 * imageHeapBlock(512) + imageHeapBlock(84) + 128 - imageHeapBlock(0);
 +static bool imageWaiting = false;      // not loaded for want of heap: retried every IMAGE_HEAP_CHECK_MS
++static std::atomic<bool> imageEnding{false};  // endImagePlayback() frees for one caller at a time: releaseIdleImage()
 +static unsigned long lastHeapCheck = 0, lastImageDraw = 0;
 +
 +// Probe the load's blocks in the order it takes them, from the heap getContiguousFreeHeap() reads; heap_caps_malloc()
@@ -58,7 +77,7 @@ index d74afc6..cbc5a22 100644
  bool fileSeekCallback(unsigned long position) {
    return file.seek(position);
  }
-@@ -113,6 +150,11 @@ void drawPixelCallback2D(int16_t x, int16_t y, uint8_t red, uint8_t green, uint8
+@@ -113,6 +162,11 @@ void drawPixelCallback2D(int16_t x, int16_t y, uint8_t red, uint8_t green, uint8
  
  // renders an image (.gif only; .bmp and .fseq to be added soon) from FS to a segment
  byte renderImageToSegment(Segment &seg) {
@@ -70,7 +89,7 @@ index d74afc6..cbc5a22 100644
    if (!seg.name) return IMAGE_ERROR_NO_NAME;
    // disable during effect transition, causes flickering, multiple allocations and depending on image, part of old FX remaining
    //if (seg.mode != seg.currentMode()) return IMAGE_ERROR_WAITING;
-@@ -125,8 +167,12 @@ byte renderImageToSegment(Segment &seg) {
+@@ -125,8 +179,12 @@ byte renderImageToSegment(Segment &seg) {
    }
  
    activeSeg = &seg;
@@ -83,18 +102,23 @@ index d74afc6..cbc5a22 100644
      strcpy(lastFilename, "/");  // filename always starts with '/'
      strncpy(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN);
      lastFilename[WLED_MAX_SEGNAME_LEN+1] ='\0';     // ensure proper string termination when segment name was truncated
-@@ -226,12 +272,18 @@ byte renderImageToSegment(Segment &seg) {
+@@ -226,15 +284,27 @@ byte renderImageToSegment(Segment &seg) {
    return IMAGE_ERROR_NONE;
  }
  
-+// heap floor: an image that no draw asked for in IMAGE_IDLE_MS holds no heap (called from WLED::loop())
++// heap floor: an image that no draw asked for in IMAGE_IDLE_MS holds no heap. WLED::loop() calls this outside
++// service(), where another task's suspend()/waitForIt() does not hold it off: it waits while the strip is suspended,
++// and of two endImagePlayback() calls at once (the other from ~Segment, setGeometry() or resetSegments()) one frees.
 +void releaseIdleImage() {
++  if (strip.isSuspended()) return;
 +  if (activeSeg && millis() - lastImageDraw > IMAGE_IDLE_MS) endImagePlayback(activeSeg);
 +}
 +
  void endImagePlayback(Segment *seg) {
    DEBUG_PRINTLN(F("Image playback end called"));
    if (!activeSeg || activeSeg != seg) return;
++  if (imageEnding.exchange(true)) return;                // heap floor: another task is ending it now
++  if (activeSeg != seg) { imageEnding = false; return; } // ... or has just ended it
    if (file) file.close();
    decoder.dealloc();
    gifDecodeFailed = false;
@@ -102,6 +126,10 @@ index d74afc6..cbc5a22 100644
    activeSeg = nullptr;
    strcpy(lastFilename, "/");  // reset filename
    gifWidth = gifHeight = 0;   // reset dimensions
++  imageEnding = false;
+   DEBUG_PRINTLN(F("Image playback ended"));
+ }
+ 
 diff --git a/wled00/wled.cpp b/wled00/wled.cpp
 index 308c939..23746ee 100644
 --- a/wled00/wled.cpp

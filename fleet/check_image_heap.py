@@ -3,14 +3,16 @@
 The compile database names the configured (patched) WLED tree and its GIF libraries. Their code is copied verbatim
 around the fixture in fleet/image_heap/ (class Segment and its life cycle, WS2812FX::service(), the heap guard of
 WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle six
-times; heap squeezes while the GIF plays, while the lamp is off, during live data and with the segment frozen; the
-logged collapse of 2026-11-29; a GIF look short of the heap; a new GIF while given back; a nameless segment under the
-floor; loads into a second block and into a given-back decoder's block; and segment moves (also under ASan/UBSan).
-The heap is a model of a classic ESP32's: free regions with best fit and coalescing (fleet/image_heap/harness.cpp).
+times; heap squeezes while the GIF plays (also two in a row), while the lamp is off, during live data and with the
+segment frozen; the logged collapse of 2026-11-29; a GIF look short of the heap; a new GIF while given back; a nameless
+segment under the floor; loads into a second block, into a given-back decoder's block and at the curtain's heap low;
+another task suspending the strip for 3 s, and ending the image while the idle release frees it; and segment moves
+(also under ASan/UBSan). The heap is a model of a classic ESP32's: free regions with best fit and coalescing
+(fleet/image_heap/harness.cpp).
 
 Then the image patches are reversed on a copy, which must reproduce the collapse (heap guard purge, the look left on
 Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze while off and the abort
-of a failing decoder allocation, and eleven faults are planted in the configured image_loader.cpp, each of which must
+of a failing decoder allocation, and fifteen faults are planted in the configured image_loader.cpp, each of which must
 fail a check.
 """
 
@@ -30,7 +32,7 @@ SECOND_GIF = ROOT / "fleet" / "squid" / "tycstation-8x8.gif"
 PRESETS = ROOT / "fleet" / "overlays" / "exoy-presets.json"
 FX_IMAGE = 53
 SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
-             "nonamestall", "parkednew", "incident", "twoblocks")
+             "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend")
 
 FX_FCN = [
     "Segment::Segment(const Segment &orig)",
@@ -78,6 +80,14 @@ FAULTS = {
     "leak-on-end": ("  if (file) file.close();\n  decoder.dealloc();\n  gifDecodeFailed = false;\n",
                     "  if (file) file.close();\n  gifDecodeFailed = false;\n"),
     "no-buffer-cut": ("  file.setBufferSize(512);\n", ""),
+    "reserve-5k": ("static constexpr size_t IMAGE_FILE_RESERVE = imageHeapBlock(100) + imageHeapBlock(IMAGE_PATH_MAX)\n"
+                   "    + imageHeapBlock(96 + IMAGE_PATH_MAX) + 2 * imageHeapBlock(512) + imageHeapBlock(84) + 128 - "
+                   "imageHeapBlock(0);", "static constexpr size_t IMAGE_FILE_RESERVE = 5*1024;"),
+    "waiting-never-cleared": ("    imageWaiting = false;\n    strcpy(lastFilename, \"/\");  // filename always",
+                              "    strcpy(lastFilename, \"/\");  // filename always"),
+    "idle-while-suspended": ("  if (strip.isSuspended()) return;\n", ""),
+    "end-unguarded": ("  if (imageEnding.exchange(true)) return;                // heap floor: another task is ending it now\n"
+                      "  if (activeSeg != seg) { imageEnding = false; return; } // ... or has just ended it\n", ""),
 }
 
 
@@ -221,6 +231,22 @@ def checks(results, fixed, reference_squid=None):
                 and get("twoblocks", "frames", 0) > 0 and get("twoblocks", "purges") == 0,
             "the logged collapse (45,580 B in TCP-segment blocks): no purge, the look stays":
                 get("incident", "purges") == 0 and get("incident", "mode_after") == FX_IMAGE,
+            "the curtain (largest 23,540 B playing, at most 19,444 B low): a GIF step at the low loads, floor kept":
+                get("curtain", "largest_playing") == 23540 and get("curtain", "largest_low", 1 << 30) <= 19444
+                and get("curtain", "low_decoder_allocs") == 1 and get("curtain", "low_file_opens") == 1
+                and get("curtain", "low_min_largest", 0) >= 15360 and get("curtain", "low_frames", 0) > 0
+                and get("curtain", "purges") == 0,
+            "two 45,580 B squeezes in a row: the decoder given back in both, no purge":
+                get("twosqueeze", "decoder_frees_first") == 1 and get("twosqueeze", "decoder_live_between") == 1
+                and get("twosqueeze", "decoder_frees_second") == 1 and get("twosqueeze", "purges") == 0
+                and get("twosqueeze", "mode_after") == FX_IMAGE,
+            "strip suspended 3 s by another task: no idle release inside it, plays on after":
+                get("suspendlong", "decoder_frees_suspended") == 0 and get("suspendlong", "decoder_live_after") == 1
+                and get("suspendlong", "frames_after", 0) > 0,
+            "another task ends the image while the idle release frees it: freed once, no double free":
+                get("raceend", "raced") == 1 and get("raceend", "double_frees") == 0
+                and get("raceend", "decoder_frees") == 1 and get("raceend", "file_closes") == 1
+                and get("raceend", "decoder_live") == 0,
         })
         if reference_squid is not None:
             decoder = r["cycle"].get("sizeof_AnimatedGIF_host", 0)

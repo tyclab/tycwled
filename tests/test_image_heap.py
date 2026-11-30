@@ -4,7 +4,8 @@ fleet/check_image_heap.py runs the configured firmware source with every planted
 (fleet-release.yml). Here: the faults it plants stay live against the patches as committed, its verdicts read a heap
 guard purge, a lost effect and an abort as failures, and the release runs it. Given a built fleet_esp32 compile
 database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
-after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze on that source and on a planted fault.
+after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off and the
+curtain at its heap low on that source and on planted faults.
 """
 import os
 import shutil
@@ -107,6 +108,14 @@ class ConfiguredSource(unittest.TestCase):
         broken = heap.planted(self.source, "no-idle-release")
         result = heap.variant(self.paths, broken, self.work / "no-idle-release", ("offstall",))["offstall"]["offstall"]
         self.assertEqual((result["decoder_live_off"], result["purges_while_off"]), (1, 1))
+
+    def test_the_curtain_loads_a_gif_at_its_heap_low_where_a_5_kb_file_reserve_refused(self):
+        result = heap.variant(self.paths, self.source, self.work / "configured-curtain", ("curtain",))["curtain"]["curtain"]
+        self.assertEqual((result["largest_playing"], result["low_decoder_allocs"]), (23540, 1))
+        self.assertGreaterEqual(result["low_min_largest"], 15360)
+        broken = heap.planted(self.source, "reserve-5k")
+        result = heap.variant(self.paths, broken, self.work / "reserve-5k", ("curtain",))["curtain"]["curtain"]
+        self.assertEqual(result["low_decoder_allocs"], 0)
 
 
 if __name__ == "__main__":

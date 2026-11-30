@@ -107,6 +107,7 @@ class WS2812FX {
   void setTransitionMode(bool t);
   void show() { shows++; }
   bool isServicing() const { return _isServicing; }
+  bool isSuspended() const { return _suspend; }
   void suspend() { _suspend = true; }
   void resume() { _suspend = false; }
   void waitForIt() {}

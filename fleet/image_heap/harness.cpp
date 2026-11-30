@@ -35,6 +35,10 @@ static int g_kind = 0;  // 0: 8-bit heap (DRAM), 1: 32-bit-only region
 static bool g_probe = false;  // heap_caps_malloc(): imageFits()' probes, not decoders
 static long g_live[2] = {0, 0}, g_peak[2] = {0, 0}, g_count[2] = {0, 0};
 static long g_gifLive = 0, g_gifAllocs = 0, g_gifFrees = 0;  // blocks of exactly sizeof(AnimatedGIF)
+// Another task's call, run once inside the delete of a decoder, before GifDecoder::dealloc() clears its pointer
+static void (*g_insideDecoderFree)() = nullptr;
+static void *g_freeing = nullptr;
+static long g_doubleFrees = 0;
 
 #if HARNESS_TRACE
 extern "C" void *__libc_malloc(size_t);
@@ -55,17 +59,19 @@ void track(void *p, size_t n, long at, long size) {
   if (g_live[g_kind] > g_peak[g_kind]) g_peak[g_kind] = g_live[g_kind];
   if (n == sizeof(AnimatedGIF) && !g_probe) { g_gifLive++; g_gifAllocs++; }
 }
-void untrack(void *p) {
+bool untrack(void *p) {  // true for a decoder
   size_t i = slot(p);
   for (size_t k = 0; k < kSlots && g_tab[i].p; k++, i = (i + 1) & (kSlots - 1)) {
     if (g_tab[i].p == p) {
+      const bool decoder = g_tab[i].n == sizeof(AnimatedGIF) && !g_tab[i].probe;
       g_live[g_tab[i].kind] -= g_tab[i].n; g_count[g_tab[i].kind]--;
-      if (g_tab[i].n == sizeof(AnimatedGIF) && !g_tab[i].probe) { g_gifLive--; g_gifFrees++; }
+      if (decoder) { g_gifLive--; g_gifFrees++; }
       if (g_tab[i].at >= 0) modelRelease(g_tab[i].at, g_tab[i].size);
       g_tab[i].p = kTomb;
-      return;
+      return decoder;
     }
   }
+  return false;
 }
 }  // namespace
 // A request the model cannot place fails, as on the lamp: malloc() returns null and new aborts.
@@ -76,7 +82,15 @@ static void *place(void *p, size_t n) {
   return p;
 }
 extern "C" void *malloc(size_t n) { return place(__libc_malloc(n), n); }
-extern "C" void free(void *p) { if (p && g_trace) untrack(p); __libc_free(p); }
+extern "C" void free(void *p) {
+  if (p && p == g_freeing) { g_doubleFrees++; return; }  // the block being freed, freed again
+  if (p && g_trace && untrack(p) && g_insideDecoderFree) {
+    void (*other)() = g_insideDecoderFree;
+    g_insideDecoderFree = nullptr;
+    g_freeing = p; other(); g_freeing = nullptr;
+  }
+  __libc_free(p);
+}
 extern "C" void *calloc(size_t a, size_t b) { return place(__libc_calloc(a, b), a * b); }
 extern "C" void *realloc(void *p, size_t n) {
   if (p && g_trace) untrack(p);
@@ -235,27 +249,29 @@ static void heapGuard() {
 }
 
 // --------------------------------------------------------------------------------------------------- file system model
-// Arduino-ESP32 2.0.18 VFSImpl::open() -> make_shared<VFSFileImpl> -> stat() + fopen() (newlib FILE from the glue table
-// that boot already filled) -> esp_littlefs open (vfs_littlefs_file_t + its path) -> lfs_file_opencfg() (cache buffer)
-// -> setvbuf(DEFAULT_FILE_BUFFER_SIZE) because esp_littlefs's stat() leaves st_blksize 0. Sizes from the DWARF of the
-// installed firmware.elf (VFSFileImpl 88, vfs_littlefs_file_t 96), sdkconfig.h (CONFIG_LITTLEFS_CACHE_SIZE 512) and
-// vfs_api.cpp (DEFAULT_FILE_BUFFER_SIZE 4096).
+// Arduino-ESP32 2.0.18 VFSImpl::open() -> make_shared<VFSFileImpl> (a path copy) -> stat() + fopen(): newlib's __sfp()
+// takes a FILE from the glue table that boot already filled and creates its lock (a FreeRTOS mutex), esp_littlefs's
+// open callocs vfs_littlefs_file_t with the path inline, lfs_file_opencfg() mallocs its cache, then
+// setvbuf(DEFAULT_FILE_BUFFER_SIZE) because esp_littlefs's stat() leaves st_blksize 0. Sizes from the installed
+// firmware.elf (DWARF: VFSFileImpl 88 in a make_shared block of 100, vfs_littlefs_file_t 96, Queue_t 84;
+// vfs_littlefs_open() callocs strlen(path) + 97), sdkconfig.h (CONFIG_LITTLEFS_CACHE_SIZE 512) and vfs_api.cpp
+// (DEFAULT_FILE_BUFFER_SIZE 4096).
 struct Blob { std::string path; std::vector<uint8_t> data; };
 static std::vector<Blob> g_blobs;
-constexpr size_t kVfsObj = 88 + 12, kLfsFile = 96, kLfsCache = 512, kStdio = 4096;
+constexpr size_t kVfsObj = 88 + 12, kLfsFile = 96, kLfsCache = 512, kStdio = 4096, kMutex = 84;
 struct FileModel {
   int refs = 1;
   const Blob *blob = nullptr;
   size_t pos = 0;
-  char *path = nullptr, *lfsPath = nullptr;
-  void *lfsFile = nullptr, *lfsCache = nullptr, *stdioBuf = nullptr;
+  char *path = nullptr;
+  void *lock = nullptr, *lfsFile = nullptr, *lfsCache = nullptr, *stdioBuf = nullptr;
   bool open = false;
 };
 static_assert(sizeof(FileModel) <= kVfsObj, "model object must fit the device object it stands for");
 static long g_fileOpens = 0, g_fileCloses = 0, g_filesOpen = 0;
 static void release(FileModel *m) {
   if (!m || --m->refs) return;
-  if (m->open) { free(m->stdioBuf); free(m->lfsCache); free(m->lfsPath); free(m->lfsFile); m->open = false; g_fileCloses++; g_filesOpen--; }
+  if (m->open) { free(m->stdioBuf); free(m->lfsCache); free(m->lfsFile); free(m->lock); m->open = false; g_fileCloses++; g_filesOpen--; }
   free(m->path);
   m->~FileModel();
   free(m);
@@ -287,12 +303,12 @@ File FSModel::open(const char *path, const char *) {
   const Blob *b = nullptr;
   for (auto &x : g_blobs) if (x.path == path) b = &x;
   if (!b) return File();
-  char *temp = static_cast<char *>(malloc(strlen(path) + strlen("/littlefs") + 1));
   FileModel *m = new (malloc(kVfsObj)) FileModel();
+  char *temp = static_cast<char *>(malloc(strlen(path) + strlen("/littlefs") + 1));
   m->blob = b;
   m->path = strdup(path);
-  m->lfsFile = malloc(kLfsFile);
-  m->lfsPath = strdup(path);
+  m->lock = malloc(kMutex);
+  m->lfsFile = calloc(1, kLfsFile + strlen(path) + 1);
   m->lfsCache = malloc(kLfsCache);
   m->stdioBuf = malloc(kStdio);
   m->open = true;
@@ -693,6 +709,76 @@ static SwapReport scenarioSwap() {
   return r;
 }
 
+// The curtain's heap while it plays a GIF (largest free block 23,540 bytes, the decoder in a block of its own), squeezed
+// to at most its heap-low lines' 19,444 bytes, where a playlist step loads another GIF.
+static void scenarioCurtain() {
+  const long decoder = (long)((sizeof(AnimatedGIF) + kHeader + 3) & ~3UL);
+  void *hole = malloc(decoder - kHeader);
+  void *rest = malloc(kStart[0] - decoder - (23540 + kHeader) - kHeader);
+  free(hole);
+  applyLook(kSquid, -1, 0);
+  run(5000);
+  const long largestPlaying = modelLargest();
+  applyLook(kTycstation, -1, 0);  // a playlist step at the usual heap
+  run(3000);
+  const long largestAfterStep = modelLargest(), purges0 = g_guardPurges;
+  squeezeTo(19444);
+  const long largestLow = modelLargest(), a0 = g_gifAllocs, o0 = g_fileOpens;
+  g_minLargest = 1L << 30;
+  applyLook(kSquid, -1, 0);       // a playlist step at the heap low
+  run(5000);
+  const unsigned frames = framesIn(5000);
+  report("curtain", {{"largest_playing", largestPlaying}, {"largest_after_step", largestAfterStep}, {"largest_low", largestLow},
+                     {"low_decoder_allocs", g_gifAllocs - a0}, {"low_file_opens", g_fileOpens - o0},
+                     {"low_min_largest", g_minLargest}, {"low_frames", frames}, {"purges", g_guardPurges - purges0}});
+  unsqueeze();
+  free(rest);
+}
+// Another task holds strip.suspend() for 3 s (service() skips every segment); WLED::loop() runs on.
+static void scenarioSuspendLong() {
+  applyLook(kSquid, -1, 0);
+  run(5000);
+  const long f0 = g_gifFrees;
+  strip.suspend();
+  run(3000);
+  const long frees = g_gifFrees - f0;
+  strip.resume();
+  run(500);
+  const unsigned frames = framesIn(5000);
+  report("suspendlong", {{"decoder_frees_suspended", frees}, {"decoder_live_after", g_gifLive}, {"frames_after", frames}});
+}
+// Two 45,580-byte squeezes in a row: the second comes after the GIF was given back and loaded again.
+static void scenarioTwoSqueeze() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  const long f0 = g_gifFrees;
+  squeezeBy(45580); run(12000); unsqueeze(); run(5000);
+  const long frees1 = g_gifFrees - f0, live1 = g_gifLive, f1 = g_gifFrees;
+  squeezeBy(45580); run(12000); unsqueeze(); run(5000);
+  report("twosqueeze", {{"decoder_frees_first", frees1}, {"decoder_live_between", live1},
+                        {"decoder_frees_second", g_gifFrees - f1}, {"purges", g_guardPurges}, {"mode_after", strip._segments[0].mode}});
+}
+// Switched off, WLED::loop()'s idle release frees the decoder while the web task ends the image too: suspend(),
+// waitForIt() (which does not wait for the release, it is outside service()), then ~Segment's endImagePlayback(this).
+static void webTaskEndsImage() {
+  strip.suspend();
+  strip.waitForIt();
+  endImagePlayback(&strip._segments[0]);
+  strip.resume();
+}
+static void scenarioRaceEnd() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  const long f0 = g_gifFrees, c0 = g_fileCloses;
+  turnOff();
+  g_insideDecoderFree = webTaskEndsImage;
+  run(10000);
+  const long raced = g_insideDecoderFree == nullptr;
+  g_insideDecoderFree = nullptr;
+  report("raceend", {{"raced", raced}, {"decoder_frees", g_gifFrees - f0}, {"double_frees", g_doubleFrees},
+                     {"file_closes", g_fileCloses - c0}, {"decoder_live", g_gifLive}});
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) { fprintf(stderr, "usage: harness <gif> <presets.json> <scenario> [second gif]\n"); return 2; }
   auto load = [](const char *src, const char *as) {
@@ -728,6 +814,10 @@ int main(int argc, char **argv) {
   } else if (sc == "parkednew") { scenarioParkedNew();
   } else if (sc == "incident") { scenarioIncident();
   } else if (sc == "twoblocks") { scenarioTwoBlocks();
+  } else if (sc == "curtain") { scenarioCurtain();
+  } else if (sc == "suspendlong") { scenarioSuspendLong();
+  } else if (sc == "twosqueeze") { scenarioTwoSqueeze();
+  } else if (sc == "raceend") { scenarioRaceEnd();
   } else if (sc == "swap") {
     SwapReport r = scenarioSwap();
     g_json << "\n  ],\n  \"swap\":{\"decoder_allocs\":" << r.allocs << ",\"largest_before\":" << r.largestBefore
