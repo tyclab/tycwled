@@ -278,6 +278,16 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
 
 - `wledlab.py flash` exits nonzero when its saved-state readback differs after restoration,
   even if configuration and presets are unchanged. It retains the `state: DIFFERS` diagnostic.
+- `wledlab.py flash` checks the look it puts back by the rule `install --restore` uses. A lamp that played a
+  playlist gets the playlist recalled, and its first (or shuffled) entry sets brightness and segments: the
+  flash now asks for power and that playlist only, and no longer fails a correct flash when the entry is
+  another. Any other look also reads back its segments' names, the GIF an Image look plays, and the sliders
+  and options (`c1`-`c3`, `o1`-`o3`, `m12` and the rest), which the flash's own list left out.
+- `wledlab.py install --restore` and `flash` fail when a segment comes back switched on or off otherwise
+  than before, or the lamp has more or fewer segments than the look (a preset recalled for its check can
+  leave a second one): the flash's own list caught both, `install` neither.
+- `wledlab.py flash` reads the state back after it puts the look back from a failed upload, and reports
+  "got its look back" only when it reads back; otherwise the report says it does not.
 - `wledlab.py install` no longer replaces a GIF under WLED's Image effect. The effect keeps the file it
   plays open (image_loader.cpp); a file replaced under that handle keeps its old bytes for it while its
   size is read from the path, so the decoder reads short at the old end, fails, and the segment stands on

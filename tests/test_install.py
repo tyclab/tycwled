@@ -517,6 +517,16 @@ class Install(unittest.TestCase):
         self.assertEqual(self.lamp.calls[-1][1]["seg"][0]["n"], "")
         self.assertEqual(wledlab.get("lamp", "/json/state")["seg"], before["seg"])
 
+    def test_a_look_left_with_a_segment_of_a_recalled_preset_fails(self):
+        # The last preset checked makes a second segment; the look put back has one, and a write of it leaves the other.
+        pair = {"n": "Pair", "seg": [segment(1), dict(segment(2), id=1, start=34)]}
+        presets = json.load(open(self.presets)) | {"5": pair}
+        with open(self.presets, "w") as f:
+            json.dump(presets, f)
+        with self.assertRaisesRegex(SystemExit, "the look from before the install did not come back"):
+            wledlab._cmd_install(self.args)
+        self.assertEqual([seg["id"] for seg in self.lamp.state["seg"]], [0, 1])
+
     def playing_an_older_squid_eyes(self, on):
         # The lamp plays an earlier squid-eyes.gif of another length, the first preset walked shows the same file, and
         # nothing between the upload and that preset changes the segment's name or effect (2026-11-24 21:11).
