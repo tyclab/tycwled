@@ -304,6 +304,169 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares) | presets.json: CHANGED\n", printed)
 
 
+def segment(fx, name="", **fields):
+    seg = {"id": 0, "start": 0, "stop": 68, "on": True, "bri": 255, "fx": fx, "sx": 128, "ix": 128, "pal": 0,
+           "c1": 128, "c2": 128, "c3": 16, "o1": False, "o2": False, "o3": False, "m12": 0,
+           "col": [[255, 160, 0], [0, 0, 0], [0, 0, 0]]}
+    return seg | {"n": name} | fields
+
+
+class BootingLamp:
+    """A lamp that takes the image and boots it as WLED 16.0.1 does (wled.cpp, presets.cpp, playlist.cpp, json.cpp):
+    into its "def" power and brightness with the default segment, then the boot preset. A recalled preset is applied as
+    a state of its own: its "on" and "bri" win over the request's, its segments replace the lamp's, and the lamp
+    reports it as "ps". A preset that holds a playlist starts it from its first entry: "pl" names the playlist, "ps"
+    the entry. A segment write sets the fields it names on the segment with its id, clears "ps" unless "pd" names it,
+    and ends a running playlist when it names an effect. /json/state leaves out the name of a segment without one.
+
+    Faults: `untaken` names segment fields a write does not set (each keeps what the boot gave it); `house_rule` is a
+    preset a home automation recalls right after a recall of the tool's."""
+
+    def __init__(self, state, presets, boot=0):
+        self.state, self.presets, self.vid = copy.deepcopy(state), presets, 2611140
+        self.cfg = {"def": {"ps": boot, "on": True, "bri": 128}, "ota": {"lock": False}}
+        self.untaken, self.house_rule, self.posts = set(), None, []
+
+    def info(self, *args):
+        return {"ver": "16.0.1", "vid": self.vid, "release": "ESP32", "mac": "00005e005301",
+                "uptime": 600 if self.vid == 2611140 else 5}
+
+    def get(self, host, path):
+        if path == "/json/info":
+            return self.info()
+        if path == "/json/cfg":
+            return copy.deepcopy(self.cfg)
+        state = copy.deepcopy(self.state)
+        state["seg"] = [{k: v for k, v in seg.items() if k != "n" or v} for seg in state["seg"]]
+        return state
+
+    def readback(self, host, name, timeout=10):
+        return json.dumps(self.presets).encode()
+
+    def upload(self, cmd, **kw):
+        self.vid, boot = 2611150, self.cfg["def"]
+        self.state = {"on": boot["on"], "bri": boot["bri"], "ps": -1, "pl": -1, "seg": [segment(0)]}
+        if boot["ps"]:
+            self.recall(boot["ps"])
+        return SimpleNamespace(returncode=0, stdout="Update successful!", stderr="")
+
+    def post(self, host, path, body):
+        self.posts.append(copy.deepcopy(body))
+        self.state.update(on=body.get("on", self.state["on"]), bri=body.get("bri", self.state["bri"]))
+        if "ps" in body:
+            self.recall(body["ps"])
+            if self.house_rule:
+                self.recall(self.house_rule)
+        elif "seg" in body:
+            if any("fx" in write for write in body["seg"]):
+                self.state["pl"] = -1
+            for write in body["seg"]:
+                seg = next(seg for seg in self.state["seg"] if seg["id"] == write["id"])
+                seg.update({k: copy.deepcopy(v) for k, v in write.items() if k not in self.untaken})
+            self.state["ps"] = body.get("pd", -1)
+
+    def recall(self, ps):
+        preset, pl = self.presets[str(ps)], -1
+        if "playlist" in preset:
+            pl, ps = ps, preset["playlist"]["ps"][0]
+            preset = self.presets[str(ps)]
+        self.state.update(on=preset.get("on", True), bri=preset.get("bri", self.state["bri"]), ps=ps, pl=pl,
+                          seg=copy.deepcopy(preset["seg"]))
+
+
+class LookAfterFlash(unittest.TestCase):
+    """The look a flash puts back is checked by the rule install's restore_look uses: a playlist the lamp played must
+    play again, and its own entries decide brightness and segments; any other look must read back its brightness, every
+    segment field it carries with the segment's name, and the preset it was."""
+
+    PRESETS = {"0": {},
+               "1": {"n": "Eyes", "on": True, "bri": 120, "seg": [segment(53, "squid-eyes.gif")]},
+               "2": {"n": "Ink", "on": True, "bri": 120, "seg": [segment(53, "squid-ink.gif")]},
+               "3": {"n": "Edge Lake", "on": True, "bri": 200, "seg": [segment(9, sx=60, pal=11)]},
+               "20": {"n": "Cycle", "on": True, "playlist": {"ps": [3, 1], "dur": [300, 300], "r": 0, "end": 0}},
+               "21": {"n": "Squid", "on": True, "playlist": {"ps": [1, 2], "dur": [300, 300], "r": 0, "end": 0}}}
+
+    def flash(self, lamp):
+        """A whole flash onto `lamp`; returns the exit message (None when it passed) and what was printed."""
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as snap:
+            firmware = os.path.join(snap, "firmware.bin")
+            with open(firmware, "wb") as f:
+                f.write(image("ESP32"))
+            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
+            with patch.object(wledlab, "get", side_effect=lamp.get), \
+                    patch.object(wledlab, "post", side_effect=lamp.post), \
+                    patch.object(wledlab, "readback", side_effect=lamp.readback), \
+                    patch.object(wledlab.subprocess, "run", side_effect=lamp.upload), \
+                    patch.object(wledlab, "wait_for_restart", side_effect=lamp.info), \
+                    patch.object(wledlab.time, "sleep"), contextlib.redirect_stdout(printed):
+                try:
+                    wledlab._cmd_flash(args, None)
+                    message = None
+                except SystemExit as stop:
+                    message = str(stop)
+        return message, printed.getvalue()
+
+    def assert_restored(self, lamp):
+        message, printed = self.flash(lamp)
+        self.assertIsNone(message, printed)
+        self.assertIn("  state: restored\n", printed)
+
+    def assert_differs(self, lamp):
+        message, printed = self.flash(lamp)
+        self.assertIn("  state: DIFFERS from before the flash\n", printed)
+        self.assertIn("cfg: unchanged", printed)
+        self.assertIn("presets.json: byte-identical", printed)
+        self.assertEqual(message, "flash changed more than the firmware; restore from the snapshot")
+
+    def playing(self, playlist, entry):
+        preset = self.PRESETS[str(entry)]
+        return BootingLamp({"on": True, "bri": preset["bri"], "ps": entry, "pl": playlist, "seg": preset["seg"]},
+                           self.PRESETS)
+
+    def test_a_playlist_that_starts_again_on_another_entry_is_restored(self):
+        # Cycle played its second entry, Eyes; started again it shows its first, Edge Lake, at another brightness.
+        lamp = self.playing(20, 1)
+        self.assert_restored(lamp)
+        self.assertEqual(lamp.posts[-1], {"on": True, "bri": 120, "tt": 0, "ps": 20})
+        self.assertEqual((lamp.state["pl"], lamp.state["ps"], lamp.state["bri"]), (20, 3, 200))
+
+    def test_a_playlist_that_does_not_play_again_differs(self):
+        # Right after the recall a home automation shows Eyes, the entry that played, alone or in another playlist.
+        for preset, playlist in ((1, -1), (21, 21)):
+            with self.subTest(house_rule=preset):
+                lamp = self.playing(20, 1)
+                lamp.house_rule = preset
+                self.assert_differs(lamp)
+                self.assertEqual((lamp.state["pl"], lamp.state["ps"], lamp.state["bri"]), (playlist, 1, 120))
+
+    def test_an_image_look_that_comes_back_with_another_gif_differs(self):
+        # The lamp boots into Ink; the name does not take, so the segment plays squid-ink.gif under Eyes' settings.
+        before = {"on": True, "bri": 120, "ps": 1, "pl": -1, "seg": self.PRESETS["1"]["seg"]}
+        lamp = BootingLamp(before, self.PRESETS, boot=2)
+        lamp.untaken = {"n"}
+        self.assert_differs(lamp)
+        self.assertEqual(lamp.state["seg"][0]["n"], "squid-ink.gif")
+
+    def test_a_slider_or_option_that_comes_back_different_differs(self):
+        for field, value in (("c1", 200), ("o1", True), ("m12", 2)):
+            with self.subTest(field=field):
+                lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [segment(9, **{field: value})]},
+                                   self.PRESETS)
+                lamp.untaken = {field}
+                self.assert_differs(lamp)
+
+    def test_an_unnamed_segment_that_reads_back_without_a_name_is_restored(self):
+        # The boot preset plays a GIF; the flash writes "" over its name, and WLED then reports no "n" (json.cpp).
+        unnamed = {k: v for k, v in segment(9).items() if k != "n"}
+        before = {"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [unnamed]}
+        lamp = BootingLamp(before, self.PRESETS, boot=2)
+        self.assert_restored(lamp)
+        self.assertEqual(lamp.posts[-1]["seg"][0]["n"], "")
+        self.assertNotIn("n", lamp.get("lamp", "/json/state")["seg"][0])
+
+
 class SpareMigration(unittest.TestCase):
     def setUp(self):
         self.info = {"ver": "0.15.3", "arch": "esp32", "release": "ESP32_Ethernet", "mac": "00005e005301", "ip": "192.0.2.20"}

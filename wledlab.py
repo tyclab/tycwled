@@ -1149,13 +1149,9 @@ def end_image_playback(host, state, names):
     return held
 
 
-def restore_look(host, before):
-    """Put back power, brightness, segments with their names and the preset marker as read before the presets were
-    recalled; False when they do not read back."""
+def look_restored(before, after):
+    """Whether the state `after` read, once look_request(before) was written, shows the look `before` read."""
     request = look_request(before)
-    post(host, "/json/state", request)
-    time.sleep(1.5)
-    after = get(host, "/json/state")
     now = {seg.get("id"): seg for seg in after.get("seg", [])}
     # Which playlist plays, if any, must be as before; a playlist's own entries then decide brightness and segments.
     same = after.get("on") == before.get("on") and after.get("pl", -1) == before.get("pl", -1)
@@ -1166,6 +1162,15 @@ def restore_look(host, before):
         # segment without a name (json.cpp serializeSegment), and look_request writes "" for it.
         same = same and all(now.get(seg.get("id"), {}).get("n", "") == seg["n"] for seg in request["seg"])
         same = same and (before.get("ps", -1) <= 0 or after.get("ps") == before["ps"])
+    return same
+
+
+def restore_look(host, before):
+    """Put back power, brightness, segments with their names and the preset marker as read before the presets were
+    recalled; False when they do not read back."""
+    post(host, "/json/state", look_request(before))
+    time.sleep(1.5)
+    same = look_restored(before, get(host, "/json/state"))
     print("look restored:", "OK" if same else "MISMATCH")
     return same
 
@@ -1818,9 +1823,7 @@ def _cmd_flash(a, access):
                 sys.exit("the boot playlist is still active; restore stopped before switching on")
     post(a.host, "/json/state", look_request(state0))
     time.sleep(1.5)
-    state1, keys = get(a.host, "/json/state"), ("id", "start", "stop", "on", "bri", "fx", "sx", "ix", "pal", "col")
-    same = state1.get("on") == state0.get("on") and state1.get("bri") == state0.get("bri") and \
-        [{k: g.get(k) for k in keys} for g in state1.get("seg", [])] == [{k: g.get(k) for k in keys} for g in state0.get("seg", [])]
+    same = look_restored(state0, get(a.host, "/json/state"))
     print("  state:", "restored" if same else "DIFFERS from before the flash")
     print(f"{a.host} after:  {info1['ver']} vid {info1['vid']} rel {info1.get('release')} up {info1['uptime']}s "
           f"usermods {sorted(info1.get('u', {}))}")
