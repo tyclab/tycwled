@@ -1,0 +1,78 @@
+diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
+index d74afc6..69a7372 100644
+--- a/wled00/image_loader.cpp
++++ b/wled00/image_loader.cpp
+@@ -15,6 +15,22 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
+ static bool gifDecodeFailed = false;
+ static unsigned long lastFrameDisplayTime = 0, currentFrameDelay = 0;
+ 
++// Heap floor (tycwled fleet/patches/image-heap-floor.patch). The decoder (sizeof(AnimatedGIF), 23,988 bytes on the
++// ESP32) and the open file (about 4.8 kB with its buffers) come from new and LittleFS, outside WLED's allocation
++// policy, which keeps MIN_HEAP_SIZE of contiguous heap free (util.cpp validateFreeHeap()). While an image plays and the
++// largest free block falls below MIN_HEAP_SIZE, the image gives both back and its segment keeps the last frame; the same
++// image loads again, from the first frame, once it fits with MIN_HEAP_SIZE to spare (a new image is tried at once).
++// Without this, WLED's heap guard (wled.cpp) switches every segment to Solid after three 5 s checks below the floor, and
++// a GIF look with black colours stays dark until the next command. A load also waits while the decoder does not fit:
++// Arduino-ESP32 compiles C++ with -fno-exceptions, so a failing new aborts and restarts the lamp.
++#ifndef IMAGE_HEAP_CHECK_MS
++#define IMAGE_HEAP_CHECK_MS 200
++#endif
++static constexpr size_t IMAGE_HEAP_NEED = sizeof(AnimatedGIF) + 6*1024; // the decoder plus the file's handles and buffers
++static bool imageParked = false;       // decoder and file given back for the heap floor
++static bool imageWaiting = false;      // the last load found no block for the decoder
++static unsigned long lastHeapCheck = 0;
++
+ bool fileSeekCallback(unsigned long position) {
+   return file.seek(position);
+ }
+@@ -126,6 +142,26 @@ byte renderImageToSegment(Segment &seg) {
+ 
+   activeSeg = &seg;
+ 
++  // heap floor, see above
++  const bool newImage = strncmp(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN) != 0;
++  if (imageParked && newImage) imageParked = false;                // a new image is asked for: try it
++  if (!imageParked && !newImage && millis() - lastHeapCheck >= IMAGE_HEAP_CHECK_MS) {
++    lastHeapCheck = millis();
++    if (getContiguousFreeHeap() < MIN_HEAP_SIZE) {                 // playing below the floor: give it back
++      if (file) file.close();
++      decoder.dealloc();
++      imageParked = true;
++    }
++  }
++  if (imageParked) {
++    if (millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return IMAGE_ERROR_WAITING;
++    lastHeapCheck = millis();
++    if (getContiguousFreeHeap() < MIN_HEAP_SIZE + IMAGE_HEAP_NEED) return IMAGE_ERROR_WAITING; // keeps the last frame
++    imageParked = false;
++    strcpy(lastFilename, "/");                                     // load again, from the first frame
++  }
++  if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return IMAGE_ERROR_WAITING;
++
+   if (strncmp(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN) != 0) { // segment name changed, load new image
+     strcpy(lastFilename, "/");  // filename always starts with '/'
+     strncpy(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN);
+@@ -152,6 +188,15 @@ byte renderImageToSegment(Segment &seg) {
+     decoder.setFileReadCallback(fileReadCallback);
+     decoder.setFileReadBlockCallback(fileReadBlockCallback);
+     decoder.setFileSizeCallback(fileSizeCallback);
++    decoder.dealloc();                                             // heap floor: the previous decoder goes first
++    if (getContiguousFreeHeap() < sizeof(AnimatedGIF) + 64) {      // new would fail, and abort: wait for the heap
++      file.close();
++      strcpy(lastFilename, "/");
++      imageWaiting = true;
++      lastHeapCheck = millis();
++      return IMAGE_ERROR_WAITING;
++    }
++    imageWaiting = false;
+ #if __cpp_exceptions // use exception handler if we can (some targets don't support exceptions)
+     try {
+ #endif
+@@ -232,6 +277,7 @@ void endImagePlayback(Segment *seg) {
+   if (file) file.close();
+   decoder.dealloc();
+   gifDecodeFailed = false;
++  imageParked = imageWaiting = false;
+   activeSeg = nullptr;
+   strcpy(lastFilename, "/");  // reset filename
+   gifWidth = gifHeight = 0;   // reset dimensions

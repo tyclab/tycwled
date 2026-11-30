@@ -33,6 +33,26 @@ the fleet's pinned release includes its fix.
 `adffde4b8bf03f8a506ab0477a42b977215c3a34`. Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
 
+[`patches/image-heap-floor.patch`](patches/image-heap-floor.patch) and
+[`patches/image-file-buffer.patch`](patches/image-file-buffer.patch) are named after what they fix; no
+upstream issue covers it. The Image effect keeps its GIF decoder (23,988 bytes on the ESP32) and the open
+file (about 4.8 kB) in the internal heap for as long as a segment runs the effect, switched off included,
+outside WLED's rule of keeping 15 kB of contiguous heap free: a GIF look leaves about 29 kB less than other
+looks on every lamp that plays one. On TycDodecaLinks at 18:52 UTC on 2026-11-29, while Home Assistant
+reached none of the Wi-Fi lamps for about 25 s, something else took 45,580 of the 52,852 bytes left beside
+the squid GIF; WLED's heap guard then switched the segment to Solid (syslog error code 8), black in the
+squid look, until Home Assistant sent the look again. With the floor patch the effect gives back the decoder
+and the file while the largest free block is under 15 kB, and loads the same GIF again, from its first
+frame, once it fits with 15 kB to spare. A new GIF waits while the decoder does not fit at all: the
+build has no C++ exceptions, so a failing allocation would restart the lamp. The buffer patch keeps the
+file's stdio buffer at LittleFS's 512-byte cache instead of 4096 bytes; the decoder reads blocks into its
+own 4 kB buffer. While the decoder is given back the segment keeps the frame it showed last, and
+brightness and on/off still act on it; a change of effect or bounds clears the segment, so a GIF look that
+replaces another effect stays black until its GIF loads, while one that replaces another GIF keeps that
+GIF's last frame until then. [`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after
+the release build: the theme cycle, two heap squeezes, the reversed patches (which reproduce the 18:52
+collapse) and six planted faults. The Exoy and cube images apply these patches too.
+
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,
 [WLED #4658](https://github.com/wled/WLED/pull/4658)) `Segment::resetIfRequired()` blanks the

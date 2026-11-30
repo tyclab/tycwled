@@ -1,0 +1,18 @@
+diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
+index d74afc6..19092c1 100644
+--- a/wled00/image_loader.cpp
++++ b/wled00/image_loader.cpp
+@@ -44,6 +44,13 @@ bool openGif(const char *filename) {  // side-effect: updates "file"
+   DEBUG_PRINTF_P(PSTR("opening GIF file %s\n"), filename);
+ 
+   if (!file) return false;
++  #ifdef ARDUINO_ARCH_ESP32
++  // Arduino-ESP32 opens every file with a 4096-byte stdio buffer (vfs_api.cpp DEFAULT_FILE_BUFFER_SIZE). The decoder
++  // reads blocks into its own 4096-byte file buffer (AnimatedGIF FILE_BUF_SIZE) and LittleFS caches 512 bytes, so
++  // the stdio buffer only holds heap while the image plays; keep it at the LittleFS cache size (tycwled
++  // fleet/patches/image-file-buffer.patch). No read has happened yet, so setvbuf() may still replace it.
++  file.setBufferSize(512);
++  #endif
+   return true;
+ }
+ 
