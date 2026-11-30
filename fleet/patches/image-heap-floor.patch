@@ -11,7 +11,7 @@ index 6201a19..dcc3c69 100644
  
  //improv.cpp
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..c85aa5f 100644
+index d74afc6..f984b78 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
 @@ -3,6 +3,7 @@
@@ -30,15 +30,15 @@ index d74afc6..c85aa5f 100644
 +// ESP32) and the open file (about 1.5 kB) come from new and LittleFS, outside WLED's allocation policy, which
 +// keeps MIN_HEAP_SIZE of contiguous heap free (util.cpp validateFreeHeap()); WLED's heap guard (wled.cpp) switches
 +// every segment to Solid after three 5 s checks below it. So an image loads only where it leaves MIN_HEAP_SIZE free
-+// (imageFits()), gives both back when a draw finds the largest free block under MIN_HEAP_SIZE, and gives both back when
-+// no draw has asked for it for IMAGE_IDLE_MS (lamp off, live data, frozen segment: releaseIdleImage() from
-+// WLED::loop()). A given back image loads again, from its first frame, on a draw that finds room (tried every
-+// IMAGE_HEAP_CHECK_MS); until then its segment keeps its pixels. Arduino-ESP32 compiles C++ with -fno-exceptions: a new
-+// that fails would abort and restart the lamp.
++// (imageFits()) and gives both back when the largest free block is under MIN_HEAP_SIZE, checked every
++// IMAGE_HEAP_CHECK_MS: by a draw, or once no draw has asked for it for IMAGE_IDLE_MS (lamp off, live data, frozen
++// segment) by releaseIdleImage() from WLED::loop(). A given back image loads again, from its first frame, on a draw
++// that finds room (tried every IMAGE_HEAP_CHECK_MS); until then its segment keeps its pixels. Arduino-ESP32 compiles
++// C++ with -fno-exceptions: a new that fails would abort and restart the lamp.
 +#ifndef IMAGE_HEAP_CHECK_MS
 +#define IMAGE_HEAP_CHECK_MS 200
 +#endif
-+#ifndef IMAGE_IDLE_MS  // must exceed every frame time (WLED's longest: 1 s at fps 1), or each frame reloads the image
++#ifndef IMAGE_IDLE_MS  // above every frame time (WLED's longest: 1 s at fps 1), or WLED::loop() checks the floor too
 +#define IMAGE_IDLE_MS 2000
 +#endif
 +// A heap block of n bytes on the lamp: 4-byte aligned with CONFIG_HEAP_POISONING_LIGHT's 12 bytes, plus TLSF's header
@@ -102,16 +102,21 @@ index d74afc6..c85aa5f 100644
      strcpy(lastFilename, "/");  // filename always starts with '/'
      strncpy(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN);
      lastFilename[WLED_MAX_SEGNAME_LEN+1] ='\0';     // ensure proper string termination when segment name was truncated
-@@ -226,15 +284,27 @@ byte renderImageToSegment(Segment &seg) {
+@@ -226,15 +284,32 @@ byte renderImageToSegment(Segment &seg) {
    return IMAGE_ERROR_NONE;
  }
  
-+// heap floor: an image that no draw asked for in IMAGE_IDLE_MS holds no heap. WLED::loop() calls this outside
-+// service(), where another task's suspend()/waitForIt() does not hold it off: it waits while the strip is suspended,
-+// and of two endImagePlayback() calls at once (the other from ~Segment, setGeometry() or resetSegments()) one frees.
++// heap floor for an image that no draw asked for in IMAGE_IDLE_MS: given back only under MIN_HEAP_SIZE. With room it
++// stays, so the segment plays on without a reload: under ESP-IDF 4.4's TLSF a decoder block given back takes the next
++// decoder only if it merges with free space beside it (good fit rounds the request up to the next 1,024-byte class).
++// WLED::loop() calls this outside service(), where another task's suspend()/waitForIt() does not hold it off: it waits
++// while the strip is suspended, and of two endImagePlayback() calls at once (the other from ~Segment, setGeometry() or
++// resetSegments()) one frees.
 +void releaseIdleImage() {
 +  if (strip.isSuspended()) return;
-+  if (activeSeg && millis() - lastImageDraw > IMAGE_IDLE_MS) endImagePlayback(activeSeg);
++  if (!activeSeg || millis() - lastImageDraw <= IMAGE_IDLE_MS || millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return;
++  lastHeapCheck = millis();
++  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);
 +}
 +
  void endImagePlayback(Segment *seg) {

@@ -4,8 +4,8 @@ fleet/check_image_heap.py runs the configured firmware source with every planted
 (fleet-release.yml). Here: the faults it plants stay live against the patches as committed, its verdicts read a heap
 guard purge, a lost effect and an abort as failures, and the release runs it. Given a built fleet_esp32 compile
 database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
-after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off and the
-curtain at its heap low on that source and on planted faults.
+after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off (squeezed, and
+with room in both heap models) and the curtain at its heap low on that source and on planted faults.
 """
 import os
 import shutil
@@ -101,13 +101,22 @@ class ConfiguredSource(unittest.TestCase):
         self.assertEqual(result["guard"]["purges"], 1)
         self.assertEqual(result["stall"]["mode_after"], 0)
 
-    def test_switched_off_the_decoder_goes_and_a_squeeze_in_the_dark_purges_nothing(self):
+    def test_switched_off_a_squeeze_in_the_dark_purges_nothing(self):
         result = heap.variant(self.paths, self.source, self.work / "configured-off", ("offstall",))["offstall"]["offstall"]
-        self.assertEqual((result["decoder_live_off"], result["purges_while_off"], result["mode_after_on"]),
-                         (0, 0, heap.FX_IMAGE))
+        self.assertEqual((result["purges_while_off"], result["mode_after_on"]), (0, heap.FX_IMAGE))
+        self.assertGreater(result["frames_after_on"], 0)
         broken = heap.planted(self.source, "no-idle-release")
         result = heap.variant(self.paths, broken, self.work / "no-idle-release", ("offstall",))["offstall"]["offstall"]
-        self.assertEqual((result["decoder_live_off"], result["purges_while_off"]), (1, 1))
+        self.assertEqual(result["purges_while_off"], 1)
+
+    def test_off_with_room_it_plays_at_once_after_on_where_an_unconditional_release_left_it_still(self):
+        for model in heap.MODELS:
+            result = heap.variant(self.paths, self.source, self.work / f"offband-{model}", ("offband",), model)
+            self.assertEqual((result["offband"]["offband"]["decoder_live_on"],
+                              result["offband"]["offband"]["decoder_allocs_after_off"]), (1, 0), model)
+            broken = heap.planted(self.source, "idle-release-unconditional")
+            result = heap.variant(self.paths, broken, self.work / f"unconditional-{model}", ("offband",), model)
+            self.assertEqual(result["offband"]["offband"]["decoder_live_on"], 0, model)
 
     def test_the_curtain_loads_a_gif_at_its_heap_low_where_a_5_kb_file_reserve_refused(self):
         result = heap.variant(self.paths, self.source, self.work / "configured-curtain", ("curtain",))["curtain"]["curtain"]

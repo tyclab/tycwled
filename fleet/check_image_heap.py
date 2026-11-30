@@ -4,16 +4,17 @@ The compile database names the configured (patched) WLED tree and its GIF librar
 around the fixture in fleet/image_heap/ (class Segment and its life cycle, WS2812FX::service(), the heap guard of
 WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle six
 times; heap squeezes while the GIF plays (also two in a row), while the lamp is off, during live data and with the
-segment frozen; the logged collapse of 2026-11-29; a GIF look short of the heap; a new GIF while given back; a nameless
-segment under the floor; loads into a second block, into a given-back decoder's block and at the curtain's heap low;
-another task suspending the strip for 3 s, and ending the image while the idle release frees it; and segment moves
-(also under ASan/UBSan). The heap is a model of a classic ESP32's: free regions with best fit and coalescing
-(fleet/image_heap/harness.cpp).
+segment frozen; long-lived blocks arriving while it is off with room; the logged collapse of 2026-11-29; a GIF look
+short of the heap; a new GIF while given back; a nameless segment under the floor; loads into a second block, into a
+given-back decoder's block and at the curtain's heap low; another task suspending the strip for 3 s, and ending the
+image while the idle check frees it; and segment moves (also under ASan/UBSan). The heap is a model of a classic
+ESP32's internal heap, free regions with coalescing (fleet/image_heap/harness.cpp), run with two allocators: ESP-IDF
+4.4's TLSF as the lamps run it, and best fit.
 
-Then the image patches are reversed on a copy, which must reproduce the collapse (heap guard purge, the look left on
-Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze while off and the abort
-of a failing decoder allocation, and fifteen faults are planted in the configured image_loader.cpp, each of which must
-fail a check.
+In each model the image patches are then reversed on a copy, which must reproduce the collapse (heap guard purge, the
+look left on Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze while off and
+the abort of a failing decoder allocation, and sixteen faults are planted in the configured image_loader.cpp, each of
+which must fail a check.
 """
 
 import argparse
@@ -31,8 +32,10 @@ GIF = ROOT / "fleet" / "squid" / "squid-arms-30x16.gif"
 SECOND_GIF = ROOT / "fleet" / "squid" / "tycstation-8x8.gif"
 PRESETS = ROOT / "fleet" / "overlays" / "exoy-presets.json"
 FX_IMAGE = 53
+MODELS = {"TLSF": ["-DHEAP_TLSF"], "best fit": []}  # the lamps' allocator first
 SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
-             "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend")
+             "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend",
+             "offband")
 
 FX_FCN = [
     "Segment::Segment(const Segment &orig)",
@@ -72,7 +75,7 @@ FAULTS = {
                             "const bool fits = decoderBlock;"),
     "no-gate": ("if (!imageFits()) {", "if (false) {"),
     "floor-after-name": ("if (activeSeg == &seg && !imageWaiting &&", "if (seg.name && activeSeg == &seg && !imageWaiting &&"),
-    "no-idle-release": ("  if (activeSeg && millis() - lastImageDraw > IMAGE_IDLE_MS) endImagePlayback(activeSeg);\n", ""),
+    "no-idle-release": ("  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n", ""),
     "gate-before-release": ("    releaseImage();                                                // heap floor: the previous "
                             "image goes first\n", ""),
     "waiting-forever": ("if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return", "if (imageWaiting) return"),
@@ -86,6 +89,8 @@ FAULTS = {
     "waiting-never-cleared": ("    imageWaiting = false;\n    strcpy(lastFilename, \"/\");  // filename always",
                               "    strcpy(lastFilename, \"/\");  // filename always"),
     "idle-while-suspended": ("  if (strip.isSuspended()) return;\n", ""),
+    "idle-release-unconditional": ("  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n",
+                                   "  endImagePlayback(activeSeg);\n"),
     "end-unguarded": ("  if (imageEnding.exchange(true)) return;                // heap floor: another task is ending it now\n"
                       "  if (activeSeg != seg) { imageEnding = false; return; } // ... or has just ended it\n", ""),
 }
@@ -148,13 +153,13 @@ def extract(wled, image_loader, gen):
     (gen / "image_loader.cpp").write_text(image_loader)
 
 
-def build(paths, image_loader, work, asan=False):
+def build(paths, image_loader, work, asan=False, model="TLSF"):
     wled, gif, animated = paths
     out = work / ("asan" if asan else "trace")
     extract(wled, image_loader, out / "gen")
     # as on the lamp: Arduino-ESP32 compiles C++ without exceptions
     flags = ["-std=gnu++17", "-O1", "-g", "-w", "-fno-exceptions", f"-I{FIXTURE / 'shim'}", f"-I{out}", f"-I{gif}",
-             f"-I{animated}"]
+             f"-I{animated}", *MODELS[model]]
     if asan:
         flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-DHARNESS_TRACE=0"]
     objects = []
@@ -209,16 +214,18 @@ def checks(results, fixed, reference_squid=None):
                 r["lowload"].get("rc") == 0 and get("lowload", "decoder_allocs_while_low") == 0
                 and get("lowload", "file_opens_while_low") == 0 and get("lowload", "decoder_allocs_after", 0) >= 1
                 and get("lowload", "mode_after") == FX_IMAGE and get("lowload", "frames_changed_10s_after", 0) > 0,
-            "off: decoder and file given back, a squeeze in the dark purges nothing, plays again after on":
-                get("offstall", "decoder_live_off") == 0 and get("offstall", "files_open_off") == 0
-                and get("offstall", "purges_while_off") == 0 and get("offstall", "mode_after_on") == FX_IMAGE
+            "off: a 45,580 B squeeze in the dark purges nothing, plays again after on":
+                get("offstall", "purges_while_off") == 0 and get("offstall", "mode_after_on") == FX_IMAGE
                 and get("offstall", "frames_after_on", 0) > 0,
-            "live data: decoder given back, a squeeze purges nothing, plays again after":
-                get("realtime", "decoder_live_during") == 0 and get("realtime", "purges_during") == 0
-                and get("realtime", "mode_after") == FX_IMAGE and get("realtime", "frames_after", 0) > 0,
-            "frozen: decoder given back, pixels kept, plays again when unfrozen":
-                get("frozen", "decoder_live_frozen") == 0 and get("frozen", "pixels_kept") == 1
-                and get("frozen", "frames_after", 0) > 0,
+            "live data: a 45,580 B squeeze purges nothing, plays again after":
+                get("realtime", "purges_during") == 0 and get("realtime", "mode_after") == FX_IMAGE
+                and get("realtime", "frames_after", 0) > 0,
+            "frozen: a 45,580 B squeeze purges nothing, pixels kept, plays again when unfrozen":
+                get("frozen", "purges") == 0 and get("frozen", "pixels_kept") == 1
+                and get("frozen", "mode_after") == FX_IMAGE and get("frozen", "frames_after", 0) > 0,
+            "off with room, eight long-lived blocks in the dark: plays at once after on, no reload, no purge":
+                get("offband", "decoder_live_on") == 1 and get("offband", "decoder_allocs_after_off") == 0
+                and get("offband", "frames_after_on", 0) > 0 and get("offband", "purges") == 0,
             "no segment name under the floor: decoder still given back, no purge":
                 get("nonamestall", "decoder_frees_while_held", 0) >= 1 and get("nonamestall", "purges") == 0
                 and get("nonamestall", "mode_after") == FX_IMAGE,
@@ -240,10 +247,10 @@ def checks(results, fixed, reference_squid=None):
                 get("twosqueeze", "decoder_frees_first") == 1 and get("twosqueeze", "decoder_live_between") == 1
                 and get("twosqueeze", "decoder_frees_second") == 1 and get("twosqueeze", "purges") == 0
                 and get("twosqueeze", "mode_after") == FX_IMAGE,
-            "strip suspended 3 s by another task: no idle release inside it, plays on after":
+            "strip suspended 3 s by another task, squeezed inside: no idle release inside it, plays on after":
                 get("suspendlong", "decoder_frees_suspended") == 0 and get("suspendlong", "decoder_live_after") == 1
                 and get("suspendlong", "frames_after", 0) > 0,
-            "another task ends the image while the idle release frees it: freed once, no double free":
+            "off and squeezed, another task ends the image while the idle release frees it: freed once, no double free":
                 get("raceend", "raced") == 1 and get("raceend", "double_frees") == 0
                 and get("raceend", "decoder_frees") == 1 and get("raceend", "file_closes") == 1
                 and get("raceend", "decoder_live") == 0,
@@ -280,8 +287,8 @@ def planted(image_loader, fault):
     return image_loader.replace(old, new)
 
 
-def variant(paths, image_loader, work, scenarios=SCENARIOS):
-    exe = build(paths, image_loader, work)
+def variant(paths, image_loader, work, scenarios=SCENARIOS, model="TLSF"):
+    exe = build(paths, image_loader, work, model=model)
     return {scenario: run(exe, scenario) for scenario in scenarios}
 
 
@@ -304,29 +311,35 @@ def verify(database, work):
             break
     if loop.count("releaseIdleImage();") != 1 or loop.index("releaseIdleImage();") < end:
         raise ValueError("WLED::loop() must call releaseIdleImage() once, after the block live data skips")
-    unpatched = variant(paths, reverted(source), work / "reverted")
-    reference = next(p["dram_delta"] for p in unpatched["cycle"]["phases"] if p["phase"] == "squid_end")
-    if not report("without the patches", checks(unpatched, fixed=False)):
-        raise ValueError("the unpatched source no longer reproduces the collapse: the scenarios lost their bite")
-    results = variant(paths, source, work / "configured")
-    asan = build(paths, source, work / "configured", asan=True)
     env = {"ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1"}
-    verdicts = checks(results, fixed=True, reference_squid=reference)
-    verdicts["ASan/UBSan: no memory error in the cycle and the segment moves"] = all(
-        run(asan, scenario, env)["rc"] == 0 for scenario in ("cycle", "moves"))
-    if not report("configured", verdicts):
-        raise ValueError("the configured Image effect failed a check")
-    stall, squid = results["stall"]["stall"], unpatched["incident"]["incident"]
-    patched = next(p["dram_delta"] for p in results["cycle"]["phases"] if p["phase"] == "squid_end")
-    print(f"configured: GIF look {patched} B (unpatched {reference} B); 45,580 B squeeze: largest block never below "
-          f"{stall['min_model_largest']} B, free never below {stall['min_model_free']} B; unpatched at the collapse's "
-          f"height: free {squid['free_at_height']} B, largest {squid['largest_at_height']} B", flush=True)
+    reference = {}
+    for model in MODELS:
+        here = work / model.replace(" ", "-")
+        unpatched = variant(paths, reverted(source), here / "reverted", model=model)
+        reference[model] = next(p["dram_delta"] for p in unpatched["cycle"]["phases"] if p["phase"] == "squid_end")
+        if not report(f"{model}, without the patches", checks(unpatched, fixed=False)):
+            raise ValueError("the unpatched source no longer reproduces the collapse: the scenarios lost their bite")
+        results = variant(paths, source, here / "configured", model=model)
+        asan = build(paths, source, here / "configured", asan=True, model=model)
+        verdicts = checks(results, fixed=True, reference_squid=reference[model])
+        verdicts["ASan/UBSan: no memory error in the cycle and the segment moves"] = all(
+            run(asan, scenario, env)["rc"] == 0 for scenario in ("cycle", "moves"))
+        if not report(f"{model}, configured", verdicts):
+            raise ValueError(f"the configured Image effect failed a check in the {model} model")
+        stall, squid = results["stall"]["stall"], unpatched["incident"]["incident"]
+        patched = next(p["dram_delta"] for p in results["cycle"]["phases"] if p["phase"] == "squid_end")
+        print(f"{model}, configured: GIF look {patched} B (unpatched {reference[model]} B); 45,580 B squeeze: largest "
+              f"block never below {stall['min_model_largest']} B, free never below {stall['min_model_free']} B; "
+              f"unpatched at the collapse's height: free {squid['free_at_height']} B, largest "
+              f"{squid['largest_at_height']} B", flush=True)
     for fault in FAULTS:
-        verdicts = checks(variant(paths, planted(source, fault), work / fault), fixed=True, reference_squid=reference)
-        failed = [label for label, ok in verdicts.items() if not ok]
-        if not failed:
-            raise ValueError(f"planted fault {fault} passed every check")
-        print(f"planted fault {fault}: caught by {'; '.join(failed)}", flush=True)
+        for model in MODELS:
+            verdicts = checks(variant(paths, planted(source, fault), work / model.replace(" ", "-") / fault, model=model),
+                              fixed=True, reference_squid=reference[model])
+            failed = [label for label, ok in verdicts.items() if not ok]
+            if not failed:
+                raise ValueError(f"planted fault {fault} passed every check in the {model} model")
+            print(f"planted fault {fault}, {model}: caught by {'; '.join(failed)}", flush=True)
 
 
 if __name__ == "__main__":

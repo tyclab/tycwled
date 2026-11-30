@@ -48,9 +48,14 @@ decoder and the file back, and loads a GIF only where the load leaves 15 kB free
 - **Playing:** every 200 ms a draw reads the largest free block; under 15 kB it gives both back. The lamp
   shows the frame it showed last, still; brightness, opacity and on/off act on it as on any frame.
 - **Not drawn for 2 s** (switched off after its fade, live data without override, a frozen segment):
-  `WLED::loop()` gives both back. Off shows dark, live data the stream, frozen the frozen frame. The 2 s
-  assume a frame time under 2 s: WLED's longest is 1 s (fps 1); with a usermod's frame time above 2 s every
-  frame would give the GIF back and load it again. Nothing is given back while another task has the strip
+  `WLED::loop()` reads the largest free block every 200 ms instead and gives both back only under 15 kB.
+  With room the GIF stays loaded and plays on at once when it is drawn again. Under ESP-IDF 4.4's TLSF a
+  freed decoder block takes the next decoder only if it merges with at least 572 bytes free beside it (the
+  24,000-byte request rounds up to the class from 24,576 bytes), and long-lived blocks that arrive while the
+  lamp is off fill such a block first; a GIF given back whenever it was not drawn could then stay a still
+  frame after switching on where WLED without the patches plays on. Off shows dark, live data the stream,
+  frozen the frozen frame. A frame time above 2 s (a usermod's; WLED's longest is 1 s at fps 1) only moves
+  the check from the draw to `WLED::loop()`. Nothing is given back while another task has the strip
   suspended (a segment change from the web server), and of two `endImagePlayback()` calls at once (the
   release and the web server's `~Segment`, `setGeometry()` or `resetSegments()`) only one frees.
 - **Loading** (a new GIF look, switched on again, live data ended, unfrozen, room again after a release):
@@ -67,10 +72,12 @@ The curtain plays its GIFs with a largest free block of 23,540 bytes (19,444 at 
 loads leave the floor free and stay allowed, also at the low: the decoder lands in a block other than the
 largest, and the file's reserve takes 1.7 kB of it (a reserve of 5 kB refused them there).
 [`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after the release
-build: the theme cycle, heap squeezes while playing (also two in a row), switched off, live and frozen, a
-GIF step at the curtain's heap low, another task suspending the strip for 3 s and ending the image while
-the idle release frees it, the logged collapse in a heap model with fragments, the reversed patches (which
-reproduce the collapse) and fifteen planted faults. The Exoy and cube images apply these patches too.
+build, in a heap model with fragments under two allocators (ESP-IDF 4.4's TLSF as the lamps run it, and
+best fit): the theme cycle, heap squeezes while playing (also two in a row), switched off, live and frozen,
+long-lived blocks arriving while it is off with room, a GIF step at the curtain's heap low, another task
+suspending the strip for 3 s and ending the image while the idle check frees it, the logged collapse, the
+reversed patches (which reproduce the collapse) and sixteen planted faults. The Exoy and cube images apply
+these patches too.
 
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,

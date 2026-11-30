@@ -99,31 +99,55 @@ extern "C" void *realloc(void *p, size_t n) {
 #endif
 
 // --------------------------------------------------------------------------------------------------------- heap model
-// The 8-bit heap as address-ordered free regions with best fit, 8-byte block headers, 4-byte alignment and coalescing
-// on free. It starts in the state TycDodecaLinks reported in a look without an image (status 2026-11-29 19:16:08 UTC,
-// heap=82536 blk=69620): one region of 69,620 usable bytes and fragments of 12,908 bytes in all, among them one that
-// takes the 4 kB file buffer (with the GIF loaded the lamp read heap=52852 blk=45044). The fragment sizes are a model,
-// not a measurement; free and largest are independent, so the collapse's heap=7272 blk=1460 can be reached.
+// The 8-bit heap as address-ordered free regions (sizes with their block headers), 4-byte alignment and coalescing on
+// free. Best fit with 8-byte headers by default; with HEAP_TLSF the lamps' allocator, ESP-IDF 4.4's TLSF (heap_tlsf.c)
+// with CONFIG_HEAP_POISONING_LIGHT: a request costs its size plus 12 poisoning bytes, 4-byte aligned, plus a 4-byte
+// header; good fit rounds it up to its size class (16 a power of two from 64 bytes: pools of 16 to 256 kB) and takes
+// the newest block of the lowest non-empty class at or above it, split if 16 bytes or more remain; the largest-block
+// reading is tlsf_fit_size() of the largest block less the poisoning (multi_heap_get_info()). The model starts in the
+// state TycDodecaLinks reported in a look without an image (status 2026-11-29 19:16:08 UTC, heap=82536 blk=69620): one
+// region read as 69,620 bytes and fragments of 12,908 bytes in all, among them one that takes the 4 kB file buffer
+// (with the GIF loaded the lamp read heap=52852 blk=45044). The fragment sizes are a model, not a measurement; free and
+// largest are independent, so the collapse's heap=7272 blk=1460 can be reached.
+#ifdef HEAP_TLSF
+constexpr long kHeader = 16, kRegions = 4096;
+static long tlsfClass(long payload, bool search) {  // mapping_search() (search) or mapping_insert(), as one index
+  auto fls = [](long v) { return 63 - __builtin_clzl(v); };
+  if (payload < 64) return payload / 4;
+  if (search) payload += (1L << (fls(payload) - 4)) - 1;
+  const int fl = fls(payload);
+  return (fl - 5) * 16 + ((payload >> (fl - 4)) ^ 16);
+}
+#else
 constexpr long kHeader = 8, kRegions = 4096;
+#endif
 constexpr long kStart[] = {69620 + kHeader, 4608, 1400, 1300, 1200, 1100, 1000, 900, 800, 600};
-struct Region { long at, size; };
+struct Region { long at, size, seq; };  // seq: TLSF takes the block freed or split last
 static Region g_free[kRegions];
-static long g_nFree = 0;
+static long g_nFree = 0, g_seq = 0;
 static long g_base = 0;  // traced 8-bit-heap bytes in the reference state (look without an image)
 static long g_minLargest = 1L << 30, g_minFree = 1L << 30;
 static void modelAttach() {
   long at = 0;
-  for (long s : kStart) { g_free[g_nFree++] = {at, s}; at += s + 64; }  // 64-byte blocks in use between them
+  for (long s : kStart) { g_free[g_nFree++] = {at, s, 0}; at += s + 64; }  // 64-byte blocks in use between them
   g_model = true;
 }
 static long modelAlloc(size_t n, long *size) {
-  const long need = ((long)n + kHeader + 3) & ~3L;
-  long best = -1;
+  long need = ((long)n + kHeader + 3) & ~3L, best = -1;
+#ifdef HEAP_TLSF
+  const long want = tlsfClass(need - 4, true);
+  for (long i = 0; i < g_nFree; i++) {
+    const long c = tlsfClass(g_free[i].size - 4, false), b = best < 0 ? 0 : tlsfClass(g_free[best].size - 4, false);
+    if (c >= want && (best < 0 || c < b || (c == b && g_free[i].seq > g_free[best].seq))) best = i;
+  }
+  if (best >= 0 && g_free[best].size - need < 16) need = g_free[best].size;  // too little left to split off
+#else
   for (long i = 0; i < g_nFree; i++)
     if (g_free[i].size >= need && (best < 0 || g_free[i].size < g_free[best].size)) best = i;
+#endif
   if (best < 0) return -1;
   const long at = g_free[best].at;
-  g_free[best].at += need; g_free[best].size -= need;
+  g_free[best].at += need; g_free[best].size -= need; g_free[best].seq = ++g_seq;
   if (!g_free[best].size) { memmove(&g_free[best], &g_free[best + 1], (g_nFree - best - 1) * sizeof(Region)); g_nFree--; }
   *size = need;
   return at;
@@ -132,21 +156,28 @@ static void modelRelease(long at, long size) {
   long i = 0;
   while (i < g_nFree && g_free[i].at < at) i++;
   memmove(&g_free[i + 1], &g_free[i], (g_nFree - i) * sizeof(Region));
-  g_free[i] = {at, size}; g_nFree++;
+  g_free[i] = {at, size, ++g_seq}; g_nFree++;
   if (i + 1 < g_nFree && g_free[i].at + g_free[i].size == g_free[i + 1].at) {
     g_free[i].size += g_free[i + 1].size;
     memmove(&g_free[i + 1], &g_free[i + 2], (g_nFree - i - 2) * sizeof(Region)); g_nFree--;
   }
   if (i > 0 && g_free[i - 1].at + g_free[i - 1].size == g_free[i].at) {
-    g_free[i - 1].size += g_free[i].size;
+    g_free[i - 1].size += g_free[i].size; g_free[i - 1].seq = g_free[i].seq;
     memmove(&g_free[i], &g_free[i + 1], (g_nFree - i - 1) * sizeof(Region)); g_nFree--;
   }
 }
 static long modelLargest() {  // before the model is attached: the reference state's reading
   if (!g_model) return kStart[0] - kHeader;
   long m = 0;
+#ifdef HEAP_TLSF
+  for (long i = 0; i < g_nFree; i++) m = std::max(m, g_free[i].size - 4);
+  const long interval = m ? (1L << (63 - __builtin_clzl(m))) / 16 : 0;  // tlsf_fit_size()
+  m = interval ? m & ~(interval - 1) : 0;
+  return m > 12 ? m - 12 : 0;
+#else
   for (long i = 0; i < g_nFree; i++) m = std::max(m, g_free[i].size - kHeader);
   return m;
+#endif
 }
 static long modelFree() {
   if (!g_model) return 82536;
@@ -575,10 +606,10 @@ static void scenarioOffStall() {
   run(60000);
   turnOff();
   run(10000); phase("off", 0);
-  const long liveOff = g_gifLive, openOff = g_filesOpen;
+  const long liveOff = g_gifLive;
   squeezeBy(45580);
   run(20000); phase("off_squeezed", 0);
-  const long purges = g_guardPurges;
+  const long purges = g_guardPurges, liveSqueezed = g_gifLive;
   unsqueeze();
   run(5000);
   g_on = true;
@@ -586,10 +617,10 @@ static void scenarioOffStall() {
   run(2000);
   const unsigned frames = framesIn(10000);
   phase("on_again", 0);
-  report("offstall", {{"decoder_live_off", liveOff}, {"files_open_off", openOff}, {"purges_while_off", purges},
+  report("offstall", {{"decoder_live_off", liveOff}, {"decoder_live_squeezed", liveSqueezed}, {"purges_while_off", purges},
                       {"mode_after_on", strip._segments[0].mode}, {"decoder_live_on", g_gifLive}, {"frames_after_on", frames}});
 }
-// Live data takes the lamp (WLED::loop() runs no service()) for 30 s with a 45,580-byte squeeze; then it ends.
+// Live data takes the lamp (WLED::loop() runs no service()) for about 40 s with a 45,580-byte squeeze; then it ends.
 static void scenarioRealtime() {
   applyLook(kSquid, -1, 0);
   run(60000);
@@ -597,29 +628,36 @@ static void scenarioRealtime() {
   run(5000);
   const long liveLive = g_gifLive;
   squeezeBy(45580);
-  run(10000); phase("live_squeezed", 0);
-  const long purges = g_guardPurges;
+  run(20000); phase("live_squeezed", 0);
+  const long purges = g_guardPurges, liveSqueezed = g_gifLive;
   unsqueeze();
   g_realtime = false;
   run(1000);
   const unsigned frames = framesIn(10000);
   phase("after_live", 0);
-  report("realtime", {{"decoder_live_during", liveLive}, {"purges_during", purges}, {"mode_after", strip._segments[0].mode},
+  report("realtime", {{"decoder_live_during", liveLive}, {"decoder_live_squeezed", liveSqueezed}, {"purges_during", purges},
+                      {"mode_after", strip._segments[0].mode},
                       {"frames_after", frames}});
 }
-// The GIF segment is frozen ("frz": true): its pixels stay; then it is unfrozen.
+// The GIF segment is frozen ("frz": true), a 45,580-byte squeeze comes and goes; then it is unfrozen.
 static void scenarioFrozen() {
   applyLook(kSquid, -1, 0);
   run(60000);
   strip._segments[0].freeze = true;
   const uint32_t still = pixelHash();
   run(5000);
-  const long liveFrozen = g_gifLive, kept = pixelHash() == still;
+  const long liveFrozen = g_gifLive;
+  squeezeBy(45580);
+  run(20000);
+  const long purges = g_guardPurges, liveSqueezed = g_gifLive, kept = pixelHash() == still;
+  unsqueeze();
+  run(2000);
   strip._segments[0].freeze = false;
   run(500);
   const unsigned frames = framesIn(10000);
   phase("after_frozen", 0);
-  report("frozen", {{"decoder_live_frozen", liveFrozen}, {"pixels_kept", kept}, {"frames_after", frames}});
+  report("frozen", {{"decoder_live_frozen", liveFrozen}, {"decoder_live_squeezed", liveSqueezed}, {"purges", purges},
+                    {"pixels_kept", kept}, {"frames_after", frames}, {"mode_after", strip._segments[0].mode}});
 }
 // The heap falls under the floor and, inside one 200 ms heap sample, HA sends the GIF look again: Segment::setName()
 // frees the name and validateFreeHeap() refuses the new one, so the segment has no name while the squeeze grows.
@@ -709,10 +747,11 @@ static SwapReport scenarioSwap() {
   return r;
 }
 
-// The curtain's heap while it plays a GIF (largest free block 23,540 bytes, the decoder in a block of its own), squeezed
-// to at most its heap-low lines' 19,444 bytes, where a playlist step loads another GIF.
+// The curtain's heap while it plays a GIF (largest free block 23,540 bytes, the decoder in a block of its own with
+// 1,024 bytes free behind it: one TLSF class above its request, so that a freed decoder block takes the next decoder in
+// either model), squeezed to at most its heap-low lines' 19,444 bytes, where a playlist step loads another GIF.
 static void scenarioCurtain() {
-  const long decoder = (long)((sizeof(AnimatedGIF) + kHeader + 3) & ~3UL);
+  const long decoder = (long)((sizeof(AnimatedGIF) + kHeader + 3) & ~3UL) + 1024;
   void *hole = malloc(decoder - kHeader);
   void *rest = malloc(kStart[0] - decoder - (23540 + kHeader) - kHeader);
   free(hole);
@@ -734,16 +773,21 @@ static void scenarioCurtain() {
   unsqueeze();
   free(rest);
 }
-// Another task holds strip.suspend() for 3 s (service() skips every segment); WLED::loop() runs on.
+// Another task holds strip.suspend() for 3 s (service() skips every segment) while a 45,580-byte squeeze takes the
+// heap in 1,460-byte blocks every 25 ms; WLED::loop() runs on. Then a draw gives the GIF back and the squeeze ends.
 static void scenarioSuspendLong() {
   applyLook(kSquid, -1, 0);
   run(5000);
   const long f0 = g_gifFrees;
+  const unsigned long t0 = g_ms;
   strip.suspend();
-  run(3000);
+  squeezeBy(45580, 25);
+  run(3000 - (g_ms - t0));
   const long frees = g_gifFrees - f0;
   strip.resume();
   run(500);
+  unsqueeze();
+  run(2000);
   const unsigned frames = framesIn(5000);
   report("suspendlong", {{"decoder_frees_suspended", frees}, {"decoder_live_after", g_gifLive}, {"frames_after", frames}});
 }
@@ -758,8 +802,9 @@ static void scenarioTwoSqueeze() {
   report("twosqueeze", {{"decoder_frees_first", frees1}, {"decoder_live_between", live1},
                         {"decoder_frees_second", g_gifFrees - f1}, {"purges", g_guardPurges}, {"mode_after", strip._segments[0].mode}});
 }
-// Switched off, WLED::loop()'s idle release frees the decoder while the web task ends the image too: suspend(),
-// waitForIt() (which does not wait for the release, it is outside service()), then ~Segment's endImagePlayback(this).
+// Switched off, a squeeze makes WLED::loop()'s idle check free the decoder while the web task ends the image too:
+// suspend(), waitForIt() (which does not wait for the release, it is outside service()), then ~Segment's
+// endImagePlayback(this).
 static void webTaskEndsImage() {
   strip.suspend();
   strip.waitForIt();
@@ -769,14 +814,47 @@ static void webTaskEndsImage() {
 static void scenarioRaceEnd() {
   applyLook(kSquid, -1, 0);
   run(60000);
-  const long f0 = g_gifFrees, c0 = g_fileCloses;
   turnOff();
+  run(5000);
+  const long f0 = g_gifFrees, c0 = g_fileCloses;
   g_insideDecoderFree = webTaskEndsImage;
-  run(10000);
+  squeezeBy(45580);
+  run(5000);
   const long raced = g_insideDecoderFree == nullptr;
   g_insideDecoderFree = nullptr;
+  unsqueeze();
   report("raceend", {{"raced", raced}, {"decoder_frees", g_gifFrees - f0}, {"double_frees", g_doubleFrees},
                      {"file_closes", g_fileCloses - c0}, {"decoder_live", g_gifLive}});
+}
+
+// Like TycDodecaRechts (blk 26,612 with the GIF loaded): a second decoder-sized block free, the decoder in a block one
+// TLSF class above its request, the rest behind it taken. Switched off, eight long-lived 1,400-byte blocks arrive in
+// the dark; then switched on. A decoder given back while off leaves its block to them (a smaller block, a lower class
+// than the second one), and the next decoder fits only the second block, which then leaves less than the floor.
+static void scenarioOffBand() {
+  g_nFree = 0;  // nothing of the model is in use yet
+  g_free[g_nFree++] = {0, 24580, 0};
+  g_free[g_nFree++] = {30000, 26716, 0};
+  g_free[g_nFree++] = {90000, 4608, 0};  // the fragment the file's stdio buffer and small requests use
+  for (long i = 0; i < 6; i++) g_free[g_nFree++] = {100000 + i * 1000, 160, 0};
+  applyLook(kSquid, -1, 0);
+  run(3000);
+  const long largestPlaying = modelLargest();
+  void *behind = malloc(500);
+  const long a0 = g_gifAllocs;
+  turnOff();
+  run(5000);
+  for (int i = 0; i < 8; i++) { g_stall.push_back(malloc(1400)); run(500); }
+  g_on = true;
+  strip.setTransitionMode(true);
+  run(5000);
+  const unsigned frames = framesIn(5000);
+  report("offband", {{"largest_playing", largestPlaying}, {"decoder_allocs_after_off", g_gifAllocs - a0},
+                     {"decoder_live_on", g_gifLive}, {"frames_after_on", frames}, {"purges", g_guardPurges},
+                     {"largest_on", modelLargest()}});
+  for (void *q : g_stall) free(q);
+  g_stall.clear();
+  free(behind);
 }
 
 int main(int argc, char **argv) {
@@ -818,6 +896,7 @@ int main(int argc, char **argv) {
   } else if (sc == "suspendlong") { scenarioSuspendLong();
   } else if (sc == "twosqueeze") { scenarioTwoSqueeze();
   } else if (sc == "raceend") { scenarioRaceEnd();
+  } else if (sc == "offband") { scenarioOffBand();
   } else if (sc == "swap") {
     SwapReport r = scenarioSwap();
     g_json << "\n  ],\n  \"swap\":{\"decoder_allocs\":" << r.allocs << ",\"largest_before\":" << r.largestBefore
