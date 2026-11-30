@@ -60,24 +60,37 @@ decoder and the file back, and loads a GIF only where the load leaves 15 kB free
   release and the web server's `~Segment`, `setGeometry()` or `resetSegments()`) only one frees.
 - **Loading** (a new GIF look, switched on again, live data ended, unfrozen, room again after a release):
   the load's blocks are tried first with an allocation that fails softly (`new` would abort the lamp: the
-  build has no C++ exceptions): the decoder and 1,648 bytes for the file, whose five blocks and FILE lock
-  take 1,536 bytes with heap overhead for the longest segment name, plus 128. The GIF loads only if the
+  build has no C++ exceptions): the decoder and 1,648 bytes for the file. The file's five blocks and FILE
+  lock take 1,536 bytes with their heap overhead (16 bytes each) for the longest segment name; 128 more
+  cover TLSF remainders too small to split and LittleFS's growing descriptor cache; the probe asks for 16
+  bytes less, as its one block carries that overhead itself. The GIF loads only if the
   largest free block is then still 15 kB or more, and starts at its first frame. Otherwise it is tried
   again every 200 ms without opening the file, and the segment keeps its pixels: the last frame of a GIF it
   showed before, black after a change of effect (WLED clears a segment then).
 - A change to another effect runs that effect as usual. A squeeze that keeps the largest block under the
   guard's 14 kB for three 5 s checks even with the GIF given back still ends in Solid.
+- **PSRAM** (the GLORBs, ESP32-S3): `malloc()` and `new` put blocks above 4 kB in PSRAM there
+  (`CONFIG_SPIRAM_USE_MALLOC`), the decoder too, outside the internal heap the floor reads. The probe tries
+  the decoder where `new` will put it and the file's blocks in internal RAM, and a decoder in PSRAM is
+  never given back: that would free nothing the floor reads and only restart the GIF. The GLORBs' largest
+  internal block stayed above about 82 kB for 7 days, so this keeps the rule right rather than fixing a
+  failure seen. Without PSRAM (the classic ESP32s) the decoder lies in internal RAM and nothing changes.
 
 The curtain plays its GIFs with a largest free block of 23,540 bytes (19,444 at its heap-low lines), so its
 loads leave the floor free and stay allowed, also at the low: the decoder lands in a block other than the
 largest, and the file's reserve takes 1.7 kB of it (a reserve of 5 kB refused them there).
 [`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after the release
 build, in a heap model with fragments under two allocators (ESP-IDF 4.4's TLSF as the lamps run it, and
-best fit): the theme cycle, heap squeezes while playing (also two in a row), switched off, live and frozen,
-long-lived blocks arriving while it is off with room, a GIF step at the curtain's heap low, another task
-suspending the strip for 3 s and ending the image while the idle check frees it, the logged collapse, the
-reversed patches (which reproduce the collapse) and sixteen planted faults. The Exoy and cube images apply
-these patches too.
+best fit): the theme cycle, heap squeezes while playing (also two in a row, and one to just under the
+floor), switched off, live and frozen, long-lived blocks arriving while it is off with room, a GIF step at
+the curtain's heap low, one free block with room for the decoder and the floor but not the file, an effect
+change ending a given-back GIF, another task suspending the strip for 3 s and ending the image while the
+idle check frees it, the logged collapse and the reversed patches (which reproduce the collapse). A third
+model adds a PSRAM pool for an ESP32-S3: a GIF look short of internal heap for the decoder, then the
+internal heap just under the floor while it plays and while it is off. 23 planted faults are each caught
+(20 in both classic models, 3 with PSRAM). The model is one pool: on a lamp `heap_caps_malloc()` tries the
+heap of each internal RAM region in turn and finds a fit only within one, so where a block lands among the
+regions can differ from the model. The Exoy and cube images apply these patches too.
 
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,

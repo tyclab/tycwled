@@ -11,7 +11,7 @@ index 6201a19..dcc3c69 100644
  
  //improv.cpp
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..f984b78 100644
+index d74afc6..fb764b7 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
 @@ -3,6 +3,7 @@
@@ -22,7 +22,7 @@ index d74afc6..f984b78 100644
  
  
  /*
-@@ -15,6 +16,54 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
+@@ -15,6 +16,59 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
  static bool gifDecodeFailed = false;
  static unsigned long lastFrameDisplayTime = 0, currentFrameDelay = 0;
  
@@ -33,8 +33,9 @@ index d74afc6..f984b78 100644
 +// (imageFits()) and gives both back when the largest free block is under MIN_HEAP_SIZE, checked every
 +// IMAGE_HEAP_CHECK_MS: by a draw, or once no draw has asked for it for IMAGE_IDLE_MS (lamp off, live data, frozen
 +// segment) by releaseIdleImage() from WLED::loop(). A given back image loads again, from its first frame, on a draw
-+// that finds room (tried every IMAGE_HEAP_CHECK_MS); until then its segment keeps its pixels. Arduino-ESP32 compiles
-+// C++ with -fno-exceptions: a new that fails would abort and restart the lamp.
++// that finds room (tried every IMAGE_HEAP_CHECK_MS); until then its segment keeps its pixels. A decoder that new put in
++// PSRAM stays: giving it back frees nothing the floor reads. Arduino-ESP32 compiles C++ with -fno-exceptions: a new
++// that fails would abort and restart the lamp.
 +#ifndef IMAGE_HEAP_CHECK_MS
 +#define IMAGE_HEAP_CHECK_MS 200
 +#endif
@@ -53,15 +54,19 @@ index d74afc6..f984b78 100644
 +static constexpr size_t IMAGE_FILE_RESERVE = imageHeapBlock(100) + imageHeapBlock(IMAGE_PATH_MAX)
 +    + imageHeapBlock(96 + IMAGE_PATH_MAX) + 2 * imageHeapBlock(512) + imageHeapBlock(84) + 128 - imageHeapBlock(0);
 +static bool imageWaiting = false;      // not loaded for want of heap: retried every IMAGE_HEAP_CHECK_MS
++static bool imageInternal = true;      // the decoder lies in internal RAM, the heap getContiguousFreeHeap() reads
 +static std::atomic<bool> imageEnding{false};  // endImagePlayback() frees for one caller at a time: releaseIdleImage()
 +static unsigned long lastHeapCheck = 0, lastImageDraw = 0;
 +
-+// Probe the load's blocks in the order it takes them, from the heap getContiguousFreeHeap() reads; heap_caps_malloc()
-+// fails softly where new aborts, and unlike malloc() the compiler cannot drop an allocation that is only freed.
++// Probe the load's blocks in the order it takes them, each where it will lie: the file's in internal RAM (malloc()
++// keeps blocks up to CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL, 4 kB, there), the decoder where new puts it (PSRAM first
++// where CONFIG_SPIRAM_USE_MALLOC put PSRAM in malloc()'s heap, else internal RAM). heap_caps_malloc() fails softly
++// where new aborts, and unlike malloc() the compiler cannot drop an allocation that is only freed.
 +static bool imageFits() {
-+  constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-+  void *fileBlocks = heap_caps_malloc(IMAGE_FILE_RESERVE, caps);
-+  void *decoderBlock = fileBlocks ? heap_caps_malloc(sizeof(AnimatedGIF), caps) : nullptr;
++  void *fileBlocks = heap_caps_malloc(IMAGE_FILE_RESERVE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
++  void *decoderBlock = fileBlocks ? heap_caps_malloc_prefer(sizeof(AnimatedGIF), 2,
++                                        MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT) : nullptr;
++  imageInternal = esp_ptr_internal(decoderBlock);
 +  const bool fits = decoderBlock && getContiguousFreeHeap() >= MIN_HEAP_SIZE;
 +  heap_caps_free(decoderBlock);
 +  heap_caps_free(fileBlocks);
@@ -77,19 +82,19 @@ index d74afc6..f984b78 100644
  bool fileSeekCallback(unsigned long position) {
    return file.seek(position);
  }
-@@ -113,6 +162,11 @@ void drawPixelCallback2D(int16_t x, int16_t y, uint8_t red, uint8_t green, uint8
+@@ -113,6 +167,11 @@ void drawPixelCallback2D(int16_t x, int16_t y, uint8_t red, uint8_t green, uint8
  
  // renders an image (.gif only; .bmp and .fseq to be added soon) from FS to a segment
  byte renderImageToSegment(Segment &seg) {
 +  lastImageDraw = millis();
 +  if (activeSeg == &seg && !imageWaiting && millis() - lastHeapCheck >= IMAGE_HEAP_CHECK_MS) { // heap floor, see above
 +    lastHeapCheck = millis();
-+    if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }
++    if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }
 +  }
    if (!seg.name) return IMAGE_ERROR_NO_NAME;
    // disable during effect transition, causes flickering, multiple allocations and depending on image, part of old FX remaining
    //if (seg.mode != seg.currentMode()) return IMAGE_ERROR_WAITING;
-@@ -125,8 +179,12 @@ byte renderImageToSegment(Segment &seg) {
+@@ -125,8 +184,12 @@ byte renderImageToSegment(Segment &seg) {
    }
  
    activeSeg = &seg;
@@ -102,7 +107,7 @@ index d74afc6..f984b78 100644
      strcpy(lastFilename, "/");  // filename always starts with '/'
      strncpy(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN);
      lastFilename[WLED_MAX_SEGNAME_LEN+1] ='\0';     // ensure proper string termination when segment name was truncated
-@@ -226,15 +284,32 @@ byte renderImageToSegment(Segment &seg) {
+@@ -226,15 +289,36 @@ byte renderImageToSegment(Segment &seg) {
    return IMAGE_ERROR_NONE;
  }
  
@@ -111,19 +116,23 @@ index d74afc6..f984b78 100644
 +// decoder only if it merges with free space beside it (good fit rounds the request up to the next 1,024-byte class).
 +// WLED::loop() calls this outside service(), where another task's suspend()/waitForIt() does not hold it off: it waits
 +// while the strip is suspended, and of two endImagePlayback() calls at once (the other from ~Segment, setGeometry() or
-+// resetSegments()) one frees.
++// resetSegments()) one frees. While draws ask for the image the draw checks instead. Either way it is given back until a
++// draw finds room: without IMAGE_IDLE_MS fleet/check_image_heap.py sees only its 200 ms checks shift by a frame, so no
++// check there holds IMAGE_IDLE_MS.
 +void releaseIdleImage() {
 +  if (strip.isSuspended()) return;
 +  if (!activeSeg || millis() - lastImageDraw <= IMAGE_IDLE_MS || millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return;
 +  lastHeapCheck = millis();
-+  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);
++  if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);
 +}
 +
  void endImagePlayback(Segment *seg) {
    DEBUG_PRINTLN(F("Image playback end called"));
    if (!activeSeg || activeSeg != seg) return;
-+  if (imageEnding.exchange(true)) return;                // heap floor: another task is ending it now
-+  if (activeSeg != seg) { imageEnding = false; return; } // ... or has just ended it
++  // heap floor: one caller frees, and reads activeSeg again under its claim for a call that ended it since the check
++  // above (a window between two statements: no scenario of fleet/check_image_heap.py stops a task there)
++  if (imageEnding.exchange(true)) return;
++  if (activeSeg != seg) { imageEnding = false; return; }
    if (file) file.close();
    decoder.dealloc();
    gifDecodeFailed = false;

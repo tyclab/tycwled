@@ -3,18 +3,21 @@
 The compile database names the configured (patched) WLED tree and its GIF libraries. Their code is copied verbatim
 around the fixture in fleet/image_heap/ (class Segment and its life cycle, WS2812FX::service(), the heap guard of
 WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle six
-times; heap squeezes while the GIF plays (also two in a row), while the lamp is off, during live data and with the
-segment frozen; long-lived blocks arriving while it is off with room; the logged collapse of 2026-11-29; a GIF look
-short of the heap; a new GIF while given back; a nameless segment under the floor; loads into a second block, into a
-given-back decoder's block and at the curtain's heap low; another task suspending the strip for 3 s, and ending the
-image while the idle check frees it; and segment moves (also under ASan/UBSan). The heap is a model of a classic
-ESP32's internal heap, free regions with coalescing (fleet/image_heap/harness.cpp), run with two allocators: ESP-IDF
-4.4's TLSF as the lamps run it, and best fit.
+times; heap squeezes while the GIF plays (also two in a row, and one to just under the floor), while the lamp is off,
+during live data and with the segment frozen; long-lived blocks arriving while it is off with room; the logged collapse
+of 2026-11-29; a GIF look short of the heap, and one with room for the decoder and the floor but not the file; a new
+GIF while given back; a nameless segment under the floor; an effect change ending a given-back image; loads into a
+second block, into a given-back decoder's block and at the curtain's heap low; another task suspending the strip for
+3 s, and ending the image while the idle check frees it; and segment moves (also under ASan/UBSan). The heap is a
+model of a classic ESP32's internal heap, free regions with coalescing (fleet/image_heap/harness.cpp), run with two
+allocators: ESP-IDF 4.4's TLSF as the lamps run it, and best fit. A third model, TLSF with PSRAM, is an ESP32-S3 like
+the GLORBs, whose malloc() puts the decoder in PSRAM: a GIF look short of internal heap for the decoder, then the
+internal heap just under the floor while it plays and while it is off.
 
-In each model the image patches are then reversed on a copy, which must reproduce the collapse (heap guard purge, the
-look left on Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze while off and
-the abort of a failing decoder allocation, and sixteen faults are planted in the configured image_loader.cpp, each of
-which must fail a check.
+In each classic model the image patches are then reversed on a copy, which must reproduce the collapse (heap guard
+purge, the look left on Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze
+while off and the abort of a failing decoder allocation. Twenty-three faults are planted in the configured
+image_loader.cpp, each of which must fail a check: twenty in both classic models, three in the PSRAM model.
 """
 
 import argparse
@@ -32,10 +35,14 @@ GIF = ROOT / "fleet" / "squid" / "squid-arms-30x16.gif"
 SECOND_GIF = ROOT / "fleet" / "squid" / "tycstation-8x8.gif"
 PRESETS = ROOT / "fleet" / "overlays" / "exoy-presets.json"
 FX_IMAGE = 53
+MIN_HEAP = 15 * 1024  # wled00/const.h MIN_HEAP_SIZE on the ESP32
 MODELS = {"TLSF": ["-DHEAP_TLSF"], "best fit": []}  # the lamps' allocator first
+PSRAM = "TLSF with PSRAM"  # an ESP32-S3 whose malloc() puts blocks above 4 kB in PSRAM (the GLORBs)
+FLAGS = {**MODELS, PSRAM: ["-DHEAP_TLSF", "-DHEAP_PSRAM"]}
 SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
              "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend",
-             "offband")
+             "offband", "band", "nearfloor", "endwaiting")
+PSRAM_SCENARIOS = ("psram",)
 
 FX_FCN = [
     "Segment::Segment(const Segment &orig)",
@@ -68,14 +75,14 @@ FX_FCN = [
 
 # name: (configured text, its replacement); each anchor must occur exactly once
 FAULTS = {
-    "no-release": ("if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }",
-                   "if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { imageWaiting = true; }"),
+    "no-release": ("if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }",
+                   "if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { imageWaiting = true; }"),
     "release-keeps-file": ("static void releaseImage() {\n  if (file) file.close();\n", "static void releaseImage() {\n"),
     "probe-without-floor": ("const bool fits = decoderBlock && getContiguousFreeHeap() >= MIN_HEAP_SIZE;",
                             "const bool fits = decoderBlock;"),
     "no-gate": ("if (!imageFits()) {", "if (false) {"),
     "floor-after-name": ("if (activeSeg == &seg && !imageWaiting &&", "if (seg.name && activeSeg == &seg && !imageWaiting &&"),
-    "no-idle-release": ("  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n", ""),
+    "no-idle-release": ("  if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n", ""),
     "gate-before-release": ("    releaseImage();                                                // heap floor: the previous "
                             "image goes first\n", ""),
     "waiting-forever": ("if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return", "if (imageWaiting) return"),
@@ -89,11 +96,27 @@ FAULTS = {
     "waiting-never-cleared": ("    imageWaiting = false;\n    strcpy(lastFilename, \"/\");  // filename always",
                               "    strcpy(lastFilename, \"/\");  // filename always"),
     "idle-while-suspended": ("  if (strip.isSuspended()) return;\n", ""),
-    "idle-release-unconditional": ("  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n",
+    "idle-release-unconditional": ("  if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(activeSeg);\n",
                                    "  endImagePlayback(activeSeg);\n"),
-    "end-unguarded": ("  if (imageEnding.exchange(true)) return;                // heap floor: another task is ending it now\n"
-                      "  if (activeSeg != seg) { imageEnding = false; return; } // ... or has just ended it\n", ""),
+    "end-unguarded": ("  if (imageEnding.exchange(true)) return;\n  if (activeSeg != seg) { imageEnding = false; return; }\n", ""),
+    "probe-no-file-reserve": ("heap_caps_malloc(IMAGE_FILE_RESERVE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)",
+                              "heap_caps_malloc(16, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)"),
+    "naive-largest-sum": ("static bool imageFits() {\n", "static bool imageFits() {\n  if (getContiguousFreeHeap() < "
+                          "MIN_HEAP_SIZE + sizeof(AnimatedGIF) + IMAGE_FILE_RESERVE) return false;\n"),
+    "end-keeps-waiting": ("  gifDecodeFailed = false;\n  imageWaiting = false;\n  activeSeg = nullptr;",
+                          "  gifDecodeFailed = false;\n  activeSeg = nullptr;"),
+    "floor-at-guard": ("if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage();",
+                       "if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE - 1024) { releaseImage();"),
+    # judged in the PSRAM model: without PSRAM each of these runs as the configured source does
+    "probe-decoder-internal": ("heap_caps_malloc_prefer(sizeof(AnimatedGIF), 2,\n                                        "
+                               "MALLOC_CAP_DEFAULT | MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT)",
+                               "heap_caps_malloc(sizeof(AnimatedGIF), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)"),
+    "release-psram-decoder": ("if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage();",
+                              "if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage();"),
+    "idle-release-psram-decoder": ("  if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback(",
+                                   "  if (getContiguousFreeHeap() < MIN_HEAP_SIZE) endImagePlayback("),
 }
+PSRAM_FAULTS = ("probe-decoder-internal", "release-psram-decoder", "idle-release-psram-decoder")
 
 
 def region(text, start, end):
@@ -159,7 +182,7 @@ def build(paths, image_loader, work, asan=False, model="TLSF"):
     extract(wled, image_loader, out / "gen")
     # as on the lamp: Arduino-ESP32 compiles C++ without exceptions
     flags = ["-std=gnu++17", "-O1", "-g", "-w", "-fno-exceptions", f"-I{FIXTURE / 'shim'}", f"-I{out}", f"-I{gif}",
-             f"-I{animated}", *MODELS[model]]
+             f"-I{animated}", *FLAGS[model]]
     if asan:
         flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-DHARNESS_TRACE=0"]
     objects = []
@@ -254,6 +277,17 @@ def checks(results, fixed, reference_squid=None):
                 get("raceend", "raced") == 1 and get("raceend", "double_frees") == 0
                 and get("raceend", "decoder_frees") == 1 and get("raceend", "file_closes") == 1
                 and get("raceend", "decoder_live") == 0,
+            "one free block of 40,800 B, room for the decoder and the floor but not the file: no load, no reload loop":
+                get("band", "decoder_allocs", 2) <= 1 and get("band", "file_opens", 2) <= 1,
+            "largest block just under the floor, above the heap guard's line: given back once, no reload while held":
+                MIN_HEAP - 1024 <= get("nearfloor", "largest_under", 0) < MIN_HEAP
+                and get("nearfloor", "decoder_frees") == 1 and get("nearfloor", "decoder_allocs_held") == 0
+                and get("nearfloor", "decoder_allocs_after") == 1 and get("nearfloor", "frames_after", 0) > 0
+                and get("nearfloor", "purges") == 0,
+            "given back, an effect change ends it, the GIF look right after loads at its first draw":
+                get("endwaiting", "decoder_live_waiting") == 0 and get("endwaiting", "refused_load") == 1
+                and get("endwaiting", "decoder_allocs_first_draw") == 1 and get("endwaiting", "frames_after", 0) > 0
+                and get("endwaiting", "mode_after") == FX_IMAGE,
         })
         if reference_squid is not None:
             decoder = r["cycle"].get("sizeof_AnimatedGIF_host", 0)
@@ -268,6 +302,20 @@ def checks(results, fixed, reference_squid=None):
         out["off with the GIF look: a squeeze in the dark purges the look"] = get("offstall", "purges_while_off", 0) >= 1
         out["GIF look short of the decoder: the failing new aborts"] = r["lowload"].get("rc") == -6
     return out
+
+
+def psram_checks(results):
+    """Named verdicts in the PSRAM model, where new puts the decoder in PSRAM."""
+    get = lambda key, default=None: results.get("psram", {}).get("psram", {}).get(key, default)  # noqa: E731
+    return {
+        "PSRAM: largest internal block 20,000 B, room for the file and the floor: the decoder loads in PSRAM, plays":
+            get("largest_load", 1 << 30) <= 20000 and get("decoder_allocs_load") == 1 and get("decoder_in_psram") == 1
+            and get("frames_load", 0) > 0,
+        "PSRAM: internal heap just under the floor while playing and off: the decoder stays, plays on, plays after on":
+            MIN_HEAP - 1024 <= get("largest_under", 0) < MIN_HEAP and get("decoder_frees_under") == 0
+            and get("decoder_allocs_later") == 0 and get("frames_under", 0) > 0 and get("frames_on", 0) > 0
+            and get("purges") == 0,
+    }
 
 
 def reverted(image_loader):
@@ -287,9 +335,9 @@ def planted(image_loader, fault):
     return image_loader.replace(old, new)
 
 
-def variant(paths, image_loader, work, scenarios=SCENARIOS, model="TLSF"):
+def variant(paths, image_loader, work, scenarios=None, model="TLSF"):
     exe = build(paths, image_loader, work, model=model)
-    return {scenario: run(exe, scenario) for scenario in scenarios}
+    return {scenario: run(exe, scenario) for scenario in scenarios or (PSRAM_SCENARIOS if model == PSRAM else SCENARIOS)}
 
 
 def report(name, verdicts):
@@ -332,11 +380,16 @@ def verify(database, work):
               f"block never below {stall['min_model_largest']} B, free never below {stall['min_model_free']} B; "
               f"unpatched at the collapse's height: free {squid['free_at_height']} B, largest "
               f"{squid['largest_at_height']} B", flush=True)
+    psram = variant(paths, source, work / PSRAM.replace(" ", "-") / "configured", model=PSRAM)
+    if not report(f"{PSRAM}, configured", psram_checks(psram)):
+        raise ValueError(f"the configured Image effect failed a check in the {PSRAM} model")
+
+    def judged(fault, model):
+        results = variant(paths, planted(source, fault), work / model.replace(" ", "-") / fault, model=model)
+        return psram_checks(results) if model == PSRAM else checks(results, fixed=True, reference_squid=reference[model])
     for fault in FAULTS:
-        for model in MODELS:
-            verdicts = checks(variant(paths, planted(source, fault), work / model.replace(" ", "-") / fault, model=model),
-                              fixed=True, reference_squid=reference[model])
-            failed = [label for label, ok in verdicts.items() if not ok]
+        for model in [PSRAM] if fault in PSRAM_FAULTS else MODELS:
+            failed = [label for label, ok in judged(fault, model).items() if not ok]
             if not failed:
                 raise ValueError(f"planted fault {fault} passed every check in the {model} model")
             print(f"planted fault {fault}, {model}: caught by {'; '.join(failed)}", flush=True)

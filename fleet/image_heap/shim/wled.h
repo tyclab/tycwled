@@ -41,8 +41,12 @@ void d_free(void *p);
 size_t getContiguousFreeHeap();  // model: harness.cpp
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_8BIT (1 << 2)
+#define MALLOC_CAP_SPIRAM (1 << 10)
+#define MALLOC_CAP_DEFAULT (1 << 12)
 void *heap_caps_malloc(size_t size, uint32_t caps);  // esp_heap_caps.h; harness.cpp
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...);
 void heap_caps_free(void *p);
+bool esp_ptr_internal(const void *p);  // soc/soc_memory_types.h
 size_t getFreeHeapSize();
 uint32_t color_blend(uint32_t, uint32_t, uint8_t);
 uint32_t color_blend16(uint32_t, uint32_t, uint16_t);

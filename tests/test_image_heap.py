@@ -5,7 +5,8 @@ fleet/check_image_heap.py runs the configured firmware source with every planted
 guard purge, a lost effect and an abort as failures, and the release runs it. Given a built fleet_esp32 compile
 database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
 after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off (squeezed, and
-with room in both heap models) and the curtain at its heap low on that source and on planted faults.
+with room in both heap models), the curtain at its heap low, one free block too small for the file beside the decoder
+and the floor (both heap models) and a PSRAM board's GIF on that source and on planted faults.
 """
 import os
 import shutil
@@ -125,6 +126,22 @@ class ConfiguredSource(unittest.TestCase):
         broken = heap.planted(self.source, "reserve-5k")
         result = heap.variant(self.paths, broken, self.work / "reserve-5k", ("curtain",))["curtain"]["curtain"]
         self.assertEqual(result["low_decoder_allocs"], 0)
+
+    def test_a_block_with_room_for_decoder_and_floor_but_not_the_file_loads_at_most_once(self):
+        for model in heap.MODELS:
+            band = heap.variant(self.paths, self.source, self.work / f"band-{model}", ("band",), model)["band"]["band"]
+            self.assertLessEqual(max(band["decoder_allocs"], band["file_opens"]), 1, model)
+            broken = heap.planted(self.source, "probe-no-file-reserve")
+            band = heap.variant(self.paths, broken, self.work / f"no-reserve-{model}", ("band",), model)["band"]["band"]
+            self.assertGreater(band["decoder_allocs"], 10, model)  # given back and loaded again every 200 ms
+
+    def test_on_psram_the_decoder_loads_short_of_internal_heap_and_is_never_given_back(self):
+        verdicts = heap.psram_checks(heap.variant(self.paths, self.source, self.work / "psram", model=heap.PSRAM))
+        self.assertTrue(all(verdicts.values()), verdicts)
+        for fault in ("probe-decoder-internal", "release-psram-decoder"):
+            broken = heap.planted(self.source, fault)
+            verdicts = heap.psram_checks(heap.variant(self.paths, broken, self.work / fault, model=heap.PSRAM))
+            self.assertFalse(all(verdicts.values()), fault)
 
 
 if __name__ == "__main__":

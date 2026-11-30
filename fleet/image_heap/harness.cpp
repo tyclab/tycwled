@@ -12,11 +12,14 @@
 // the device's own readings in the look without an image (TycDodecaLinks status line 2026-11-29 19:16:08 UTC, preset 6:
 // heap=82536 blk=69620) minus what the traced 8-bit-heap allocations have grown since that state. Buffers WLED asks for
 // with BFRALLOC_NOBYTEACCESS (segment pixels) go to the 32-bit-only region first on the classic ESP32
-// (util.cpp allocate_buffer(), heap_caps_malloc_prefer(MALLOC_CAP_32BIT, ...)) and are traced apart.
+// (util.cpp allocate_buffer(), heap_caps_malloc_prefer(MALLOC_CAP_32BIT, ...)) and are traced apart. With HEAP_PSRAM the
+// chip is an ESP32-S3 whose PSRAM is in malloc()'s heap (CONFIG_SPIRAM_USE_MALLOC): malloc() and new put blocks above
+// CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (4,096 bytes) in a PSRAM pool of its own, with room for all, traced apart too.
 #include "wled.h"
 #include <AnimatedGIF.h>
 #include <cassert>
 #include <cinttypes>
+#include <cstdarg>
 #include <fstream>
 #include <map>
 #include <string>
@@ -31,9 +34,15 @@ static bool g_trace = false;
 static bool g_model = false;  // from the reference state on, 8-bit-heap requests are placed in the heap model below
 static long modelAlloc(size_t n, long *size);
 static void modelRelease(long at, long size);
-static int g_kind = 0;  // 0: 8-bit heap (DRAM), 1: 32-bit-only region
+static int g_kind = -1;  // -1: where malloc() puts it; 0: 8-bit internal heap (DRAM); 1: 32-bit-only region; 2: PSRAM
+#ifdef HEAP_PSRAM
+constexpr bool kPsram = true;
+#else
+constexpr bool kPsram = false;
+#endif
 static bool g_probe = false;  // heap_caps_malloc(): imageFits()' probes, not decoders
-static long g_live[2] = {0, 0}, g_peak[2] = {0, 0}, g_count[2] = {0, 0};
+static long g_probes = 0;
+static long g_live[3] = {0, 0, 0}, g_peak[3] = {0, 0, 0}, g_count[3] = {0, 0, 0};
 static long g_gifLive = 0, g_gifAllocs = 0, g_gifFrees = 0;  // blocks of exactly sizeof(AnimatedGIF)
 // Another task's call, run once inside the delete of a decoder, before GifDecoder::dealloc() clears its pointer
 static void (*g_insideDecoderFree)() = nullptr;
@@ -51,34 +60,37 @@ constexpr size_t kSlots = 1u << 16;
 Rec g_tab[kSlots];
 void *const kTomb = reinterpret_cast<void *>(1);
 size_t slot(void *p) { return (reinterpret_cast<uintptr_t>(p) >> 4) * 2654435761u & (kSlots - 1); }
-void track(void *p, size_t n, long at, long size) {
+void track(void *p, size_t n, int kind, long at, long size) {
   size_t i = slot(p);
   while (g_tab[i].p && g_tab[i].p != kTomb) i = (i + 1) & (kSlots - 1);
-  g_tab[i] = {p, n, g_kind, at, size, g_probe};
-  g_live[g_kind] += n; g_count[g_kind]++;
-  if (g_live[g_kind] > g_peak[g_kind]) g_peak[g_kind] = g_live[g_kind];
+  g_tab[i] = {p, n, kind, at, size, g_probe};
+  g_live[kind] += n; g_count[kind]++;
+  if (g_live[kind] > g_peak[kind]) g_peak[kind] = g_live[kind];
   if (n == sizeof(AnimatedGIF) && !g_probe) { g_gifLive++; g_gifAllocs++; }
 }
+Rec *find(const void *p) {
+  size_t i = slot(const_cast<void *>(p));
+  for (size_t k = 0; k < kSlots && g_tab[i].p; k++, i = (i + 1) & (kSlots - 1))
+    if (g_tab[i].p == p) return &g_tab[i];
+  return nullptr;
+}
 bool untrack(void *p) {  // true for a decoder
-  size_t i = slot(p);
-  for (size_t k = 0; k < kSlots && g_tab[i].p; k++, i = (i + 1) & (kSlots - 1)) {
-    if (g_tab[i].p == p) {
-      const bool decoder = g_tab[i].n == sizeof(AnimatedGIF) && !g_tab[i].probe;
-      g_live[g_tab[i].kind] -= g_tab[i].n; g_count[g_tab[i].kind]--;
-      if (decoder) { g_gifLive--; g_gifFrees++; }
-      if (g_tab[i].at >= 0) modelRelease(g_tab[i].at, g_tab[i].size);
-      g_tab[i].p = kTomb;
-      return decoder;
-    }
-  }
-  return false;
+  Rec *r = find(p);
+  if (!r) return false;
+  const bool decoder = r->n == sizeof(AnimatedGIF) && !r->probe;
+  g_live[r->kind] -= r->n; g_count[r->kind]--;
+  if (decoder) { g_gifLive--; g_gifFrees++; }
+  if (r->at >= 0) modelRelease(r->at, r->size);
+  r->p = kTomb;
+  return decoder;
 }
 }  // namespace
 // A request the model cannot place fails, as on the lamp: malloc() returns null and new aborts.
 static void *place(void *p, size_t n) {
   long at = -1, size = 0;
-  if (p && g_trace && g_model && g_kind == 0 && (at = modelAlloc(n, &size)) < 0) { __libc_free(p); return nullptr; }
-  if (p && g_trace) track(p, n, at, size);
+  const int kind = g_kind >= 0 ? g_kind : kPsram && n > 4096 ? 2 : 0;
+  if (p && g_trace && g_model && kind == 0 && (at = modelAlloc(n, &size)) < 0) { __libc_free(p); return nullptr; }
+  if (p && g_trace) track(p, n, kind, at, size);
   return p;
 }
 extern "C" void *malloc(size_t n) { return place(__libc_malloc(n), n); }
@@ -192,7 +204,7 @@ size_t getFreeHeapSize() { return (size_t)modelFree(); }
 // validateFreeHeap() (an allocation that leaves less than MIN_HEAP_SIZE contiguous is given back).
 void *allocate_buffer(size_t size, uint32_t type) {
   void *b;
-  if (type & BFRALLOC_NOBYTEACCESS) { g_kind = 1; b = malloc(size); g_kind = 0; }
+  if (type & BFRALLOC_NOBYTEACCESS) { g_kind = 1; b = malloc(size); g_kind = -1; }
   else {
     b = malloc(size);
     if (b && getContiguousFreeHeap() < MIN_HEAP_SIZE) { free(b); b = nullptr; }
@@ -201,11 +213,27 @@ void *allocate_buffer(size_t size, uint32_t type) {
   return b;
 }
 void p_free(void *p) { free(p); }
-void *heap_caps_malloc(size_t size, uint32_t) {  // the 8-bit heap is the model's
-  g_probe = true;
+void *heap_caps_malloc(size_t size, uint32_t caps) {  // MALLOC_CAP_SPIRAM: the PSRAM pool, if any; else the model's heap
+  if ((caps & MALLOC_CAP_SPIRAM) && !kPsram) return nullptr;
+  g_probe = true; g_probes++;
+  g_kind = caps & MALLOC_CAP_SPIRAM ? 2 : 0;
   void *p = malloc(size);
-  g_probe = false;
+  g_probe = false; g_kind = -1;
   return p;
+}
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...) {
+  va_list caps;
+  va_start(caps, num);
+  void *p = nullptr;
+  while (!p && num--) p = heap_caps_malloc(size, va_arg(caps, uint32_t));
+  va_end(caps);
+  return p;
+}
+bool esp_ptr_internal(const void *p) {  // soc_memory_types.h: internal RAM, not PSRAM (nor null)
+#if HARNESS_TRACE
+  if (const Rec *r = p ? find(p) : nullptr) return r->kind != 2;
+#endif
+  return p != nullptr;
 }
 void heap_caps_free(void *p) { free(p); }
 void d_free(void *p) { free(p); }
@@ -448,7 +476,8 @@ static void phase(const char *name, int cycle) {
   const Segment *s = strip._segments.empty() ? nullptr : &strip._segments[0];
   g_json << (g_firstPhase ? "" : ",\n") << "    {\"phase\":\"" << name << "\",\"cycle\":" << cycle
          << ",\"t_s\":" << g_ms / 1000 << ",\"dram_delta\":" << (g_live[0] - g_base) << ",\"dram_blocks\":" << g_count[0]
-         << ",\"iram_bytes\":" << g_live[1] << ",\"decoder_live\":" << g_gifLive << ",\"decoder_allocs\":" << g_gifAllocs
+         << ",\"iram_bytes\":" << g_live[1] << ",\"psram_bytes\":" << g_live[2] << ",\"decoder_live\":" << g_gifLive
+         << ",\"decoder_allocs\":" << g_gifAllocs
          << ",\"model_free\":" << modelFree() << ",\"model_largest\":" << modelLargest()
          << ",\"mode\":" << (s ? (int)s->mode : -1) << ",\"segments\":" << strip._segments.size()
          << ",\"in_transition\":" << (s && s->isInTransition() ? 1 : 0) << ",\"pixel_hash\":" << pixelHash()
@@ -857,6 +886,100 @@ static void scenarioOffBand() {
   free(behind);
 }
 
+// One free block of 40,800 bytes (with its header) when the GIF look comes: room for the decoder and the floor beside
+// it, not for the file too. A load that leaves the file out of its probe loads, falls under the floor once the file is
+// open, is given back and loads again, every 200 ms.
+static void scenarioBand() {
+  g_nFree = 0;  // nothing of the model is in use yet
+  g_free[g_nFree++] = {0, 40800, 0};
+  const long largest0 = modelLargest(), a0 = g_gifAllocs, o0 = g_fileOpens;
+  applyLook(kSquid, -1, 0);
+  run(1000);
+  const unsigned frames = framesIn(10000);
+  report("band", {{"largest_before", largest0}, {"decoder_allocs", g_gifAllocs - a0}, {"file_opens", g_fileOpens - o0},
+                  {"frames", frames}, {"purges", g_guardPurges}});
+}
+
+// The largest block falls just under the floor and stays above the heap guard's line (MIN_HEAP_SIZE - 1,024): 1,460-byte
+// blocks to 2 kB above the floor, then blocks cut to leave the largest region 240 bytes under it (TLSF reads 14,836,
+// best fit 15,104).
+static void squeezeUnderFloor() {
+  squeezeTo(MIN_HEAP_SIZE + 2048);
+  while (modelLargest() >= MIN_HEAP_SIZE) {
+    long region = 0;
+    for (long i = 0; i < g_nFree; i++) region = std::max(region, g_free[i].size);
+    void *p = malloc(region - (MIN_HEAP_SIZE - 256) - 2 * kHeader);
+    if (!p) break;
+    g_stall.push_back(p);
+  }
+}
+// While the GIF plays the heap falls just under the floor for 10 s, then recovers.
+static void scenarioNearFloor() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  const long f0 = g_gifFrees;
+  squeezeUnderFloor();
+  const long largestUnder = modelLargest(), a0 = g_gifAllocs;
+  run(10000);
+  const long frees = g_gifFrees - f0, allocsHeld = g_gifAllocs - a0;
+  unsqueeze();
+  run(2000);
+  const unsigned frames = framesIn(5000);
+  report("nearfloor", {{"largest_under", largestUnder}, {"decoder_frees", frees}, {"decoder_allocs_held", allocsHeld},
+                       {"decoder_allocs_after", g_gifAllocs - a0 - allocsHeld}, {"frames_after", frames},
+                       {"purges", g_guardPurges}});
+}
+
+// Given back in a 45,580-byte squeeze, the segment changes effect (without a transition) in the tick after a refused
+// load, which ends the image; the squeeze ends and the GIF look comes back at once, inside that load's 200 ms.
+static void scenarioEndWaiting() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  squeezeBy(45580);
+  run(2000);
+  const long liveWaiting = g_gifLive, p0 = g_probes;
+  for (int i = 0; i < 400 && g_probes == p0; i++) tick();
+  const long refused = g_probes != p0 && g_gifLive == 0;
+  applyLook(kPs6, 0, -1);
+  tick();
+  for (void *p : g_stall) free(p);
+  g_stall.clear(); g_stallBytes = 0;
+  const long a0 = g_gifAllocs;
+  applyLook(kSquid, -1, 0);
+  tick();
+  const long allocsFirst = g_gifAllocs - a0;
+  const unsigned frames = framesIn(5000);
+  report("endwaiting", {{"decoder_live_waiting", liveWaiting}, {"refused_load", refused},
+                        {"decoder_allocs_first_draw", allocsFirst}, {"frames_after", frames},
+                        {"mode_after", strip._segments[0].mode}});
+}
+
+// HEAP_PSRAM, an ESP32-S3 such as a GLORB: new puts the decoder in PSRAM, the internal heap holds the file's blocks. The
+// GIF look comes with a largest internal block of about 20,000 bytes (room for the file and the floor, none for the
+// decoder beside them); then, while it plays and while it is off, the internal heap falls just under the floor.
+static void scenarioPsram() {
+  squeezeTo(20000);
+  const long largestLoad = modelLargest(), a0 = g_gifAllocs;
+  applyLook(kSquid, -1, 0);
+  run(2000);
+  const long allocsLoad = g_gifAllocs - a0, inPsram = g_live[2] >= (long)sizeof(AnimatedGIF);
+  const unsigned framesLoad = framesIn(5000);
+  squeezeUnderFloor();
+  const long largestUnder = modelLargest(), f0 = g_gifFrees;
+  const unsigned framesUnder = framesIn(5000);
+  turnOff();
+  run(5000);
+  g_on = true;
+  strip.setTransitionMode(true);
+  run(1000);
+  const unsigned framesOn = framesIn(5000);
+  report("psram", {{"largest_load", largestLoad}, {"decoder_allocs_load", allocsLoad}, {"decoder_in_psram", inPsram},
+                   {"frames_load", framesLoad}, {"largest_under", largestUnder}, {"frames_under", framesUnder},
+                   {"decoder_frees_under", g_gifFrees - f0}, {"decoder_allocs_later", g_gifAllocs - a0 - allocsLoad},
+                   {"frames_on", framesOn}, {"purges", g_guardPurges}});
+  unsqueeze();
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) { fprintf(stderr, "usage: harness <gif> <presets.json> <scenario> [second gif]\n"); return 2; }
   auto load = [](const char *src, const char *as) {
@@ -897,6 +1020,10 @@ int main(int argc, char **argv) {
   } else if (sc == "twosqueeze") { scenarioTwoSqueeze();
   } else if (sc == "raceend") { scenarioRaceEnd();
   } else if (sc == "offband") { scenarioOffBand();
+  } else if (sc == "band") { scenarioBand();
+  } else if (sc == "nearfloor") { scenarioNearFloor();
+  } else if (sc == "endwaiting") { scenarioEndWaiting();
+  } else if (sc == "psram") { scenarioPsram();
   } else if (sc == "swap") {
     SwapReport r = scenarioSwap();
     g_json << "\n  ],\n  \"swap\":{\"decoder_allocs\":" << r.allocs << ",\"largest_before\":" << r.largestBefore
