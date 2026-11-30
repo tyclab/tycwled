@@ -108,12 +108,26 @@ segment is unfrozen and clears the pixel buffer a resize allocates. On the black
 the spare, stock build 2610050 lit 0 of 120 pixels after such a request, the patched build 2611092
 all 120.
 
+[`patches/beat88-strip-now.patch`](patches/beat88-strip-now.patch) makes `beat88()` (and `beat16`,
+`beat8` and the `beatsin` functions on it) read `strip.now`, the effect clock, as WLED 0.14 did through
+FastLED's `get_millisecond_timer()`; WLED 16 reads `millis()`, so neither WLED sync nor a JSON `tb` moved
+stock effects such as Colorwaves, and two controllers on one preset differed by their boot times. Without
+sync the phase now restarts when the lamp is switched on from off (WLED resets `strip.now` then, as 0.14
+did), and every call in one frame reads that frame's time. The Exoy and cube images apply it too.
+
+The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
+(`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
+[`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
+(render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
+serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
+
 - `fleet_esp32` is the stock `ESP32` release env (`esp32dev` with
   `audioreactive`) with the same release name. The Couch strip and the Moon
   **follow tycwled builds now, not stock updates.** A stock `ESP32` image
   still passes OTA validation and would silently drop the usermod. Update them
   by rebuilding here on the new WLED tag.
-- `fleet_glorb` is `glorb_port` (glorb_fx, audioreactive, 16-bit PDM samples).
+- `fleet_glorb` is `glorb_port` (glorb_fx, audioreactive, 16-bit PDM samples) with the factory's WLED
+  0.14.4 engine around the effects (README, GLORB facts).
 - `fleet_gledopto` is the stock `esp32_eth` environment with AudioReactive and syslog,
   retaining the `ESP32_Ethernet` release name for the GL-C-618WL. Its GPIOs, Ethernet
   type, relay polarity and microphone settings remain device configuration. Gledopto
@@ -146,7 +160,13 @@ the couch's DOM-WLE-ADM has it; AudioReactive reads a changed microphone setting
 Sound sync is off (`sync.mode` 0). From 2026-11-18 to 2026-11-20 the DOM-WLE-As, which have no
 microphone, received the couch's sound sync. The output is limited to
 6000 mA at 55 mA per LED (operator, 2026-11-18: "set limit back to 6A"; 6500 mA each while one
-black GL-C-618WL drove both lamps from one 5 V 12 A supply). The Exoy engine renders each scene
+black GL-C-618WL drove both lamps from one 5 V 12 A supply). `um.Exoy.orig_limit` true: the Exoy effects
+send the original firmware's wire bytes without WLED's gamma and brightness; WLED's brightness 60 to 255 goes
+into the engine as the original's brightness (below 60 the engine runs at 60 and WLED dims the rest), and the
+same 6000 mA limit caps them (tyclab/tycExoyWled image of branch `fix/exoy-factory-engine-20261130` and later;
+both lamps had false saved, which an image keeps; check: tycExoyWled `wled/tools/check_lamp.py`). Only
+that image reports `/json/info` `"exoy_output": "original-direct"`, and the overlays ask for it (`"wledlab"`):
+`install --cfg` refuses them on an older Exoy image, which would process the output twice. The Exoy engine renders each scene
 at its own frame period (`um.Exoy.period_us` 0, for image vid 2611181 and later; an older image
 reads 0 as 11 ms): the unchanged original firmware's mean frame time in that scene in the emulator,
 18.4 to 19.9 ms for 67 scenes, 22.5 ms for Rhythm Run and Gloze and 16.0 ms for the static Custom
@@ -199,15 +219,20 @@ glorbs ship window side", "clour should rotate in the other direction on left on
 file for both balls.
 
 The GLORBs' arm waves are timed for the lamp as it plays them (`LOOK.glorb`). The Image effect shows
-a GIF frame only when WLED draws, every 1000 / fps ms (fps 42: 23 ms), and at Speed 128 shows the next
-one on the first draw at least one frame delay after the last; a 50 ms frame therefore showed for 46 or
-69 ms. The file's 2 cs delay is under one draw, so each frame shows for exactly one: a wave takes 172
-frames (4 s, half the other lamps' speed) and the loop is one turn of the colour, 10 waves, 1720 frames
-(40 s, about 510 kB of the ball's 4 MB filesystem). At the
-presets' brightness 45 WLED's output scaling keeps an LED's brightest channel odd, so the lamp has 23
-levels: the level is set in light, never below a quarter of the crest, and every LED moves by at most
-one of those steps a frame. One colour table for the loop would round the levels by more than a step,
-so the file carries one table per frame (`frameTables` in draw.js; WLED's decoder reads them).
+a GIF frame only when WLED draws and at Speed 128 shows the next one on the first draw at least one
+frame delay after the last; a 50 ms frame therefore showed for 46 or 69 ms on 23 ms draws. The file's
+2 cs delay is under one draw, so each frame shows for exactly one: a wave takes 172 frames (half the
+other lamps' speed) and the loop is one turn of the colour, 10 waves, 1720 frames (about 510 kB of the
+ball's 4 MB filesystem). The waves were made for draws every 1000 / fps ms (fps 42: 23 ms, a wave 4 s,
+the loop 40 s); since the GLORB build runs the factory's timing (README, GLORB facts) it draws once
+more than that has passed, every 24 ms, so a wave takes 4.1 s and the loop 41 s. The waves were drawn
+for WLED 16's output scaling, which at brightness 45 kept an LED's brightest channel odd, 23 levels:
+the level is set in light, never below a quarter of the crest, and every LED moves by at most one of
+those 2-count steps a frame. The GLORB build now scales as the factory does, 46 levels at 45 one count
+apart, so a frame still moves each LED by at most one of the reviewed steps of light (2/255 of a
+channel's full light), now in at most two smaller ones. One colour table for the loop would round the
+levels by more than a step, so the file carries one table per frame (`frameTables` in draw.js; WLED's
+decoder reads them).
 
 No look carries white or a pale colour (operator, 2026-11-18: "no white except it is white really
 selected"; pale as the lightshow's `isPale`: the lowest channel half the highest or more). Canvas and
@@ -217,9 +242,10 @@ violet and between violet and red, so `mkgifs.py` holds every drawn colour at le
 committed GIF on its lamp's gamma.
 
 The files are drawn for a lamp that applies WLED's output gamma of 2.8, as the curtain, the
-couch, the Moon and the Exoy lamps do. The GLORBs run gamma 1.0 (`glorb/wled16-port/cfg-overrides.json`),
-so their `20x6` files hold the values that table gives the other lamps: every lamp then puts the same
-values on the wire. A lamp whose gamma setting changes needs its file regenerated.
+couch, the Moon and the Exoy lamps do. The GLORBs' build applies no gamma to the output (its gamma sits
+on segment colours and palettes, as the factory's WLED 0.14.4; README, GLORB facts), so their `20x6`
+files hold the values that table gives the other lamps: every lamp then puts the same values on the
+wire. A lamp whose output gamma changes needs its file regenerated.
 
 ## TycStation effects
 
@@ -276,6 +302,15 @@ stop if it does not come back.
 python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --release ESP32 --credentials-file /path/to/private-couch.json
 python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
+
+On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` sets
+`light.gc` to 1 just before the upload when the new image does not carry that string: it would put the
+factory's 2.8 on every pixel. The old gamma goes back only where the old image still runs: after a
+failed upload when the lamp reports that image's `vid` and `"gamma"`, after an accepted one when the lamp
+booted an image with `"gamma"` again (the flash says so), and when unlocking OTA fails before the upload.
+An Exoy lamp's `um.Exoy.orig_limit` true goes the same way: `flash` sets it false just before the upload
+of an image that does not carry `"exoy_output": "original-direct"`, and true again only where the lamp
+still runs the old image (same `vid` and `exoy_output`).
 
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads

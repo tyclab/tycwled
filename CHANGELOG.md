@@ -11,6 +11,34 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
+  only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
+  as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all
+  return `FRAMETIME`; this build drew every 23.36 ms). Each channel leaves as NeoPixelBusLg dims it,
+  (v × (bri + 1)) >> 8, with 0.14.4's current limit, instead of WLED 16's video scaling, which at
+  brightness 45 lit 14 % more LEDs and never left the brightest channel even. The gamma sits where 0.14.4
+  puts it, as `gc.col`/`gc.val` say: segment colours, palettes 2-5, per-LED JSON colours, realtime input
+  without `no-gc`, an effect's own `gamma8` and custom palette files at load; none on the output and no
+  inverse table. `cfg-overrides.json` carries the factory's `gc` (2.8) and squelch 4 (both lamps read 0),
+  and the six palette files name their factory palette (`"builtin"`), which keeps their stops.
+  AudioReactive's limiter runs once per 429 µs microphone step, as 0.14.4 once per main-loop pass; at
+  the lamps' 3,538-3,553 loops a second it fell 1.53 times as fast. `fleet/check_glorb_engine.py` runs
+  the configured firmware code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of
+  4.0 s. On an image without it that gamma halves the light: the image reports `"gamma": "source-0.14.4"`
+  in `/json/info`, `install --cfg` refuses `cfg-overrides.json` on a lamp that does not, `flash` sets a
+  GLORB's `gc` to 1 before an image without it goes on, and the overrides pin `if.live.no-gc` (the
+  factory's), so realtime streams stay out of the gamma. Install the palettes before flashing this image.
+  None of this is measured on a lamp yet.
+- `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
+  with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
+- `wledlab.py flash` turns an Exoy lamp's `um.Exoy.orig_limit` off just before an image without
+  `"exoy_output": "original-direct"` goes on, and back on only where the old image still runs.
+- `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench
+  comparisons (`fleet/patches/telemetry-frames.patch`); no release builds it.
+- `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and
+  the Exoy and cube images: WLED sync and a JSON `tb` now move stock effects such as Colorwaves, and
+  without sync their phase restarts when the lamp is switched on from off.
+
 - The GLORBs' arm waves run at half speed with the colour turning round the ball, and the two balls
   turn it opposite ways (operator, 2026-11-25, with the frames streamed to the lamps: "window sided
   with colour turning animation should 1/2 speed", "No both glorbs ship window side", "clour should
@@ -250,6 +278,16 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
 
 - `wledlab.py flash` exits nonzero when its saved-state readback differs after restoration,
   even if configuration and presets are unchanged. It retains the `state: DIFFERS` diagnostic.
+- `wledlab.py flash` checks the look it puts back by the rule `install --restore` uses. A lamp that played a
+  playlist gets the playlist recalled, and its first (or shuffled) entry sets brightness and segments: the
+  flash now asks for power and that playlist only, and no longer fails a correct flash when the entry is
+  another. Any other look also reads back its segments' names, the GIF an Image look plays, and the sliders
+  and options (`c1`-`c3`, `o1`-`o3`, `m12` and the rest), which the flash's own list left out.
+- `wledlab.py install --restore` and `flash` fail when a segment comes back switched on or off otherwise
+  than before, or the lamp has more or fewer segments than the look (a preset recalled for its check can
+  leave a second one): the flash's own list caught both, `install` neither.
+- `wledlab.py flash` reads the state back after it puts the look back from a failed upload, and reports
+  "got its look back" only when it reads back; otherwise the report says it does not.
 - `wledlab.py install` no longer replaces a GIF under WLED's Image effect. The effect keeps the file it
   plays open (image_loader.cpp); a file replaced under that handle keeps its old bytes for it while its
   size is read from the path, so the decoder reads short at the old end, fails, and the segment stands on

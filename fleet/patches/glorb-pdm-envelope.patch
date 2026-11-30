@@ -1,19 +1,58 @@
+diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/audio_reactive.cpp
 --- a/usermods/audioreactive/audio_reactive.cpp
 +++ b/usermods/audioreactive/audio_reactive.cpp
-@@ -994,3 +994,3 @@
+@@ -992,7 +992,7 @@ class AudioReactive : public Usermod {
+     *    a) normal zone - very slow adjustment
+     *    b) emergency zone (<10% or >90%) - very fast adjustment
      */
 -    void agcAvg(unsigned long the_time)
 +    void agcAvg(unsigned long the_time, bool scheduled = false)
      {
-@@ -1011,3 +1011,3 @@
+       const int AGC_preset = (soundAgc > 0)? (soundAgc-1): 0; // make sure the _compiler_ knows this value will not change while we are inside the function
+ 
+@@ -1009,7 +1009,7 @@ class AudioReactive : public Usermod {
+       // so let's make sure that the control loop is not running at insane speed
+       static unsigned long last_time = 0;
        unsigned long time_now = millis();
 -      if ((the_time > 0) && (the_time < time_now)) time_now = the_time;  // allow caller to override my clock
 +      if (scheduled || ((the_time > 0) && (the_time < time_now))) time_now = the_time;  // allow caller to override my clock
-
-@@ -1342,2 +1342,21 @@
+ 
+       if (time_now - last_time > 2)  {
+         last_time = time_now;
+@@ -1153,14 +1153,15 @@ class AudioReactive : public Usermod {
+      * does not affect FFTResult[] or volumeRaw ( = sample or rawSampleAgc) 
+     */
+     // effects: Gravimeter, Gravcenter, Gravcentric, Noisefire, Plasmoid, Freqpixels, Freqwave, Gravfreq, (2D Swirl, 2D Waverly)
+-    void limitSampleDynamics(void) {
++    void limitSampleDynamics(unsigned long the_time = 0, bool scheduled = false) {
+       const float bigChange = 196;                  // just a representative number - a large, expected sample value
+       static unsigned long last_time = 0;
+       static float last_volumeSmth = 0.0f;
+ 
+       if (limiterOn == false) return;
+ 
+-      long delta_time = millis() - last_time;
++      const unsigned long time_now = scheduled ? the_time : millis(); // a scheduled caller passes its sample's time
++      long delta_time = time_now - last_time;
+       delta_time = constrain(delta_time , 1, 1000); // below 1ms -> 1ms; above 1sec -> sily lil hick-up
+       float deltaSample = volumeSmth - last_volumeSmth;
+ 
+@@ -1176,7 +1177,7 @@ class AudioReactive : public Usermod {
+       volumeSmth = last_volumeSmth + deltaSample; 
+ 
+       last_volumeSmth = volumeSmth;
+-      last_time = millis();
++      last_time = scheduled ? time_now : millis();
+     }
+ 
+ 
+@@ -1341,6 +1342,31 @@ class AudioReactive : public Usermod {
+     // usermod functions//
      //////////////////////
-+
+ 
 +#ifdef UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US
++    float pdmVolumeSmth = 0.0f; // volumeSmth after the limiter's last scheduled step
++
 +    void updatePdmEnvelope()
 +    {
 +      constexpr uint32_t periodUs = UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US;
@@ -28,12 +67,21 @@
 +        previousUs += periodUs;
 +        getSample();
 +        agcAvg(static_cast<uint32_t>(previousUs / 1000), true);
++        // 0.14 limits each sample's volume: its limiter runs once per main-loop pass, as getSample() does
++        volumeSmth = (soundAgc) ? sampleAgc : sampleAvg;
++        limitSampleDynamics(static_cast<uint32_t>(previousUs / 1000), true);
++        pdmVolumeSmth = volumeSmth;
 +      }
 +    }
 +#endif
-
-@@ -1589,2 +1608,8 @@
-
++
+   public:
+     //Functions called by WLED or other usermods
+ 
+@@ -1587,6 +1613,12 @@ class AudioReactive : public Usermod {
+           //}
+         #endif
+ 
 +#ifdef UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US
 +        if (dmType == 5) {
 +          updatePdmEnvelope();
@@ -41,7 +89,24 @@
 +#endif
 +        {
          // run filters, and repeat in case of loop delays (hick-up compensation)
-@@ -1597,2 +1622,3 @@
+         if (userloopDelay <2) userloopDelay = 0;      // minor glitch, no problem
+         if (userloopDelay >200) userloopDelay = 200;  // limit number of filter re-runs  
+@@ -1595,6 +1627,7 @@ class AudioReactive : public Usermod {
+           agcAvg(t_now - userloopDelay);      // Calculated the PI adjusted value as sampleAvg
+           userloopDelay -= 2;                 // advance "simulated time" by 2ms
          } while (userloopDelay > 0);
 +        }
          lastUMRun = t_now;                    // update time keeping
+ 
+         // update samples for effects (raw, smooth) 
+@@ -1605,6 +1638,10 @@ class AudioReactive : public Usermod {
+         if (soundAgc) my_magnitude *= multAgc;
+         if (volumeSmth < 1 ) my_magnitude = 0.001f;  // noise gate closed - mute
+ 
++#ifdef UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US
++        if (dmType == 5) volumeSmth = pdmVolumeSmth;   // limited per sample in updatePdmEnvelope()
++        else
++#endif
+         limitSampleDynamics();
+       }  // if (!disableSoundProcessing)
+ #endif

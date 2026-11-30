@@ -87,7 +87,9 @@ class Lamp:
 
     def get(self, host, path):
         if path == "/json/info":
-            return {"ver": "16.0.1", "leds": {}, "live": self.live_stream}
+            info = {"ver": "16.0.1", "leds": {}, "live": self.live_stream}
+            info |= {"gamma": self.gamma} if getattr(self, "gamma", None) else {}
+            return info | ({"exoy_output": self.exoy_output} if getattr(self, "exoy_output", None) else {})
         if path == "/json/cfg":
             return copy.deepcopy(self.cfg)
         state = copy.deepcopy(self.state)
@@ -106,6 +108,8 @@ class Lamp:
             self.cfg["id"].update(body.get("id", {}))
             led = body.get("hw", {}).get("led", {})
             self.cfg["hw"]["led"].update(copy.deepcopy(led))
+            # CJSON for the colour gamma, the realtime switches and the usermods' settings
+            self.cfg = wledlab._merged(self.cfg, {k: body[k] for k in ("light", "if", "um") if k in body})
             # cfg.cpp deserializeConfig: the OTA switches are heard only with the OTA lock off.
             if not self.cfg["ota"]["lock"]:
                 self.cfg["ota"].update({k: v for k, v in body.get("ota", {}).items() if k in wledlab.OTA_SWITCHES})
@@ -227,6 +231,56 @@ class Install(unittest.TestCase):
                                                      "nw": {"espnow": True, "linked_remote": ["00005e00530a"]}})])
         self.assertEqual((self.lamp.cfg["id"], self.lamp.cfg["hw"]["led"]["ins"]),
                          ({"mdns": "tycdodeca", "name": "TycMoon"}, outputs))
+
+    def test_a_source_gamma_overlay_is_refused_on_an_image_without_it(self):
+        # The GLORB overrides carry the factory's gc 2.8 for an image that puts it on the source (/json/info "gamma");
+        # any other image puts it on every pixel and halves the light: before a flash, after a rollback or on stock.
+        with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
+            overrides = json.load(f)
+        self.cfg_file(overrides)
+        self.lamp.cfg["ota"]["same-subnet"] = False  # a locked lamp hears it only through the security form
+        with self.assertRaises(SystemExit) as stop:
+            wledlab._cmd_install(self.args)
+        self.assertRegex(str(stop.exception), r"^REFUSED: .*gamma None, wanted 'source-0.14.4'")
+        self.assertEqual([c for c in self.lamp.calls if c[0] == "post"], [])
+        self.lamp.gamma = "source-0.14.4"
+        wledlab._cmd_install(self.args)
+        body = self.lamp.calls[-1][1]
+        self.assertNotIn("wledlab", body)
+        self.assertEqual((body["light"]["gc"], body["if"]["live"]["no-gc"]), ({"bri": 1, "col": 2.8, "val": 2.8}, True))
+
+    def test_an_exoy_overlay_waits_for_the_image_that_sends_the_originals_bytes(self):
+        # um.Exoy.orig_limit true means the original firmware's limited wire bytes only on the image that reports
+        # "exoy_output": "original-direct"; on today's image it would process the output twice.
+        for side in ("links", "rechts"):
+            with self.subTest(side=side):
+                self.lamp.calls.clear()
+                self.lamp.exoy_output = None
+                with open(os.path.join(ROOT, "fleet", "overlays", f"exoy-{side}-domraem.json")) as f:
+                    overlay = json.load(f)
+                self.assertIs(overlay["um"]["Exoy"]["orig_limit"], True)
+                self.cfg_file(overlay)
+                with self.assertRaises(SystemExit) as stop:
+                    wledlab._cmd_install(self.args)
+                self.assertRegex(str(stop.exception), r"^REFUSED: .*exoy_output None, wanted 'original-direct'")
+                self.assertEqual([c for c in self.lamp.calls if c[0] == "post"], [])
+                self.lamp.exoy_output = "original-direct"
+                needs, body = wledlab.cfg_requirements(overlay)
+                self.assertEqual(needs, {"exoy_output": "original-direct"})
+                self.assertNotIn("wledlab", body)
+                # The mock lamp keeps only some keys: the overlay is new to it before the write and lands after it.
+                with patch.object(wledlab, "cfg_unapplied", side_effect=[["um.Exoy.orig_limit"], []]):
+                    wledlab._cmd_install(self.args)
+                written = [c[1] for c in self.lamp.calls if c[0] == "post" and "um" in c[1]]  # the /json/cfg body
+                self.assertEqual(len(written), 1)
+                self.assertEqual(written[0]["um"]["Exoy"]["orig_limit"], True)
+                self.assertNotIn("wledlab", written[0])
+
+    def test_an_overlay_without_a_condition_does_not_ask_for_the_gamma(self):
+        # The Exoy lamps take gc 2.8 on the output (fleet/overlays/exoy-*.json); their image has no source gamma.
+        self.cfg_file({"light": {"gc": {"col": 2.8, "val": 2.8}}})
+        wledlab._cmd_install(self.args)
+        self.assertEqual(self.lamp.calls[-1][0], "post")
 
     def test_an_overlay_that_names_the_remotes_pairs_them_and_reads_them_back(self):
         # TycDodecaLinks, 2026-11-18: a new controller with no remote got its list from the overlay, and the install
@@ -462,6 +516,16 @@ class Install(unittest.TestCase):
         wledlab._cmd_install(self.args)
         self.assertEqual(self.lamp.calls[-1][1]["seg"][0]["n"], "")
         self.assertEqual(wledlab.get("lamp", "/json/state")["seg"], before["seg"])
+
+    def test_a_look_left_with_a_segment_of_a_recalled_preset_fails(self):
+        # The last preset checked makes a second segment; the look put back has one, and a write of it leaves the other.
+        pair = {"n": "Pair", "seg": [segment(1), dict(segment(2), id=1, start=34)]}
+        presets = json.load(open(self.presets)) | {"5": pair}
+        with open(self.presets, "w") as f:
+            json.dump(presets, f)
+        with self.assertRaisesRegex(SystemExit, "the look from before the install did not come back"):
+            wledlab._cmd_install(self.args)
+        self.assertEqual([seg["id"] for seg in self.lamp.state["seg"]], [0, 1])
 
     def playing_an_older_squid_eyes(self, on):
         # The lamp plays an earlier squid-eyes.gif of another length, the first preset walked shows the same file, and

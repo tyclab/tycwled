@@ -30,6 +30,13 @@ class Verbatim(unittest.TestCase):
                              f"palette{slot} (factory {pid}) is not the factory stops verbatim")
 
 
+    def test_every_file_names_its_factory_palette_so_the_glorb_build_keeps_its_stops(self):
+        # fleet_glorb gammas a custom palette's stops at load as 0.14.4 does, except a file with "builtin".
+        for slot, (fn, _body, pid, _name) in mk.build().items():
+            with open(os.path.join(HERE, "..", "glorb", "wled16-port", fn)) as f:
+                self.assertEqual(json.load(f).get("builtin"), pid, fn)
+
+
 class Ids(unittest.TestCase):
     def test_slots_are_contiguous_from_zero(self):
         # WLED stops scanning after a gap in palette<N>.json, so a hole would silently drop palettes

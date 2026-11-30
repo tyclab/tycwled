@@ -1,0 +1,172 @@
+diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
+--- a/wled00/FX_fcn.cpp
++++ b/wled00/FX_fcn.cpp
+@@ -1339,6 +1339,9 @@ void WS2812FX::service() {
+   #endif
+ 
+   _isServicing = true;
++  #ifdef LAMP_FRAME_TELEMETRY
++  lft::beginRender(nowUp, now);
++  #endif
+   bool doShow = _triggered;    // true if ≥1 active segment was processed (and strip was not suspended mid-loop), or trigger received → triggers show()
+   for (size_t i = 0; i < _segments.size(); i++) {
+     Segment &seg = _segments[i];
+@@ -1379,6 +1382,9 @@ void WS2812FX::service() {
+       }
+     }
+   }
++  #ifdef LAMP_FRAME_TELEMETRY
++  lft::endRender();
++  #endif
+   _segment_index = 0;     // segment index is only valid while effects are serviced
+   _currentSegment = &_segments[0]; // safe fallback to prevent stale pointer - SEGMENT/SEGENV should not be used outside of the service loop
+ 
+@@ -1749,7 +1755,13 @@ void WS2812FX::show() {
+   // some buses send asynchronously and this method will return before
+   // all of the data has been sent.
+   // See https://github.com/Makuna/NeoPixelBus/wiki/ESP32-NeoMethods#neoesp32rmt-methods
++  #ifdef LAMP_FRAME_TELEMETRY
++  const uint32_t lftShowUs = (uint32_t)esp_timer_get_time();
++  #endif
+   BusManager::show();
++  #ifdef LAMP_FRAME_TELEMETRY
++  lft::emit(lftShowUs, _brightness);
++  #endif
+ 
+   if (diff > 0) { // skip calculation if no time has passed
+     size_t fpsCurr = (1000 << FPS_CALC_SHIFT) / diff; // fixed point math
+@@ -2181,3 +2193,71 @@ const char JSON_palette_names[] PROGMEM = R"=====([
+ "Semi Blue","Pink Candy","Red Reaf","Aqua Flash","Yelblu Hot","Lite Light","Red Flash","Blink Red","Red Shift","Red Tide",
+ "Candy2","Traffic Light"
+ ])=====";
++
++#ifdef LAMP_FRAME_TELEMETRY
++// ---- LFT1 frame telemetry (see lamp_telemetry.h; record layout in TycVirtualLab vfl/telemetry.py) ----
++#include "esp_timer.h"
++namespace lft {
++TaskHandle_t loopTask = nullptr;
++uint8_t rngCount = 0, rngLogged = 0;
++uint32_t rng[8];
++static uint32_t showIndex = 0, serviceIndex = 0;
++static uint16_t dropped = 0;
++static bool inService = false;
++static uint32_t nowUp_ = 0, stripNow_ = 0, millisEnd_ = 0;
++static bool haveAudio = false;
++static float volumeSmth_ = 0.0f;
++static int16_t volumeRaw_ = 0;
++static uint8_t geq_[16];
++
++void beginRender(unsigned long nowUp, unsigned long stripNow) {
++  if (loopTask == nullptr) loopTask = xTaskGetCurrentTaskHandle();
++  nowUp_ = nowUp; stripNow_ = stripNow; inService = true;
++  um_data_t *um = nullptr;
++  haveAudio = UsermodManager::getUMData(&um, USERMOD_ID_AUDIOREACTIVE) && um && um->u_size >= 3;
++  if (haveAudio) {  // volumeSmth/volumeRaw change in the loop task only; the GEQ comes from the FFT task (racy)
++    volumeSmth_ = *(float *)um->u_data[0];
++    volumeRaw_ = *(int16_t *)um->u_data[1];
++    memcpy(geq_, um->u_data[2], 16);
++  }
++}
++
++void endRender() { millisEnd_ = millis(); serviceIndex++; }
++
++static uint16_t crc16(const uint8_t *p, size_t n) {
++  uint16_t c = 0xFFFF;
++  while (n--) { c ^= (uint16_t)(*p++) << 8; for (int k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1); }
++  return c;
++}
++
++uint32_t serviceIndexNow() { return inService ? serviceIndex : (serviceIndex ? serviceIndex - 1 : 0); }
++
++void emitRecord(uint8_t kind, const uint8_t *payload, uint16_t len) {
++  if (len > 240) return;
++  uint8_t rec[8 + 240 + 2];
++  memcpy(rec, "LFT1", 4); rec[4] = 1; rec[5] = kind; memcpy(rec + 6, &len, 2); memcpy(rec + 8, payload, len);
++  const uint16_t c = crc16(rec + 4, 4 + len); memcpy(rec + 8 + len, &c, 2);
++  if (Serial.availableForWrite() < (int)(10 + len)) { if (dropped < 0xFFFF) dropped++; return; }
++  Serial.write(rec, 10 + len);
++}
++
++void emit(uint32_t showUs, uint8_t bri) {
++  uint8_t rec[4 + 4 + 28 + 32 + 1 + 22 + 2 + 2];
++  size_t at = 8;
++  auto put32 = [&](uint32_t v) { memcpy(rec + at, &v, 4); at += 4; };
++  if (!inService) { nowUp_ = millis(); stripNow_ = strip.now; millisEnd_ = nowUp_; }  // a show() outside service()
++  put32(showIndex); put32(inService ? serviceIndex - 1 : serviceIndex); put32(nowUp_); put32(stripNow_);
++  put32(millisEnd_); put32(showUs);
++  rec[at++] = inService ? 1 : 2; rec[at++] = bri; rec[at++] = rngCount; rec[at++] = rngLogged;
++  for (uint8_t i = 0; i < rngLogged; i++) put32(rng[i]);
++  rec[at++] = (inService && haveAudio) ? 1 : 0;
++  if (inService && haveAudio) { memcpy(rec + at, &volumeSmth_, 4); memcpy(rec + at + 4, &volumeRaw_, 2); memcpy(rec + at + 6, geq_, 16); at += 22; }
++  memcpy(rec + at, &dropped, 2); at += 2;
++  memcpy(rec, "LFT1", 4); rec[4] = 1; rec[5] = 1; const uint16_t len = (uint16_t)(at - 8); memcpy(rec + 6, &len, 2);
++  const uint16_t c = crc16(rec + 4, at - 4); memcpy(rec + at, &c, 2); at += 2;
++  showIndex++; inService = false; rngCount = 0; rngLogged = 0;
++  if (Serial.availableForWrite() < (int)at) { if (dropped < 0xFFFF) dropped++; return; }  // never block the loop
++  Serial.write(rec, at); dropped = 0;
++}
++}  // namespace lft
++#endif
+diff --git a/wled00/fcn_declare.h b/wled00/fcn_declare.h
+--- a/wled00/fcn_declare.h
++++ b/wled00/fcn_declare.h
+@@ -4,6 +4,7 @@
+ #include <dynarray.h>
+ 
+ #include "colors.h"
++#include "lamp_telemetry.h"
+ 
+ /*
+  * All globally accessible functions are declared here
+@@ -482,13 +483,13 @@ uint8_t perlin8(uint16_t x, uint16_t y, uint16_t z);
+ // 32bit inputs are used for speed and code size, limits don't work if inverted or out of range
+ // inlining does save code size except for random(a,b) and 32bit random with limits
+ #define random hw_random // replace arduino random()
+-inline uint32_t hw_random() { return HW_RND_REGISTER; };
++inline uint32_t hw_random() { uint32_t v = HW_RND_REGISTER; LFT_RNG(v); return v; };
+ uint32_t hw_random(uint32_t upperlimit); // not inlined for code size
+ int32_t hw_random(int32_t lowerlimit, int32_t upperlimit);
+-inline uint16_t hw_random16() { return HW_RND_REGISTER; };
++inline uint16_t hw_random16() { uint32_t v = HW_RND_REGISTER; LFT_RNG(v); return v; };
+ inline uint16_t hw_random16(uint32_t upperlimit) { return (hw_random16() * upperlimit) >> 16; }; // input range 0-65535 (uint16_t)
+ inline int16_t hw_random16(int32_t lowerlimit, int32_t upperlimit) { int32_t range = upperlimit - lowerlimit; return lowerlimit + hw_random16(range); }; // signed limits, use int16_t ranges
+-inline uint8_t hw_random8() { return HW_RND_REGISTER; };
++inline uint8_t hw_random8() { uint32_t v = HW_RND_REGISTER; LFT_RNG(v); return v; };
+ inline uint8_t hw_random8(uint32_t upperlimit) { return (hw_random8() * upperlimit) >> 8; }; // input range 0-255
+ inline uint8_t hw_random8(uint32_t lowerlimit, uint32_t upperlimit) { uint32_t range = upperlimit - lowerlimit; return lowerlimit + hw_random8(range); }; // input range 0-255
+ 
+diff --git a/wled00/lamp_telemetry.h b/wled00/lamp_telemetry.h
+new file mode 100644
+--- /dev/null
++++ b/wled00/lamp_telemetry.h
+@@ -0,0 +1,30 @@
++#pragma once
++// Per-frame telemetry for bench comparisons (TycVirtualLab vfl/telemetry.py reads the LFT1 records).
++// Compiled only with -D LAMP_FRAME_TELEMETRY; release builds are unchanged. One record per WS2812FX::show():
++// show and render counters, millis() at the start and end of the render, strip.now, the bus start time, the
++// loop task's hw_random draws and AudioReactive's volumeSmth/volumeRaw/GEQ as the effects saw them.
++// It never blocks the loop: a record that does not fit the UART transmit buffer is dropped and counted.
++#include <stdint.h>
++#ifdef LAMP_FRAME_TELEMETRY
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++namespace lft {
++extern TaskHandle_t loopTask;
++extern uint8_t rngCount, rngLogged;
++extern uint32_t rng[8];
++inline void rngNote(uint32_t v) {
++  if (loopTask == nullptr || xTaskGetCurrentTaskHandle() != loopTask) return;  // only the effects' task
++  if (rngCount < 255) rngCount++;
++  if (rngLogged < 8) rng[rngLogged++] = v;
++}
++void beginRender(unsigned long nowUp, unsigned long stripNow);  // service(), after the early returns
++void endRender();                                                // service(), after the effects ran
++void emit(uint32_t showUs, uint8_t bri);                         // show(), after the bus transmission started
++// For usermods (HyperCube kind 2, Exoy kind 3): one framed record with its own payload, same rules (never blocks).
++void emitRecord(uint8_t kind, const uint8_t *payload, uint16_t len);
++uint32_t serviceIndexNow();                                      // index of the render in progress (or the last)
++}  // namespace lft
++#define LFT_RNG(v) lft::rngNote(v)
++#else
++#define LFT_RNG(v) ((void)0)
++#endif
