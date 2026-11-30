@@ -13,8 +13,10 @@
 // heap=82536 blk=69620) minus what the traced 8-bit-heap allocations have grown since that state. Buffers WLED asks for
 // with BFRALLOC_NOBYTEACCESS (segment pixels) go to the 32-bit-only region first on the classic ESP32
 // (util.cpp allocate_buffer(), heap_caps_malloc_prefer(MALLOC_CAP_32BIT, ...)) and are traced apart. With HEAP_PSRAM the
-// chip is an ESP32-S3 whose PSRAM is in malloc()'s heap (CONFIG_SPIRAM_USE_MALLOC): malloc() and new put blocks above
-// CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL (4,096 bytes) in a PSRAM pool of its own, with room for all, traced apart too.
+// chip is an ESP32-S3 whose PSRAM is in malloc()'s heap (CONFIG_SPIRAM_USE_MALLOC), a pool of its own with room for all,
+// traced apart too. malloc() and new are heap_caps_malloc_default(): blocks above CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL
+// (4,096 bytes) from PSRAM, smaller ones from internal RAM, and what fails there with MALLOC_CAP_DEFAULT, which tries
+// the heaps in list order: PSRAM, added at its head (heap_caps_init.c), before internal RAM.
 #include "wled.h"
 #include <AnimatedGIF.h>
 #include <cassert>
@@ -25,6 +27,8 @@
 #include <string>
 #include <initializer_list>
 #include <utility>
+#include <sys/wait.h>
+#include <unistd.h>
 
 // ----------------------------------------------------------------------------------------------------------- tracing
 #ifndef HARNESS_TRACE
@@ -88,8 +92,11 @@ bool untrack(void *p) {  // true for a decoder
 // A request the model cannot place fails, as on the lamp: malloc() returns null and new aborts.
 static void *place(void *p, size_t n) {
   long at = -1, size = 0;
-  const int kind = g_kind >= 0 ? g_kind : kPsram && n > 4096 ? 2 : 0;
-  if (p && g_trace && g_model && kind == 0 && (at = modelAlloc(n, &size)) < 0) { __libc_free(p); return nullptr; }
+  int kind = g_kind >= 0 ? g_kind : kPsram && n > 4096 ? 2 : 0;
+  if (p && g_trace && g_model && kind == 0 && (at = modelAlloc(n, &size)) < 0) {
+    if (!kPsram || g_kind == 0) { __libc_free(p); return nullptr; }
+    kind = 2;  // malloc()'s second try, MALLOC_CAP_DEFAULT: PSRAM first
+  }
   if (p && g_trace) track(p, n, kind, at, size);
   return p;
 }
@@ -213,10 +220,10 @@ void *allocate_buffer(size_t size, uint32_t type) {
   return b;
 }
 void p_free(void *p) { free(p); }
-void *heap_caps_malloc(size_t size, uint32_t caps) {  // MALLOC_CAP_SPIRAM: the PSRAM pool, if any; else the model's heap
+void *heap_caps_malloc(size_t size, uint32_t caps) {  // MALLOC_CAP_INTERNAL: the model's heap; else PSRAM first, if any
   if ((caps & MALLOC_CAP_SPIRAM) && !kPsram) return nullptr;
   g_probe = true; g_probes++;
-  g_kind = caps & MALLOC_CAP_SPIRAM ? 2 : 0;
+  g_kind = kPsram && !(caps & MALLOC_CAP_INTERNAL) ? 2 : 0;
   void *p = malloc(size);
   g_probe = false; g_kind = -1;
   return p;
@@ -605,17 +612,23 @@ static LowloadReport scenarioLowload() {
 }
 
 // Squeezes in 1,460-byte blocks (one TCP segment each), one every `every` ms; a block the model cannot place is not taken.
+static void *take(size_t n) {  // another task's block, in internal RAM
+  g_kind = 0;
+  void *p = malloc(n);
+  g_kind = -1;
+  return p;
+}
 static void squeezeBy(long bytes, unsigned every = 320) {
   for (long done = 0; done < bytes;) {
     long n = std::min(1460L, bytes - done);
-    void *p = malloc(n);
+    void *p = take(n);
     if (!p) break;
     g_stall.push_back(p); done += n; g_stallBytes += n;
     run(every);
   }
 }
 static void squeezeTo(long largest) {
-  while (modelLargest() > largest) { void *p = malloc(1460); if (!p) break; g_stall.push_back(p); g_stallBytes += 1460; run(100); }
+  while (modelLargest() > largest) { void *p = take(1460); if (!p) break; g_stall.push_back(p); g_stallBytes += 1460; run(100); }
 }
 static void unsqueeze() { for (void *p : g_stall) { free(p); run(62); } g_stall.clear(); g_stallBytes = 0; }
 static unsigned framesIn(unsigned ms) {
@@ -887,18 +900,31 @@ static void scenarioOffBand() {
   free(behind);
 }
 
-// One free block of 40,800 bytes (with its header) when the GIF look comes: room for the decoder and the floor beside
-// it, not for the file too. A load that leaves the file out of its probe loads, falls under the floor once the file is
-// open, is given back and loads again, every 200 ms.
+// One free block when the GIF look comes, from 40,000 to 42,000 bytes (with its header) in 8-byte steps: from no room
+// for decoder, file and floor to room for all. Each size runs 11 s in a child of this process (the heap as setupLamp()
+// left it). A load whose probe leaves out part of the file loads, falls under the floor once the file is open, is given
+// back and loads again, every 200 ms.
 static void scenarioBand() {
-  g_nFree = 0;  // nothing of the model is in use yet
-  g_free[g_nFree++] = {0, 40800, 0};
-  const long largest0 = modelLargest(), a0 = g_gifAllocs, o0 = g_fileOpens;
-  applyLook(kSquid, -1, 0);
-  run(1000);
-  const unsigned frames = framesIn(10000);
-  report("band", {{"largest_before", largest0}, {"decoder_allocs", g_gifAllocs - a0}, {"file_opens", g_fileOpens - o0},
-                  {"frames", frames}, {"purges", g_guardPurges}});
+  long sizes = 0, refused = 0, once = 0, reloading = 0, firstReloading = -1, crashed = 0;
+  for (long s = 40000; s <= 42000; s += 8, sizes++) {
+    const pid_t child = fork();
+    if (child == 0) {
+      g_nFree = 0;  // nothing of the model is in use yet
+      g_free[g_nFree++] = {0, s, 0};
+      const long a0 = g_gifAllocs;
+      applyLook(kSquid, -1, 0);
+      run(11000);
+      _exit((int)std::min(g_gifAllocs - a0, 255L));
+    }
+    int status = 0;
+    if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) { crashed++; continue; }
+    const int loads = WEXITSTATUS(status);
+    if (loads == 0) refused++;
+    else if (loads == 1) once++;
+    else if (reloading++ == 0) firstReloading = s;
+  }
+  report("band", {{"sizes", sizes}, {"refused", refused}, {"loaded_once", once}, {"reloading", reloading},
+                  {"first_reloading", firstReloading}, {"crashed", crashed}});
 }
 
 // The largest block falls just under the floor and stays above the heap guard's line (MIN_HEAP_SIZE - 1,024): 1,460-byte
@@ -909,7 +935,7 @@ static void squeezeUnderFloor() {
   while (modelLargest() >= MIN_HEAP_SIZE) {
     long region = 0;
     for (long i = 0; i < g_nFree; i++) region = std::max(region, g_free[i].size);
-    void *p = malloc(region - (MIN_HEAP_SIZE - 256) - 2 * kHeader);
+    void *p = take(region - (MIN_HEAP_SIZE - 256) - 2 * kHeader);
     if (!p) break;
     g_stall.push_back(p);
   }
@@ -931,7 +957,11 @@ static void scenarioNearFloor() {
                        {"purges", g_guardPurges}});
 }
 
-// Given back in a 45,580-byte squeeze, the segment changes effect (without a transition) in the tick after a refused
+static void untilShown() {  // loop passes up to the next frame service() shows
+  const unsigned shown = strip.shows;
+  for (const unsigned long t0 = g_ms; strip.shows == shown && g_ms - t0 < 1000;) tick();
+}
+// Given back in a 45,580-byte squeeze, the segment changes effect (without a transition) in the frame after a refused
 // load, which ends the image; the squeeze ends and the GIF look comes back at once, inside that load's 200 ms.
 static void scenarioEndWaiting() {
   applyLook(kSquid, -1, 0);
@@ -939,15 +969,15 @@ static void scenarioEndWaiting() {
   squeezeBy(45580);
   run(2000);
   const long liveWaiting = g_gifLive, p0 = g_probes;
-  for (int i = 0; i < 400 && g_probes == p0; i++) tick();
+  for (const unsigned long t0 = g_ms; g_probes == p0 && g_ms - t0 < 10000;) tick();
   const long refused = g_probes != p0 && g_gifLive == 0;
   applyLook(kPs6, 0, -1);
-  tick();
+  untilShown();
   for (void *p : g_stall) free(p);
   g_stall.clear(); g_stallBytes = 0;
   const long a0 = g_gifAllocs;
   applyLook(kSquid, -1, 0);
-  tick();
+  untilShown();
   const long allocsFirst = g_gifAllocs - a0;
   const unsigned frames = framesIn(5000);
   report("endwaiting", {{"decoder_live_waiting", liveWaiting}, {"refused_load", refused},
@@ -981,11 +1011,10 @@ static void scenarioPsram() {
   unsqueeze();
 }
 
-// On the lamp WLED::loop() runs several passes per frame, here one every 2 ms between the Exoys' 25 ms frames (fps 40).
-// The GIF is given back in a 45,580-byte squeeze, refused loads follow every 200 ms, then the squeeze ends at once: the
-// next retry loads it, unless the loop's floor check, sharing the 200 ms clock, keeps moving that retry.
+// On the lamp WLED::loop() runs several passes per frame (run as retry@2: one every 2 ms between the Exoys' 25 ms frames,
+// fps 40). The GIF is given back in a 45,580-byte squeeze, refused loads follow every 200 ms, then the squeeze ends at
+// once: the next retry loads it, unless the loop's floor check, sharing the 200 ms clock, keeps moving that retry.
 static void scenarioRetry() {
-  g_pass = 2;
   applyLook(kSquid, -1, 0);
   run(10000);
   squeezeBy(45580);
@@ -1014,7 +1043,9 @@ int main(int argc, char **argv) {
   load(argv[2], "/presets.json");
   if (argc > 4) load(argv[4], "/tycstation-8x8.gif");
   g_stall.reserve(1024);  // harness storage stays out of the traced lamp heap
-  const std::string sc = argv[3];
+  std::string sc = argv[3];  // <scenario>[@<ms per loop pass>]
+  const unsigned long pass = sc.find('@') == std::string::npos ? 0 : atol(sc.c_str() + sc.find('@') + 1);
+  if (pass) sc.resize(sc.find('@'));
   g_json << "{\n  \"scenario\":\"" << sc << "\",\n  \"sizeof_AnimatedGIF_host\":" << sizeof(AnimatedGIF)
          << ",\n  \"phases\":[\n";
   g_trace = true;
@@ -1022,6 +1053,7 @@ int main(int argc, char **argv) {
   g_base = g_live[0];
   modelAttach();
   phase("reference_ps7", 0);
+  if (pass) g_pass = pass;
   if (sc == "cycle") {
     scenarioCycle(6, true);
     g_json << "\n  ]";

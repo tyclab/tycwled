@@ -128,20 +128,22 @@ class ConfiguredSource(unittest.TestCase):
         result = heap.variant(self.paths, broken, self.work / "reserve-5k", ("curtain",))["curtain"]["curtain"]
         self.assertEqual(result["low_decoder_allocs"], 0)
 
-    def test_a_block_with_room_for_decoder_and_floor_but_not_the_file_loads_at_most_once(self):
+    def test_one_free_block_swept_across_a_loads_need_loads_at_most_once_where_a_short_reserve_reloads(self):
         for model in heap.MODELS:
             band = heap.variant(self.paths, self.source, self.work / f"band-{model}", ("band",), model)["band"]["band"]
-            self.assertLessEqual(max(band["decoder_allocs"], band["file_opens"]), 1, model)
-            broken = heap.planted(self.source, "probe-no-file-reserve")
-            band = heap.variant(self.paths, broken, self.work / f"no-reserve-{model}", ("band",), model)["band"]["band"]
-            self.assertGreater(band["decoder_allocs"], 10, model)  # given back and loaded again every 200 ms
+            self.assertEqual((band["sizes"], band["reloading"], band["crashed"]), (251, 0, 0), model)
+            self.assertTrue(band["refused"] and band["loaded_once"], band)  # the sweep spans the need
+            broken = heap.planted(self.source, "reserve-1392")  # 256 bytes short: given back and loaded again
+            band = heap.variant(self.paths, broken, self.work / f"reserve-1392-{model}", ("band",), model)["band"]["band"]
+            self.assertGreater(band["reloading"], 0, model)
 
     def test_with_loop_passes_between_frames_a_given_back_gif_loads_at_its_first_retry(self):
-        retry = heap.variant(self.paths, self.source, self.work / "retry", ("retry",))["retry"]["retry"]
-        self.assertTrue(0 <= retry["reload_ms"] <= 250, retry)
-        broken = heap.planted(self.source, "no-draw-stamp")  # the loop's check keeps moving the draw's retry
-        retry = heap.variant(self.paths, broken, self.work / "no-draw-stamp", ("retry",))["retry"]["retry"]
-        self.assertGreater(retry["reload_ms"], 1000, retry)
+        for retry in ("retry@2", "retry@3"):
+            result = heap.variant(self.paths, self.source, self.work / retry, (retry,))[retry]["retry"]
+            self.assertTrue(0 <= result["reload_ms"] <= 250, result)
+            broken = heap.planted(self.source, "no-draw-stamp")  # the loop's check keeps moving the draw's retry
+            result = heap.variant(self.paths, broken, self.work / f"no-stamp{retry}", (retry,))[retry]["retry"]
+            self.assertGreater(result["reload_ms"], 1000, result)
 
     def test_on_psram_the_decoder_loads_short_of_internal_heap_and_is_never_given_back(self):
         verdicts = heap.psram_checks(heap.variant(self.paths, self.source, self.work / "psram", model=heap.PSRAM))

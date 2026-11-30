@@ -5,9 +5,9 @@ around the fixture in fleet/image_heap/ (class Segment and its life cycle, WS281
 WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle six
 times; heap squeezes while the GIF plays (also two in a row, and one to just under the floor), while the lamp is off,
 during live data and with the segment frozen; long-lived blocks arriving while it is off with room; the logged collapse
-of 2026-11-29; a GIF look short of the heap, and one with room for the decoder and the floor but not the file; a new
+of 2026-11-29; a GIF look short of the heap, and one with a single free block swept across what the load needs; a new
 GIF while given back; a nameless segment under the floor; an effect change ending a given-back image; the squeeze
-ending with WLED::loop() passing every 2 ms between frames, as it runs several passes per frame on the lamp; loads into
+ending with WLED::loop() passing every 2 or 3 ms between frames, as it runs several passes per frame on the lamp; loads into
 a second block, into a given-back decoder's block and at the curtain's heap low; another task suspending the strip for
 3 s, and ending the image while the idle check frees it; and segment moves (also under ASan/UBSan). The heap is a
 model of a classic ESP32's internal heap, free regions with coalescing (fleet/image_heap/harness.cpp), run with two
@@ -17,8 +17,8 @@ internal heap just under the floor while it plays and while it is off.
 
 In each classic model the image patches are then reversed on a copy, which must reproduce the collapse (heap guard
 purge, the look left on Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze
-while off and the abort of a failing decoder allocation. Twenty-five faults are planted in the configured
-image_loader.cpp, each of which must fail a check: twenty-two in both classic models, three in the PSRAM model.
+while off and the abort of a failing decoder allocation. Twenty-seven faults are planted in the configured
+image_loader.cpp, each of which must fail a check: twenty-four in both classic models, three in the PSRAM model.
 """
 
 import argparse
@@ -42,7 +42,7 @@ PSRAM = "TLSF with PSRAM"  # an ESP32-S3 whose malloc() puts blocks above 4 kB i
 FLAGS = {**MODELS, PSRAM: ["-DHEAP_TLSF", "-DHEAP_PSRAM"]}
 SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
              "nonamestall", "parkednew", "incident", "twoblocks", "curtain", "suspendlong", "twosqueeze", "raceend",
-             "offband", "band", "nearfloor", "endwaiting", "retry")
+             "offband", "band", "nearfloor", "endwaiting", "retry@2", "retry@3")  # @<ms>: a loop pass, if not a frame
 PSRAM_SCENARIOS = ("psram",)
 
 FX_FCN = [
@@ -108,6 +108,8 @@ FAULTS = {
                           "  gifDecodeFailed = false;\n  activeSeg = nullptr;"),
     "no-draw-stamp": ("  lastImageDraw = millis();\n", ""),
     "idle-no-idle-time": ("millis() - lastImageDraw <= IMAGE_IDLE_MS || ", ""),
+    "reserve-1392": ("+ 128 - imageHeapBlock(0);", "- 128 - imageHeapBlock(0);"),  # 256 bytes short
+    "reserve-1008": ("+ 128 - imageHeapBlock(0);", "- 512 - imageHeapBlock(0);"),  # 640 bytes short
     "floor-at-guard": ("if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage();",
                        "if (imageInternal && getContiguousFreeHeap() < MIN_HEAP_SIZE - 1024) { releaseImage();"),
     # judged in the PSRAM model: without PSRAM each of these runs as the configured source does
@@ -210,7 +212,7 @@ def checks(results, fixed, reference_squid=None):
     """Named verdicts. fixed: the image patches are in the source; reference_squid: the image look's bytes without them."""
     r = {name: results.get(name, {}) for name in SCENARIOS}
     get = lambda scenario, key, default=None: r[scenario].get(  # noqa: E731
-        "stall" if scenario == "stall35" else scenario, {}).get(key, default)
+        "stall" if scenario == "stall35" else scenario.split("@")[0], {}).get(key, default)
     phases = r["cycle"].get("phases", [])
     squid = [p["dram_delta"] for p in phases if p["phase"] == "squid_end"]
     held = [p for p in r["stall"].get("phases", []) if p["phase"] == "stall_held"]
@@ -280,8 +282,9 @@ def checks(results, fixed, reference_squid=None):
                 get("raceend", "raced") == 1 and get("raceend", "double_frees") == 0
                 and get("raceend", "decoder_frees") == 1 and get("raceend", "file_closes") == 1
                 and get("raceend", "decoder_live") == 0,
-            "one free block of 40,800 B, room for the decoder and the floor but not the file: no load, no reload loop":
-                get("band", "decoder_allocs", 2) <= 1 and get("band", "file_opens", 2) <= 1,
+            "one free block of 40,000 to 42,000 B in 8 B steps: refused below the load's need, loaded once above, no reload loop":
+                get("band", "sizes") == 251 and get("band", "reloading", 1) == 0 and get("band", "crashed", 1) == 0
+                and get("band", "refused", 0) > 0 and get("band", "loaded_once", 0) > 0,
             "largest block just under the floor, above the heap guard's line: given back once, no reload while held":
                 MIN_HEAP - 1024 <= get("nearfloor", "largest_under", 0) < MIN_HEAP
                 and get("nearfloor", "decoder_frees") == 1 and get("nearfloor", "decoder_allocs_held") == 0
@@ -291,9 +294,9 @@ def checks(results, fixed, reference_squid=None):
                 get("endwaiting", "decoder_live_waiting") == 0 and get("endwaiting", "refused_load") == 1
                 and get("endwaiting", "decoder_allocs_first_draw") == 1 and get("endwaiting", "frames_after", 0) > 0
                 and get("endwaiting", "mode_after") == FX_IMAGE,
-            "loop passes every 2 ms between frames: a given-back GIF loads at its first retry once room returns":
-                get("retry", "decoder_live_held") == 0 and 0 <= get("retry", "reload_ms", -1) <= 250
-                and get("retry", "frames_after", 0) > 0 and get("retry", "purges") == 0,
+            "loop passes every 2 ms and every 3 ms between frames: a given-back GIF loads at its first retry":
+                all(get(retry, "decoder_live_held") == 0 and 0 <= get(retry, "reload_ms", -1) <= 250
+                    and get(retry, "frames_after", 0) > 0 and get(retry, "purges") == 0 for retry in ("retry@2", "retry@3")),
         })
         if reference_squid is not None:
             decoder = r["cycle"].get("sizeof_AnimatedGIF_host", 0)

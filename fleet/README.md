@@ -86,15 +86,17 @@ largest, and the file's reserve takes 1.7 kB of it (a reserve of 5 kB refused th
 build, in a heap model with fragments under two allocators (ESP-IDF 4.4's TLSF as the lamps run it, and
 best fit): the theme cycle, heap squeezes while playing (also two in a row, and one to just under the
 floor), switched off, live and frozen, long-lived blocks arriving while it is off with room, a GIF step at
-the curtain's heap low, one free block with room for the decoder and the floor but not the file, an effect
-change ending a given-back GIF, a squeeze that ends while `WLED::loop()` passes every 2 ms between frames
-(elsewhere it passes once a frame), another task suspending the strip for 3 s and ending the image while the
-idle check frees it, the logged collapse and the reversed patches (which reproduce the collapse). A third
-model adds a PSRAM pool for an ESP32-S3: a GIF look short of internal heap for the decoder, then the
-internal heap just under the floor while it plays and while it is off. 25 planted faults are each caught
-(22 in both classic models, 3 with PSRAM). The model is one pool: on a lamp `heap_caps_malloc()` tries the
-heap of each internal RAM region in turn and finds a fit only within one, so where a block lands among the
-regions can differ from the model. The Exoy and cube images apply these patches too.
+the curtain's heap low, one free block swept in 8-byte steps across what a load needs (40,000 to 42,000
+bytes), an effect change ending a given-back GIF, a squeeze that ends while `WLED::loop()` passes every 2 or
+3 ms between frames (elsewhere it passes once a frame), another task suspending the strip for 3 s and ending
+the image while the idle check frees it, the logged collapse and the reversed patches (which reproduce the
+collapse). A third model adds a PSRAM pool for an ESP32-S3, with `malloc()`'s two tries and PSRAM first for
+`MALLOC_CAP_DEFAULT`: a GIF look short of internal heap for the decoder, then the internal heap just under
+the floor while it plays and while it is off. 27 planted faults are each caught (24 in both classic models,
+3 with PSRAM), among them file reserves 256 and 640 bytes short. The model is one pool: on a lamp
+`heap_caps_malloc()` tries the heap of each internal RAM region in turn and finds a fit only within one, so
+where a block lands among the regions can differ from the model. The Exoy and cube images apply these
+patches too.
 
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,
