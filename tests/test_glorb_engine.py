@@ -74,6 +74,15 @@ class Configuration(unittest.TestCase):
         self.assertEqual(source.count("gammaCorrectCol"), 1)
         self.assertRegex(source, r"#ifdef WLED_GAMMA_AT_SOURCE\s+return false;\s+#else\s+return gammaCorrectCol;")
 
+    def test_frame_telemetry_is_a_bench_env_the_release_never_builds(self):
+        fleet = (ROOT / "fleet/platformio_override.ini").read_text()
+        env = fleet.split("[env:fleet_glorb_telemetry]", 1)[1].split("\n[", 1)[0]
+        self.assertIn("-D LAMP_FRAME_TELEMETRY", env)
+        self.assertEqual(fleet.count("LAMP_FRAME_TELEMETRY"), 1)
+        self.assertNotIn("LAMP_FRAME_TELEMETRY", INI)
+        release = (ROOT / ".github/workflows/fleet-release.yml").read_text()
+        self.assertNotIn("telemetry", release)
+
     def test_the_microphone_squelch_is_the_factorys(self):
         port = json.loads((ROOT / "glorb/wled16-port/cfg-overrides.json").read_text())
         factory = json.loads((ROOT / "glorb/factory-0.14.4-GLORB.1.3/cfg.json").read_text())

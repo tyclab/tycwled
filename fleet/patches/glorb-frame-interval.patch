@@ -1,8 +1,7 @@
 diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 --- a/wled00/FX_fcn.cpp
 +++ b/wled00/FX_fcn.cpp
-@@ -1325,6 +1325,10 @@ void WS2812FX::service() {
-   now = nowUp + timebase;                               // common time base for all effects
+@@ -1326,4 +1326,8 @@ void WS2812FX::service() {
    if (!timeToShow) return;                              // too early for service
    if (_suspend || elapsed <= MIN_FRAME_DELAY) return;   // keep wifi alive - no matter if triggered or unlimited
 +  #ifdef WLED_FRAME_AFTER_FRAMETIME
@@ -11,4 +10,3 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 +  #endif
  
    _isServicing = true;
-   bool doShow = _triggered;    // true if ≥1 active segment was processed (and strip was not suspended mid-loop), or trigger received → triggers show()

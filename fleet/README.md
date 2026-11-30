@@ -52,6 +52,9 @@ did), and every call in one frame reads that frame's time. The Exoy and cube ima
 
 The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
 (`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
+[`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
+(render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
+serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
 
 - `fleet_esp32` is the stock `ESP32` release env (`esp32dev` with
   `audioreactive`) with the same release name. The Couch strip and the Moon

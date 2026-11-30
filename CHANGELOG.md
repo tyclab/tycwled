@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   an older image that gamma halves the light. None of this is measured on a lamp yet.
 - `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
   with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
+- `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench
+  comparisons (`fleet/patches/telemetry-frames.patch`); no release builds it.
 - `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and
   the Exoy and cube images: WLED sync and a JSON `tb` now move stock effects such as Colorwaves, and
   without sync their phase restarts when the lamp is switched on from off.
