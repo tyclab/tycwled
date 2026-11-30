@@ -32,10 +32,14 @@ def new_side(patch):
     return ["\n".join(hunk) + "\n" for hunk in hunks]
 
 
-def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200):
-    return {"guard": {"purges": purges}, "stall": {
+def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, files_open=0):
+    return {"guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
         "mode_after": mode, "decoder_frees_stalled": frees, "decoder_allocs_stalled": allocs_stalled,
         "decoder_allocs_after": allocs_after, "frames_changed_10s_after": frames}}
+
+
+PURGE = "45,580 B squeeze: no heap guard purge, the segment keeps the Image effect"
+RELEASE = "45,580 B squeeze: decoder and file given back once, reloaded once after, frames run again"
 
 
 class Patches(unittest.TestCase):
@@ -44,11 +48,14 @@ class Patches(unittest.TestCase):
         for fault, (old, _) in heap.FAULTS.items():
             self.assertEqual(sum(hunk.count(old) for hunk in hunks), 1, fault)
 
-    def test_the_image_patches_touch_only_the_image_loader_and_no_other_patch_does(self):
+    def test_only_the_image_patches_touch_the_image_loader_and_wled_loop_calls_the_idle_release(self):
         for patch in sorted((ROOT / "fleet" / "patches").glob("*.patch")):
             files = {line[6:] for line in patch.read_text().splitlines() if line.startswith("+++ b/")}
-            if patch in heap.PATCHES:
-                self.assertEqual(files, {"wled00/image_loader.cpp"}, patch.name)
+            if patch.name == "image-heap-floor.patch":
+                self.assertEqual(files, {"wled00/image_loader.cpp", "wled00/wled.cpp", "wled00/fcn_declare.h"})
+                self.assertIn("+  releaseIdleImage();", patch.read_text())
+            elif patch.name == "image-file-buffer.patch":
+                self.assertEqual(files, {"wled00/image_loader.cpp"})
             else:
                 self.assertNotIn("wled00/image_loader.cpp", files, patch.name)
 
@@ -60,18 +67,17 @@ class Patches(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
-    def test_a_purge_a_lost_effect_or_a_reload_while_short_fails_the_patched_source(self):
-        for results in (stall(1, heap.FX_IMAGE), stall(0, 0), stall(0, heap.FX_IMAGE, allocs_stalled=34)):
+    def test_a_purge_a_lost_effect_a_reload_while_short_or_an_open_file_fails_the_patched_source(self):
+        for results in (stall(1, heap.FX_IMAGE), stall(0, 0), stall(0, heap.FX_IMAGE, allocs_stalled=34),
+                        stall(0, heap.FX_IMAGE, files_open=1)):
             verdicts = heap.checks({"stall": results}, fixed=True)
-            self.assertFalse(verdicts["45,580 B squeeze: no heap guard purge, the segment keeps the Image effect"]
-                             and verdicts["45,580 B squeeze: decoder given back once, reloaded once after, frames run again"])
-        self.assertTrue(heap.checks({"stall": stall(0, heap.FX_IMAGE)}, fixed=True)[
-            "45,580 B squeeze: decoder given back once, reloaded once after, frames run again"])
+            self.assertFalse(verdicts[PURGE] and verdicts[RELEASE])
+        self.assertTrue(heap.checks({"stall": stall(0, heap.FX_IMAGE)}, fixed=True)[RELEASE])
 
     def test_an_abort_fails_the_patched_source_and_marks_the_unpatched_one(self):
         aborted = {"lowload": {"rc": -6}}
-        self.assertFalse(heap.checks(aborted, fixed=True)["new GIF look short of the decoder: waits, then loads"])
-        self.assertTrue(heap.checks(aborted, fixed=False)["new GIF look short of the decoder: the failing new aborts"])
+        self.assertFalse(heap.checks(aborted, fixed=True)["GIF look short of the heap: waits without opening the file, then loads"])
+        self.assertTrue(heap.checks(aborted, fixed=False)["GIF look short of the decoder: the failing new aborts"])
 
 
 @unittest.skipUnless(DATABASE.exists() and shutil.which("c++"), "needs a built fleet_esp32 compile database and c++")
@@ -93,6 +99,14 @@ class ConfiguredSource(unittest.TestCase):
         result = heap.variant(self.paths, broken, self.work / "no-release", ("stall",))["stall"]
         self.assertEqual(result["guard"]["purges"], 1)
         self.assertEqual(result["stall"]["mode_after"], 0)
+
+    def test_switched_off_the_decoder_goes_and_a_squeeze_in_the_dark_purges_nothing(self):
+        result = heap.variant(self.paths, self.source, self.work / "configured-off", ("offstall",))["offstall"]["offstall"]
+        self.assertEqual((result["decoder_live_off"], result["purges_while_off"], result["mode_after_on"]),
+                         (0, 0, heap.FX_IMAGE))
+        broken = heap.planted(self.source, "no-idle-release")
+        result = heap.variant(self.paths, broken, self.work / "no-idle-release", ("offstall",))["offstall"]["offstall"]
+        self.assertEqual((result["decoder_live_off"], result["purges_while_off"]), (1, 1))
 
 
 if __name__ == "__main__":

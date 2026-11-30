@@ -1,78 +1,118 @@
+diff --git a/wled00/fcn_declare.h b/wled00/fcn_declare.h
+index 6201a19..dcc3c69 100644
+--- a/wled00/fcn_declare.h
++++ b/wled00/fcn_declare.h
+@@ -143,6 +143,7 @@ int fileReadBlockCallback(void * buffer, int numberOfBytes);
+ int fileSizeCallback(void);
+ byte renderImageToSegment(Segment &seg);
+ void endImagePlayback(Segment* seg);
++void releaseIdleImage();
+ #endif
+ 
+ //improv.cpp
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..69a7372 100644
+index d74afc6..cbc5a22 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
-@@ -15,6 +15,22 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
+@@ -15,6 +15,43 @@ static GifDecoder<320,320,12,true> decoder;  // this creates the basic object; p
  static bool gifDecodeFailed = false;
  static unsigned long lastFrameDisplayTime = 0, currentFrameDelay = 0;
  
 +// Heap floor (tycwled fleet/patches/image-heap-floor.patch). The decoder (sizeof(AnimatedGIF), 23,988 bytes on the
-+// ESP32) and the open file (about 4.8 kB with its buffers) come from new and LittleFS, outside WLED's allocation
-+// policy, which keeps MIN_HEAP_SIZE of contiguous heap free (util.cpp validateFreeHeap()). While an image plays and the
-+// largest free block falls below MIN_HEAP_SIZE, the image gives both back and its segment keeps the last frame; the same
-+// image loads again, from the first frame, once it fits with MIN_HEAP_SIZE to spare (a new image is tried at once).
-+// Without this, WLED's heap guard (wled.cpp) switches every segment to Solid after three 5 s checks below the floor, and
-+// a GIF look with black colours stays dark until the next command. A load also waits while the decoder does not fit:
-+// Arduino-ESP32 compiles C++ with -fno-exceptions, so a failing new aborts and restarts the lamp.
++// ESP32) and the open file (up to about 4.8 kB) come from new and LittleFS, outside WLED's allocation policy, which
++// keeps MIN_HEAP_SIZE of contiguous heap free (util.cpp validateFreeHeap()); WLED's heap guard (wled.cpp) switches
++// every segment to Solid after three 5 s checks below it. So an image loads only where it leaves MIN_HEAP_SIZE free
++// (imageFits()), gives both back when a draw finds the largest free block under MIN_HEAP_SIZE, and gives both back when
++// no draw has asked for it for IMAGE_IDLE_MS (lamp off, live data, frozen segment: releaseIdleImage() from
++// WLED::loop()). A given back image loads again, from its first frame, on a draw that finds room (tried every
++// IMAGE_HEAP_CHECK_MS); until then its segment keeps its pixels. Arduino-ESP32 compiles C++ with -fno-exceptions: a new
++// that fails would abort and restart the lamp.
 +#ifndef IMAGE_HEAP_CHECK_MS
 +#define IMAGE_HEAP_CHECK_MS 200
 +#endif
-+static constexpr size_t IMAGE_HEAP_NEED = sizeof(AnimatedGIF) + 6*1024; // the decoder plus the file's handles and buffers
-+static bool imageParked = false;       // decoder and file given back for the heap floor
-+static bool imageWaiting = false;      // the last load found no block for the decoder
-+static unsigned long lastHeapCheck = 0;
++#ifndef IMAGE_IDLE_MS
++#define IMAGE_IDLE_MS 2000
++#endif
++static constexpr size_t IMAGE_FILE_RESERVE = 5*1024; // the open file's buffers and handles, 4 kB stdio buffer included
++static bool imageWaiting = false;      // not loaded for want of heap: retried every IMAGE_HEAP_CHECK_MS
++static unsigned long lastHeapCheck = 0, lastImageDraw = 0;
++
++// Probe the load's blocks in the order it takes them, from the heap getContiguousFreeHeap() reads; heap_caps_malloc()
++// fails softly where new aborts, and unlike malloc() the compiler cannot drop an allocation that is only freed.
++static bool imageFits() {
++  constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
++  void *fileBlocks = heap_caps_malloc(IMAGE_FILE_RESERVE, caps);
++  void *decoderBlock = fileBlocks ? heap_caps_malloc(sizeof(AnimatedGIF), caps) : nullptr;
++  const bool fits = decoderBlock && getContiguousFreeHeap() >= MIN_HEAP_SIZE;
++  heap_caps_free(decoderBlock);
++  heap_caps_free(fileBlocks);
++  return fits;
++}
++
++static void releaseImage() {
++  if (file) file.close();
++  decoder.dealloc();
++  strcpy(lastFilename, "/");  // the next draw that finds room loads it again, from the first frame
++}
 +
  bool fileSeekCallback(unsigned long position) {
    return file.seek(position);
  }
-@@ -126,6 +142,26 @@ byte renderImageToSegment(Segment &seg) {
+@@ -113,6 +150,11 @@ void drawPixelCallback2D(int16_t x, int16_t y, uint8_t red, uint8_t green, uint8
+ 
+ // renders an image (.gif only; .bmp and .fseq to be added soon) from FS to a segment
+ byte renderImageToSegment(Segment &seg) {
++  lastImageDraw = millis();
++  if (activeSeg == &seg && !imageWaiting && millis() - lastHeapCheck >= IMAGE_HEAP_CHECK_MS) { // heap floor, see above
++    lastHeapCheck = millis();
++    if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }
++  }
+   if (!seg.name) return IMAGE_ERROR_NO_NAME;
+   // disable during effect transition, causes flickering, multiple allocations and depending on image, part of old FX remaining
+   //if (seg.mode != seg.currentMode()) return IMAGE_ERROR_WAITING;
+@@ -125,8 +167,12 @@ byte renderImageToSegment(Segment &seg) {
+   }
  
    activeSeg = &seg;
++  if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return IMAGE_ERROR_WAITING; // keeps its pixels
  
-+  // heap floor, see above
-+  const bool newImage = strncmp(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN) != 0;
-+  if (imageParked && newImage) imageParked = false;                // a new image is asked for: try it
-+  if (!imageParked && !newImage && millis() - lastHeapCheck >= IMAGE_HEAP_CHECK_MS) {
-+    lastHeapCheck = millis();
-+    if (getContiguousFreeHeap() < MIN_HEAP_SIZE) {                 // playing below the floor: give it back
-+      if (file) file.close();
-+      decoder.dealloc();
-+      imageParked = true;
-+    }
-+  }
-+  if (imageParked) {
-+    if (millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return IMAGE_ERROR_WAITING;
-+    lastHeapCheck = millis();
-+    if (getContiguousFreeHeap() < MIN_HEAP_SIZE + IMAGE_HEAP_NEED) return IMAGE_ERROR_WAITING; // keeps the last frame
-+    imageParked = false;
-+    strcpy(lastFilename, "/");                                     // load again, from the first frame
-+  }
-+  if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return IMAGE_ERROR_WAITING;
-+
    if (strncmp(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN) != 0) { // segment name changed, load new image
++    releaseImage();                                                // heap floor: the previous image goes first
++    if (!imageFits()) { imageWaiting = true; lastHeapCheck = millis(); return IMAGE_ERROR_WAITING; }
++    imageWaiting = false;
      strcpy(lastFilename, "/");  // filename always starts with '/'
      strncpy(lastFilename +1, seg.name, WLED_MAX_SEGNAME_LEN);
-@@ -152,6 +188,15 @@ byte renderImageToSegment(Segment &seg) {
-     decoder.setFileReadCallback(fileReadCallback);
-     decoder.setFileReadBlockCallback(fileReadBlockCallback);
-     decoder.setFileSizeCallback(fileSizeCallback);
-+    decoder.dealloc();                                             // heap floor: the previous decoder goes first
-+    if (getContiguousFreeHeap() < sizeof(AnimatedGIF) + 64) {      // new would fail, and abort: wait for the heap
-+      file.close();
-+      strcpy(lastFilename, "/");
-+      imageWaiting = true;
-+      lastHeapCheck = millis();
-+      return IMAGE_ERROR_WAITING;
-+    }
-+    imageWaiting = false;
- #if __cpp_exceptions // use exception handler if we can (some targets don't support exceptions)
-     try {
- #endif
-@@ -232,6 +277,7 @@ void endImagePlayback(Segment *seg) {
+     lastFilename[WLED_MAX_SEGNAME_LEN+1] ='\0';     // ensure proper string termination when segment name was truncated
+@@ -226,12 +272,18 @@ byte renderImageToSegment(Segment &seg) {
+   return IMAGE_ERROR_NONE;
+ }
+ 
++// heap floor: an image that no draw asked for in IMAGE_IDLE_MS holds no heap (called from WLED::loop())
++void releaseIdleImage() {
++  if (activeSeg && millis() - lastImageDraw > IMAGE_IDLE_MS) endImagePlayback(activeSeg);
++}
++
+ void endImagePlayback(Segment *seg) {
+   DEBUG_PRINTLN(F("Image playback end called"));
+   if (!activeSeg || activeSeg != seg) return;
    if (file) file.close();
    decoder.dealloc();
    gifDecodeFailed = false;
-+  imageParked = imageWaiting = false;
++  imageWaiting = false;
    activeSeg = nullptr;
    strcpy(lastFilename, "/");  // reset filename
    gifWidth = gifHeight = 0;   // reset dimensions
+diff --git a/wled00/wled.cpp b/wled00/wled.cpp
+index 308c939..23746ee 100644
+--- a/wled00/wled.cpp
++++ b/wled00/wled.cpp
+@@ -134,6 +134,9 @@ void WLED::loop()
+       delay(1); //required to make sure ESP enters modem sleep (see #1184)
+     #endif
+   }
++  #ifdef WLED_ENABLE_GIF
++  releaseIdleImage(); // off, live data or frozen: an image no draw asks for gives its heap back (image_loader.cpp)
++  #endif
+   #ifdef WLED_DEBUG
+   stripMillis = millis() - stripMillis;
+   avgStripMillis += stripMillis;

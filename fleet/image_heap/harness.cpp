@@ -20,15 +20,19 @@
 #include <fstream>
 #include <map>
 #include <string>
+#include <initializer_list>
+#include <utility>
 
 // ----------------------------------------------------------------------------------------------------------- tracing
 #ifndef HARNESS_TRACE
 #define HARNESS_TRACE 1
 #endif
 static bool g_trace = false;
-static bool g_enforceOom = false;  // lowload: an 8-bit-heap request larger than the model's largest block fails
-static long modelLargest();
+static bool g_model = false;  // from the reference state on, 8-bit-heap requests are placed in the heap model below
+static long modelAlloc(size_t n, long *size);
+static void modelRelease(long at, long size);
 static int g_kind = 0;  // 0: 8-bit heap (DRAM), 1: 32-bit-only region
+static bool g_probe = false;  // heap_caps_malloc(): imageFits()' probes, not decoders
 static long g_live[2] = {0, 0}, g_peak[2] = {0, 0}, g_count[2] = {0, 0};
 static long g_gifLive = 0, g_gifAllocs = 0, g_gifFrees = 0;  // blocks of exactly sizeof(AnimatedGIF)
 
@@ -38,53 +42,104 @@ extern "C" void __libc_free(void *);
 extern "C" void *__libc_calloc(size_t, size_t);
 extern "C" void *__libc_realloc(void *, size_t);
 namespace {
-struct Rec { void *p; size_t n; int kind; };
+struct Rec { void *p; size_t n; int kind; long at, size; bool probe; };
 constexpr size_t kSlots = 1u << 16;
 Rec g_tab[kSlots];
 void *const kTomb = reinterpret_cast<void *>(1);
 size_t slot(void *p) { return (reinterpret_cast<uintptr_t>(p) >> 4) * 2654435761u & (kSlots - 1); }
-void track(void *p, size_t n) {
+void track(void *p, size_t n, long at, long size) {
   size_t i = slot(p);
   while (g_tab[i].p && g_tab[i].p != kTomb) i = (i + 1) & (kSlots - 1);
-  g_tab[i] = {p, n, g_kind};
+  g_tab[i] = {p, n, g_kind, at, size, g_probe};
   g_live[g_kind] += n; g_count[g_kind]++;
   if (g_live[g_kind] > g_peak[g_kind]) g_peak[g_kind] = g_live[g_kind];
-  if (n == sizeof(AnimatedGIF)) { g_gifLive++; g_gifAllocs++; }
+  if (n == sizeof(AnimatedGIF) && !g_probe) { g_gifLive++; g_gifAllocs++; }
 }
 void untrack(void *p) {
   size_t i = slot(p);
   for (size_t k = 0; k < kSlots && g_tab[i].p; k++, i = (i + 1) & (kSlots - 1)) {
     if (g_tab[i].p == p) {
       g_live[g_tab[i].kind] -= g_tab[i].n; g_count[g_tab[i].kind]--;
-      if (g_tab[i].n == sizeof(AnimatedGIF)) { g_gifLive--; g_gifFrees++; }
+      if (g_tab[i].n == sizeof(AnimatedGIF) && !g_tab[i].probe) { g_gifLive--; g_gifFrees++; }
+      if (g_tab[i].at >= 0) modelRelease(g_tab[i].at, g_tab[i].size);
       g_tab[i].p = kTomb;
       return;
     }
   }
 }
 }  // namespace
-extern "C" void *malloc(size_t n) {
-  if (g_trace && g_enforceOom && g_kind == 0 && (long)n > modelLargest()) return nullptr;
-  void *p = __libc_malloc(n);
-  if (p && g_trace) track(p, n);
+// A request the model cannot place fails, as on the lamp: malloc() returns null and new aborts.
+static void *place(void *p, size_t n) {
+  long at = -1, size = 0;
+  if (p && g_trace && g_model && g_kind == 0 && (at = modelAlloc(n, &size)) < 0) { __libc_free(p); return nullptr; }
+  if (p && g_trace) track(p, n, at, size);
   return p;
 }
+extern "C" void *malloc(size_t n) { return place(__libc_malloc(n), n); }
 extern "C" void free(void *p) { if (p && g_trace) untrack(p); __libc_free(p); }
-extern "C" void *calloc(size_t a, size_t b) { void *p = __libc_calloc(a, b); if (p && g_trace) track(p, a * b); return p; }
+extern "C" void *calloc(size_t a, size_t b) { return place(__libc_calloc(a, b), a * b); }
 extern "C" void *realloc(void *p, size_t n) {
   if (p && g_trace) untrack(p);
-  void *q = __libc_realloc(p, n);
-  if (q && g_trace) track(q, n);
-  return q;
+  return place(__libc_realloc(p, n), n);
 }
 #endif
 
 // --------------------------------------------------------------------------------------------------------- heap model
-constexpr long kDeviceFreeNoImage = 82536, kDeviceLargestNoImage = 69620;
+// The 8-bit heap as address-ordered free regions with best fit, 8-byte block headers, 4-byte alignment and coalescing
+// on free. It starts in the state TycDodecaLinks reported in a look without an image (status 2026-11-29 19:16:08 UTC,
+// heap=82536 blk=69620): one region of 69,620 usable bytes and fragments of 12,908 bytes in all, among them one that
+// takes the 4 kB file buffer (with the GIF loaded the lamp read heap=52852 blk=45044). The fragment sizes are a model,
+// not a measurement; free and largest are independent, so the collapse's heap=7272 blk=1460 can be reached.
+constexpr long kHeader = 8, kRegions = 4096;
+constexpr long kStart[] = {69620 + kHeader, 4608, 1400, 1300, 1200, 1100, 1000, 900, 800, 600};
+struct Region { long at, size; };
+static Region g_free[kRegions];
+static long g_nFree = 0;
 static long g_base = 0;  // traced 8-bit-heap bytes in the reference state (look without an image)
 static long g_minLargest = 1L << 30, g_minFree = 1L << 30;
-static long modelLargest() { long v = kDeviceLargestNoImage - (g_live[0] - g_base); return v > 0 ? v : 0; }
-static long modelFree() { long v = kDeviceFreeNoImage - (g_live[0] - g_base); return v > 0 ? v : 0; }
+static void modelAttach() {
+  long at = 0;
+  for (long s : kStart) { g_free[g_nFree++] = {at, s}; at += s + 64; }  // 64-byte blocks in use between them
+  g_model = true;
+}
+static long modelAlloc(size_t n, long *size) {
+  const long need = ((long)n + kHeader + 3) & ~3L;
+  long best = -1;
+  for (long i = 0; i < g_nFree; i++)
+    if (g_free[i].size >= need && (best < 0 || g_free[i].size < g_free[best].size)) best = i;
+  if (best < 0) return -1;
+  const long at = g_free[best].at;
+  g_free[best].at += need; g_free[best].size -= need;
+  if (!g_free[best].size) { memmove(&g_free[best], &g_free[best + 1], (g_nFree - best - 1) * sizeof(Region)); g_nFree--; }
+  *size = need;
+  return at;
+}
+static void modelRelease(long at, long size) {
+  long i = 0;
+  while (i < g_nFree && g_free[i].at < at) i++;
+  memmove(&g_free[i + 1], &g_free[i], (g_nFree - i) * sizeof(Region));
+  g_free[i] = {at, size}; g_nFree++;
+  if (i + 1 < g_nFree && g_free[i].at + g_free[i].size == g_free[i + 1].at) {
+    g_free[i].size += g_free[i + 1].size;
+    memmove(&g_free[i + 1], &g_free[i + 2], (g_nFree - i - 2) * sizeof(Region)); g_nFree--;
+  }
+  if (i > 0 && g_free[i - 1].at + g_free[i - 1].size == g_free[i].at) {
+    g_free[i - 1].size += g_free[i].size;
+    memmove(&g_free[i], &g_free[i + 1], (g_nFree - i - 1) * sizeof(Region)); g_nFree--;
+  }
+}
+static long modelLargest() {  // before the model is attached: the reference state's reading
+  if (!g_model) return kStart[0] - kHeader;
+  long m = 0;
+  for (long i = 0; i < g_nFree; i++) m = std::max(m, g_free[i].size - kHeader);
+  return m;
+}
+static long modelFree() {
+  if (!g_model) return 82536;
+  long s = 0;
+  for (long i = 0; i < g_nFree; i++) s += g_free[i].size;
+  return s;
+}
 size_t getContiguousFreeHeap() { return (size_t)modelLargest(); }
 size_t getFreeHeapSize() { return (size_t)modelFree(); }
 
@@ -101,6 +156,13 @@ void *allocate_buffer(size_t size, uint32_t type) {
   return b;
 }
 void p_free(void *p) { free(p); }
+void *heap_caps_malloc(size_t size, uint32_t) {  // the 8-bit heap is the model's
+  g_probe = true;
+  void *p = malloc(size);
+  g_probe = false;
+  return p;
+}
+void heap_caps_free(void *p) { free(p); }
 void d_free(void *p) { free(p); }
 
 // ------------------------------------------------------------------------------------------------------ plain globals
@@ -190,10 +252,10 @@ struct FileModel {
   bool open = false;
 };
 static_assert(sizeof(FileModel) <= kVfsObj, "model object must fit the device object it stands for");
-static long g_fileOpens = 0, g_fileCloses = 0;
+static long g_fileOpens = 0, g_fileCloses = 0, g_filesOpen = 0;
 static void release(FileModel *m) {
   if (!m || --m->refs) return;
-  if (m->open) { free(m->stdioBuf); free(m->lfsCache); free(m->lfsPath); free(m->lfsFile); m->open = false; g_fileCloses++; }
+  if (m->open) { free(m->stdioBuf); free(m->lfsCache); free(m->lfsPath); free(m->lfsFile); m->open = false; g_fileCloses++; g_filesOpen--; }
   free(m->path);
   m->~FileModel();
   free(m);
@@ -235,7 +297,7 @@ File FSModel::open(const char *path, const char *) {
   m->stdioBuf = malloc(kStdio);
   m->open = true;
   free(temp);
-  g_fileOpens++;
+  g_fileOpens++; g_filesOpen++;
   return File(m);
 }
 FSModel WLED_FS;
@@ -245,6 +307,7 @@ static bool g_on = true;
 static unsigned long g_fadeUntil = 0;
 static std::vector<void *> g_stall;
 static long g_stallBytes = 0;
+static void squeezeTo(long largest);
 
 static uint32_t pixelHash() {
   if (strip._segments.empty()) return 0;
@@ -254,9 +317,12 @@ static uint32_t pixelHash() {
   return h;
 }
 
-static void tick() {  // one 25 ms pass of WLED::loop(): strip.service() unless off (offMode), then the heap guard
+void releaseIdleImage() __attribute__((weak));  // image-heap-floor.patch, called by WLED::loop()
+static bool g_realtime = false;                 // live data without override: WLED::loop() runs no service()
+static void tick() {  // one 25 ms pass of WLED::loop(): service() unless off or live, the idle release, the heap guard
   g_ms += 25;
-  if (g_on || g_ms < g_fadeUntil) strip.service();
+  if ((g_on || g_ms < g_fadeUntil) && !g_realtime) strip.service();
+  if (releaseIdleImage) releaseIdleImage();
   heapGuard();
   g_minLargest = std::min(g_minLargest, modelLargest());
   g_minFree = std::min(g_minFree, modelFree());
@@ -325,6 +391,13 @@ static FixedBuf g_buf;
 static std::ostream g_json(&g_buf);
 static bool g_firstPhase = true;
 static void phase(const char *name, int cycle) {
+#if HARNESS_TRACE
+  if (getenv("HARNESS_DUMP")) {  // the live 8-bit-heap blocks, for a look at what a phase holds
+    fprintf(stderr, "%s:", name);
+    for (size_t i = 0; i < kSlots; i++) if (g_tab[i].p && g_tab[i].p != kTomb && !g_tab[i].kind) fprintf(stderr, " %zu", g_tab[i].n);
+    fprintf(stderr, "\n");
+  }
+#endif
   const Segment *s = strip._segments.empty() ? nullptr : &strip._segments[0];
   g_json << (g_firstPhase ? "" : ",\n") << "    {\"phase\":\"" << name << "\",\"cycle\":" << cycle
          << ",\"t_s\":" << g_ms / 1000 << ",\"dram_delta\":" << (g_live[0] - g_base) << ",\"dram_blocks\":" << g_count[0]
@@ -332,7 +405,7 @@ static void phase(const char *name, int cycle) {
          << ",\"model_free\":" << modelFree() << ",\"model_largest\":" << modelLargest()
          << ",\"mode\":" << (s ? (int)s->mode : -1) << ",\"segments\":" << strip._segments.size()
          << ",\"in_transition\":" << (s && s->isInTransition() ? 1 : 0) << ",\"pixel_hash\":" << pixelHash()
-         << ",\"error\":" << (int)errorFlag << "}";
+         << ",\"files_open\":" << g_filesOpen << ",\"error\":" << (int)errorFlag << "}";
   g_firstPhase = false;
 }
 
@@ -429,27 +502,20 @@ static MoveReport scenarioMoves() {
 }
 
 // A new image look arrives while something else holds the heap: the model's largest block is 20,000 bytes when HA's
-// Squid body lands (the decoder alone is 23,988 bytes on the ESP32). Requests that do not fit fail (g_enforceOom); the
+// Squid body lands (the decoder alone is 23,988 bytes on the ESP32). Requests that do not fit fail (heap model); the
 // image code is built with -fno-exceptions as on the lamp, so a failing new ends the process (SIGABRT), as it restarts
 // the controller.
-struct LowloadReport { long allocsWhileLow = 0, allocsAfter = 0; unsigned framesAfter = 0; int modeAfter = -1; };
+struct LowloadReport { long allocsWhileLow = 0, opensWhileLow = 0, allocsAfter = 0; unsigned framesAfter = 0; int modeAfter = -1; };
 static LowloadReport scenarioLowload() {
   LowloadReport r;
-  g_enforceOom = true;
-  long stall = 0;
-  while (stall < kDeviceLargestNoImage - 20000) {
-    long n = std::min(1460L, kDeviceLargestNoImage - 20000 - stall);
-    void *p = malloc(n);
-    if (!p) break;
-    g_stall.push_back(p); stall += n;
-    run(100);
-  }
+  squeezeTo(20000);
   phase("low_before_squid", 0);
-  const long a0 = g_gifAllocs;
+  const long a0 = g_gifAllocs, opens0 = g_fileOpens;
   applyLook(kSquid, -1, 0);
   run(5000);
   phase("squid_while_low", 0);
   r.allocsWhileLow = g_gifAllocs - a0;
+  r.opensWhileLow = g_fileOpens - opens0;
   for (void *p : g_stall) { free(p); run(62); }
   g_stall.clear();
   run(3000);
@@ -458,26 +524,160 @@ static LowloadReport scenarioLowload() {
   for (int i = 0; i < 400; i++) { tick(); uint32_t k = pixelHash(); if (k != h) { r.framesAfter++; h = k; } }
   r.modeAfter = strip._segments[0].mode;
   phase("after_low", 0);
-  g_enforceOom = false;
   return r;
 }
 
-// One GIF replaces another while the heap is tight but above the floor: 20,000 bytes left in the largest block
-// beside the playing GIF. The old decoder's block is what the new one fits; requests that do not fit fail.
+// Squeezes in 1,460-byte blocks (one TCP segment each), one every `every` ms; a block the model cannot place is not taken.
+static void squeezeBy(long bytes, unsigned every = 320) {
+  for (long done = 0; done < bytes;) {
+    long n = std::min(1460L, bytes - done);
+    void *p = malloc(n);
+    if (!p) break;
+    g_stall.push_back(p); done += n; g_stallBytes += n;
+    run(every);
+  }
+}
+static void squeezeTo(long largest) {
+  while (modelLargest() > largest) { void *p = malloc(1460); if (!p) break; g_stall.push_back(p); g_stallBytes += 1460; run(100); }
+}
+static void unsqueeze() { for (void *p : g_stall) { free(p); run(62); } g_stall.clear(); g_stallBytes = 0; }
+static unsigned framesIn(unsigned ms) {
+  unsigned n = 0;
+  uint32_t h = pixelHash();
+  for (unsigned t = 0; t < ms; t += 25) { tick(); uint32_t k = pixelHash(); if (k != h) { n++; h = k; } }
+  return n;
+}
+static void report(const char *name, std::initializer_list<std::pair<const char *, long>> values) {
+  g_json << "\n  ],\n  \"" << name << "\":{";
+  bool first = true;
+  for (auto &v : values) { g_json << (first ? "" : ",") << "\"" << v.first << "\":" << v.second; first = false; }
+  g_json << "}";
+}
+// The lamp is switched off with the GIF look; a 45,580-byte squeeze arrives while it is dark; then {"on": true} alone.
+static void scenarioOffStall() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  turnOff();
+  run(10000); phase("off", 0);
+  const long liveOff = g_gifLive, openOff = g_filesOpen;
+  squeezeBy(45580);
+  run(20000); phase("off_squeezed", 0);
+  const long purges = g_guardPurges;
+  unsqueeze();
+  run(5000);
+  g_on = true;
+  strip.setTransitionMode(true);
+  run(2000);
+  const unsigned frames = framesIn(10000);
+  phase("on_again", 0);
+  report("offstall", {{"decoder_live_off", liveOff}, {"files_open_off", openOff}, {"purges_while_off", purges},
+                      {"mode_after_on", strip._segments[0].mode}, {"decoder_live_on", g_gifLive}, {"frames_after_on", frames}});
+}
+// Live data takes the lamp (WLED::loop() runs no service()) for 30 s with a 45,580-byte squeeze; then it ends.
+static void scenarioRealtime() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  g_realtime = true;
+  run(5000);
+  const long liveLive = g_gifLive;
+  squeezeBy(45580);
+  run(10000); phase("live_squeezed", 0);
+  const long purges = g_guardPurges;
+  unsqueeze();
+  g_realtime = false;
+  run(1000);
+  const unsigned frames = framesIn(10000);
+  phase("after_live", 0);
+  report("realtime", {{"decoder_live_during", liveLive}, {"purges_during", purges}, {"mode_after", strip._segments[0].mode},
+                      {"frames_after", frames}});
+}
+// The GIF segment is frozen ("frz": true): its pixels stay; then it is unfrozen.
+static void scenarioFrozen() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  strip._segments[0].freeze = true;
+  const uint32_t still = pixelHash();
+  run(5000);
+  const long liveFrozen = g_gifLive, kept = pixelHash() == still;
+  strip._segments[0].freeze = false;
+  run(500);
+  const unsigned frames = framesIn(10000);
+  phase("after_frozen", 0);
+  report("frozen", {{"decoder_live_frozen", liveFrozen}, {"pixels_kept", kept}, {"frames_after", frames}});
+}
+// The heap falls under the floor and, inside one 200 ms heap sample, HA sends the GIF look again: Segment::setName()
+// frees the name and validateFreeHeap() refuses the new one, so the segment has no name while the squeeze grows.
+static void scenarioNoNameStall() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  const long f0 = g_gifFrees;
+  while (modelLargest() >= MIN_HEAP_SIZE - 200) { void *p = malloc(1460); if (!p) break; g_stall.push_back(p); g_stallBytes += 1460; }
+  applyLook(kSquid, -1, 0);
+  const long nameNull = strip._segments[0].name == nullptr;
+  run(1000);
+  squeezeBy(8000);
+  run(20000); phase("held", 0);
+  const long frees = g_gifFrees - f0, purges = g_guardPurges;
+  unsqueeze();
+  run(5000);
+  report("nonamestall", {{"name_null_after_resend", nameNull}, {"decoder_frees_while_held", frees}, {"purges", purges},
+                         {"mode_after", strip._segments[0].mode}});
+}
+// Given back in a 35,000-byte squeeze, then HA sends another GIF look while still squeezed; then the squeeze ends.
+static void scenarioParkedNew() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  squeezeBy(35000);
+  run(5000);
+  const long a0 = g_gifAllocs, opens0 = g_fileOpens;
+  applyLook(kTycstation, -1, 0);
+  run(5000); phase("new_gif_squeezed", 0);
+  const long allocsSqueezed = g_gifAllocs - a0, opensSqueezed = g_fileOpens - opens0, openNow = g_filesOpen;
+  unsqueeze();
+  run(2000);
+  const unsigned frames = framesIn(10000);
+  report("parkednew", {{"decoder_allocs_squeezed", allocsSqueezed}, {"file_opens_squeezed", opensSqueezed},
+                       {"files_open_squeezed", openNow}, {"decoder_allocs_after", g_gifAllocs - a0 - allocsSqueezed},
+                       {"frames_after", frames}, {"mode_after", strip._segments[0].mode}});
+}
+// The collapse as the lamp logged it: with the GIF look, something takes 45,580 bytes in TCP-segment blocks; the
+// model's free and largest at the squeeze's height, and what the heap guard does.
+static void scenarioIncident() {
+  applyLook(kSquid, -1, 0);
+  run(60000);
+  const long free0 = modelFree(), largest0 = modelLargest();
+  g_minLargest = 1L << 30;
+  squeezeBy(45580);
+  const long freeAt = modelFree(), largestAt = modelLargest();
+  run(15000); phase("incident_held", 0);
+  unsqueeze();
+  report("incident", {{"free_before", free0}, {"largest_before", largest0}, {"free_at_height", freeAt},
+                      {"largest_at_height", largestAt}, {"min_largest", g_minLargest}, {"purges", g_guardPurges},
+                      {"mode_after", strip._segments[0].mode}});
+}
+
+// The curtain's case: the largest block (33.6 kB) is under MIN_HEAP_SIZE plus a load, a second one (26 kB) takes the
+// decoder, so a load leaves the largest block free and is allowed.
+static void scenarioTwoBlocks() {
+  void *a = malloc(26000), *b = malloc(1000), *c = malloc(9000);
+  free(a);
+  const long largest0 = modelLargest(), a0 = g_gifAllocs;
+  applyLook(kSquid, -1, 0);
+  run(2000);
+  const unsigned frames = framesIn(5000);
+  report("twoblocks", {{"largest_before", largest0}, {"decoder_allocs", g_gifAllocs - a0}, {"largest_after", modelLargest()},
+                       {"frames", frames}, {"purges", g_guardPurges}});
+  free(b); free(c);
+}
+
+// One GIF replaces another where only the old decoder's block, given back, makes room: something holds the heap's
+// front, the squid GIF loads behind it into a 50,000-byte block (about 25 kB stay free), then another GIF look comes.
 struct SwapReport { long allocs = 0, largestBefore = 0; unsigned frames = 0; int mode = -1; };
 static SwapReport scenarioSwap() {
   SwapReport r;
-  g_enforceOom = true;
+  squeezeTo(50000);
   applyLook(kSquid, -1, 0);
   run(5000);
-  const long squeeze = modelLargest() - 20000;
-  for (long done = 0; done < squeeze;) {
-    long n = std::min(1460L, squeeze - done);
-    void *p = malloc(n);
-    if (!p) break;
-    g_stall.push_back(p); done += n;
-    run(100);
-  }
   r.largestBefore = modelLargest();
   phase("squid_squeezed", 0);
   const long a0 = g_gifAllocs;
@@ -490,12 +690,11 @@ static SwapReport scenarioSwap() {
   phase("tycstation_squeezed", 0);
   for (void *p : g_stall) free(p);
   g_stall.clear();
-  g_enforceOom = false;
   return r;
 }
 
 int main(int argc, char **argv) {
-  if (argc < 4) { fprintf(stderr, "usage: harness <gif> <presets.json> <scenario: cycle|stall|stall35|lowload|swap|moves> [second gif]\n"); return 2; }
+  if (argc < 4) { fprintf(stderr, "usage: harness <gif> <presets.json> <scenario> [second gif]\n"); return 2; }
   auto load = [](const char *src, const char *as) {
     std::ifstream in(src, std::ios::binary);
     if (!in) { fprintf(stderr, "cannot read %s\n", src); exit(2); }
@@ -505,13 +704,14 @@ int main(int argc, char **argv) {
   load(argv[1], "/squid-arms-30x16.gif");
   load(argv[2], "/presets.json");
   if (argc > 4) load(argv[4], "/tycstation-8x8.gif");
-  g_stall.reserve(64);  // harness storage stays out of the traced lamp heap
+  g_stall.reserve(1024);  // harness storage stays out of the traced lamp heap
   const std::string sc = argv[3];
   g_json << "{\n  \"scenario\":\"" << sc << "\",\n  \"sizeof_AnimatedGIF_host\":" << sizeof(AnimatedGIF)
          << ",\n  \"phases\":[\n";
   g_trace = true;
   setupLamp();
   g_base = g_live[0];
+  modelAttach();
   phase("reference_ps7", 0);
   if (sc == "cycle") {
     scenarioCycle(6, true);
@@ -521,6 +721,13 @@ int main(int argc, char **argv) {
     g_json << "\n  ],\n  \"stall\":{\"decoder_frees_stalled\":" << r.freesStalled << ",\"decoder_allocs_stalled\":"
            << r.allocsStalled << ",\"decoder_allocs_after\":" << r.allocsAfter << ",\"min_model_largest\":" << r.minLargest << ",\"min_model_free\":" << r.minFree
            << ",\"frames_changed_10s_after\":" << r.resumedFrames << ",\"mode_after\":" << r.modeAfter << "}";
+  } else if (sc == "offstall") { scenarioOffStall();
+  } else if (sc == "realtime") { scenarioRealtime();
+  } else if (sc == "frozen") { scenarioFrozen();
+  } else if (sc == "nonamestall") { scenarioNoNameStall();
+  } else if (sc == "parkednew") { scenarioParkedNew();
+  } else if (sc == "incident") { scenarioIncident();
+  } else if (sc == "twoblocks") { scenarioTwoBlocks();
   } else if (sc == "swap") {
     SwapReport r = scenarioSwap();
     g_json << "\n  ],\n  \"swap\":{\"decoder_allocs\":" << r.allocs << ",\"largest_before\":" << r.largestBefore
@@ -528,7 +735,8 @@ int main(int argc, char **argv) {
   } else if (sc == "lowload") {
     LowloadReport r = scenarioLowload();
     g_json << "\n  ],\n  \"lowload\":{\"decoder_allocs_while_low\":" << r.allocsWhileLow << ",\"decoder_allocs_after\":"
-           << r.allocsAfter << ",\"frames_changed_10s_after\":" << r.framesAfter << ",\"mode_after\":" << r.modeAfter << "}";
+           << r.allocsAfter << ",\"file_opens_while_low\":" << r.opensWhileLow << ",\"frames_changed_10s_after\":" << r.framesAfter
+           << ",\"mode_after\":" << r.modeAfter << "}";
   } else if (sc == "moves") {
     MoveReport r = scenarioMoves();
     g_json << "\n  ],\n  \"moves\":{\"decoder_live_max\":" << r.decoderLiveMax << ",\"decoder_live_after_realloc\":"

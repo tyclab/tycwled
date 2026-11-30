@@ -39,6 +39,10 @@ void *allocate_buffer(size_t size, uint32_t type);
 void p_free(void *p);
 void d_free(void *p);
 size_t getContiguousFreeHeap();  // model: harness.cpp
+#define MALLOC_CAP_INTERNAL (1 << 11)
+#define MALLOC_CAP_8BIT (1 << 2)
+void *heap_caps_malloc(size_t size, uint32_t caps);  // esp_heap_caps.h; harness.cpp
+void heap_caps_free(void *p);
 size_t getFreeHeapSize();
 uint32_t color_blend(uint32_t, uint32_t, uint8_t);
 uint32_t color_blend16(uint32_t, uint32_t, uint16_t);

@@ -35,23 +35,35 @@ paired remotes, FPS, global auto-white mode and gamma.
 
 [`patches/image-heap-floor.patch`](patches/image-heap-floor.patch) and
 [`patches/image-file-buffer.patch`](patches/image-file-buffer.patch) are named after what they fix; no
-upstream issue covers it. The Image effect keeps its GIF decoder (23,988 bytes on the ESP32) and the open
-file (about 4.8 kB) in the internal heap for as long as a segment runs the effect, switched off included,
-outside WLED's rule of keeping 15 kB of contiguous heap free: a GIF look leaves about 29 kB less than other
-looks on every lamp that plays one. On TycDodecaLinks at 18:52 UTC on 2026-11-29, while Home Assistant
-reached none of the Wi-Fi lamps for about 25 s, something else took 45,580 of the 52,852 bytes left beside
-the squid GIF; WLED's heap guard then switched the segment to Solid (syslog error code 8), black in the
-squid look, until Home Assistant sent the look again. With the floor patch the effect gives back the decoder
-and the file while the largest free block is under 15 kB, and loads the same GIF again, from its first
-frame, once it fits with 15 kB to spare. A new GIF waits while the decoder does not fit at all: the
-build has no C++ exceptions, so a failing allocation would restart the lamp. The buffer patch keeps the
-file's stdio buffer at LittleFS's 512-byte cache instead of 4096 bytes; the decoder reads blocks into its
-own 4 kB buffer. While the decoder is given back the segment keeps the frame it showed last, and
-brightness and on/off still act on it; a change of effect or bounds clears the segment, so a GIF look that
-replaces another effect stays black until its GIF loads, while one that replaces another GIF keeps that
-GIF's last frame until then. [`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after
-the release build: the theme cycle, two heap squeezes, the reversed patches (which reproduce the 18:52
-collapse) and six planted faults. The Exoy and cube images apply these patches too.
+upstream issue covers it. The Image effect's GIF decoder (23,988 bytes on the ESP32) and open file (up to
+about 4.8 kB) sit in the internal heap outside WLED's rule of keeping 15 kB (`MIN_HEAP_SIZE`) of contiguous
+heap free; a GIF look left about 29 kB less than other looks on every lamp that plays one, the lamp
+switched off included. On TycDodecaLinks at 18:52 UTC on 2026-11-29, while Home Assistant reached none of
+the Wi-Fi lamps for about 25 s, something else took 45,580 of the 52,852 bytes left beside the squid GIF
+(largest free block 1,460 bytes); WLED's heap guard switched the segment to Solid (syslog error code 8),
+black in the squid look, until Home Assistant sent the look again. The buffer patch keeps the file's stdio
+buffer at LittleFS's 512-byte cache instead of 4096 bytes. The floor patch gives the decoder and the file
+back, and loads a GIF only where the load leaves 15 kB free:
+
+- **Playing:** every 200 ms a draw reads the largest free block; under 15 kB it gives both back. The lamp
+  shows the frame it showed last, still; brightness, opacity and on/off act on it as on any frame.
+- **Not drawn for 2 s** (switched off after its fade, live data without override, a frozen segment):
+  `WLED::loop()` gives both back. Off shows dark, live data the stream, frozen the frozen frame.
+- **Loading** (a new GIF look, switched on again, live data ended, unfrozen, room again after a release):
+  the load's blocks are tried first with an allocation that fails softly (`new` would abort the lamp: the
+  build has no C++ exceptions); the GIF loads only if the largest free block is then still 15 kB or more,
+  and starts at its first frame. Otherwise it is tried again every 200 ms without opening the file, and the
+  segment keeps its pixels: the last frame of a GIF it showed before, black after a change of effect
+  (WLED clears a segment then).
+- A change to another effect runs that effect as usual. A squeeze that keeps the largest block under the
+  guard's 14 kB for three 5 s checks even with the GIF given back still ends in Solid.
+
+The curtain plays its GIFs with a largest free block of 23,540 bytes (19,444 at its heap-low lines), so its
+loads leave the floor free and stay allowed: the decoder lands in a block other than the largest.
+[`check_image_heap.py`](check_image_heap.py) runs the configured source on the host after the release
+build: the theme cycle, heap squeezes while playing, switched off, live and frozen, the logged collapse in a
+heap model with fragments, the reversed patches (which reproduce the collapse) and eleven planted faults.
+The Exoy and cube images apply these patches too.
 
 [`patches/frozen-segment-reset.patch`](patches/frozen-segment-reset.patch) is named after what it
 fixes: no upstream issue or PR covers it yet. Since WLED 16 (upstream `ee9ac947`,

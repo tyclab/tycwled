@@ -2,14 +2,16 @@
 
 The compile database names the configured (patched) WLED tree and its GIF libraries. Their code is copied verbatim
 around the fixture in fleet/image_heap/ (class Segment and its life cycle, WS2812FX::service(), the heap guard of
-WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle (the
-squid GIF look, presets 6 and 7, off) six times, a 45,580-byte and a 35,000-byte heap squeeze while the GIF plays,
-a new GIF look while the heap is short of the decoder, one GIF replacing another in a tight heap, and moves of the
-image segment inside WLED's vector (also under ASan/UBSan). The heap probes model a classic ESP32 (fleet/image_heap/harness.cpp).
+WLED::loop(), image_loader.cpp, GifDecoder and AnimatedGIF) and driven through Home Assistant's theme cycle six
+times; heap squeezes while the GIF plays, while the lamp is off, during live data and with the segment frozen; the
+logged collapse of 2026-11-29; a GIF look short of the heap; a new GIF while given back; a nameless segment under the
+floor; loads into a second block and into a given-back decoder's block; and segment moves (also under ASan/UBSan).
+The heap is a model of a classic ESP32's: free regions with best fit and coalescing (fleet/image_heap/harness.cpp).
 
-Then the image patches are reversed on a copy, which must reproduce TycDodecaLinks' collapse of 2026-11-29 (heap
-guard purge, the look left on Solid) and the abort of a failing decoder allocation, and six faults are planted in
-the configured image_loader.cpp, each of which must fail a check.
+Then the image patches are reversed on a copy, which must reproduce the collapse (heap guard purge, the look left on
+Solid, free several kB with the largest block under one TCP segment), the purge of a squeeze while off and the abort
+of a failing decoder allocation, and eleven faults are planted in the configured image_loader.cpp, each of which must
+fail a check.
 """
 
 import argparse
@@ -27,7 +29,8 @@ GIF = ROOT / "fleet" / "squid" / "squid-arms-30x16.gif"
 SECOND_GIF = ROOT / "fleet" / "squid" / "tycstation-8x8.gif"
 PRESETS = ROOT / "fleet" / "overlays" / "exoy-presets.json"
 FX_IMAGE = 53
-SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap")
+SCENARIOS = ("cycle", "stall", "stall35", "moves", "lowload", "swap", "offstall", "realtime", "frozen",
+             "nonamestall", "parkednew", "incident", "twoblocks")
 
 FX_FCN = [
     "Segment::Segment(const Segment &orig)",
@@ -60,13 +63,18 @@ FX_FCN = [
 
 # name: (configured text, its replacement); each anchor must occur exactly once
 FAULTS = {
-    "no-release": ("      if (file) file.close();\n      decoder.dealloc();\n      imageParked = true;\n",
-                   "      imageParked = true;\n"),
-    "no-hysteresis": ("if (getContiguousFreeHeap() < MIN_HEAP_SIZE + IMAGE_HEAP_NEED) return IMAGE_ERROR_WAITING;",
-                      "if (getContiguousFreeHeap() < MIN_HEAP_SIZE) return IMAGE_ERROR_WAITING;"),
-    "no-load-gate": ("if (getContiguousFreeHeap() < sizeof(AnimatedGIF) + 64) {", "if (false) {"),
-    "gate-before-release": ("    decoder.dealloc();                                             // heap floor: the previous "
-                            "decoder goes first\n", ""),
+    "no-release": ("if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { releaseImage(); imageWaiting = true; }",
+                   "if (getContiguousFreeHeap() < MIN_HEAP_SIZE) { imageWaiting = true; }"),
+    "release-keeps-file": ("static void releaseImage() {\n  if (file) file.close();\n", "static void releaseImage() {\n"),
+    "probe-without-floor": ("const bool fits = decoderBlock && getContiguousFreeHeap() >= MIN_HEAP_SIZE;",
+                            "const bool fits = decoderBlock;"),
+    "no-gate": ("if (!imageFits()) {", "if (false) {"),
+    "floor-after-name": ("if (activeSeg == &seg && !imageWaiting &&", "if (seg.name && activeSeg == &seg && !imageWaiting &&"),
+    "no-idle-release": ("  if (activeSeg && millis() - lastImageDraw > IMAGE_IDLE_MS) endImagePlayback(activeSeg);\n", ""),
+    "gate-before-release": ("    releaseImage();                                                // heap floor: the previous "
+                            "image goes first\n", ""),
+    "waiting-forever": ("if (imageWaiting && millis() - lastHeapCheck < IMAGE_HEAP_CHECK_MS) return", "if (imageWaiting) return"),
+    "check-every-12s": ("#define IMAGE_HEAP_CHECK_MS 200\n", "#define IMAGE_HEAP_CHECK_MS 12000\n"),
     "leak-on-end": ("  if (file) file.close();\n  decoder.dealloc();\n  gifDecodeFailed = false;\n",
                     "  if (file) file.close();\n  gifDecodeFailed = false;\n"),
     "no-buffer-cut": ("  file.setBufferSize(512);\n", ""),
@@ -159,41 +167,73 @@ def run(exe, scenario, env=None):
 
 def checks(results, fixed, reference_squid=None):
     """Named verdicts. fixed: the image patches are in the source; reference_squid: the image look's bytes without them."""
-    cycle, stall, stall35, low, moves, swap = (results.get(name, {}) for name in
-                                                ("cycle", "stall", "stall35", "lowload", "moves", "swap"))
-    phases = cycle.get("phases", [])
+    r = {name: results.get(name, {}) for name in SCENARIOS}
+    get = lambda scenario, key, default=None: r[scenario].get(  # noqa: E731
+        "stall" if scenario == "stall35" else scenario, {}).get(key, default)
+    phases = r["cycle"].get("phases", [])
     squid = [p["dram_delta"] for p in phases if p["phase"] == "squid_end"]
+    held = [p for p in r["stall"].get("phases", []) if p["phase"] == "stall_held"]
     out = {
         "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": bool(phases) and all(
             p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in phases if p["phase"] in ("ps6_end", "ps7_end")),
         "the GIF look holds the same bytes in all six cycles": len(set(squid)) == 1,
-        "every file opened is closed": cycle.get("file_opens", -1) == cycle.get("file_closes"),
-        "the theme cycle never trips the heap guard": cycle.get("guard", {}).get("purges") == 0,
-        "a moved image segment keeps one decoder and plays on": moves.get("moves", {}).get("decoder_live_max") == 1
-        and moves.get("moves", {}).get("frames_after_erase", 0) > 0,
-        "a GIF replacing another in a tight heap loads at once and plays": swap.get("rc") == 0
-        and swap.get("swap", {}).get("decoder_allocs") == 1 and swap.get("swap", {}).get("frames_changed_10s_after", 0) > 0
-        and swap.get("guard", {}).get("purges") == 0,
+        "every file opened is closed": r["cycle"].get("file_opens", -1) == r["cycle"].get("file_closes"),
+        "the theme cycle never trips the heap guard": r["cycle"].get("guard", {}).get("purges") == 0,
+        "a moved image segment keeps one decoder and plays on": get("moves", "decoder_live_max") == 1
+        and get("moves", "frames_after_erase", 0) > 0,
+        "a GIF replacing another in a tight heap loads and plays": r["swap"].get("rc") == 0
+        and get("swap", "decoder_allocs") == 1 and get("swap", "frames_changed_10s_after", 0) > 0,
     }
-    s, s35, lo = stall.get("stall", {}), stall35.get("stall", {}), low.get("lowload", {})
     if fixed:
-        out["45,580 B squeeze: no heap guard purge, the segment keeps the Image effect"] = (
-            stall.get("guard", {}).get("purges") == 0 and s.get("mode_after") == FX_IMAGE)
-        out["45,580 B squeeze: decoder given back once, reloaded once after, frames run again"] = (
-            s.get("decoder_frees_stalled") == 1 and s.get("decoder_allocs_stalled") == 0
-            and s.get("decoder_allocs_after") == 1 and s.get("frames_changed_10s_after", 0) > 0)
-        out["35,000 B squeeze: no reload while short of floor + decoder"] = (
-            stall35.get("guard", {}).get("purges") == 0 and s35.get("decoder_allocs_stalled") == 0
-            and s35.get("decoder_allocs_after") == 1)
-        out["new GIF look short of the decoder: waits, then loads"] = (
-            low.get("rc") == 0 and lo.get("decoder_allocs_while_low") == 0 and lo.get("decoder_allocs_after", 0) >= 1
-            and lo.get("mode_after") == FX_IMAGE and lo.get("frames_changed_10s_after", 0) > 0)
+        out.update({
+            "45,580 B squeeze: no heap guard purge, the segment keeps the Image effect":
+                r["stall"].get("guard", {}).get("purges") == 0 and get("stall", "mode_after") == FX_IMAGE,
+            "45,580 B squeeze: decoder and file given back once, reloaded once after, frames run again":
+                get("stall", "decoder_frees_stalled") == 1 and get("stall", "decoder_allocs_stalled") == 0
+                and bool(held) and held[0]["files_open"] == 0 and get("stall", "decoder_allocs_after") == 1
+                and get("stall", "frames_changed_10s_after", 0) > 0,
+            "35,000 B squeeze: no reload while a load would leave less than the floor":
+                r["stall35"].get("guard", {}).get("purges") == 0 and get("stall35", "decoder_allocs_stalled") == 0
+                and get("stall35", "decoder_allocs_after") == 1,
+            "GIF look short of the heap: waits without opening the file, then loads":
+                r["lowload"].get("rc") == 0 and get("lowload", "decoder_allocs_while_low") == 0
+                and get("lowload", "file_opens_while_low") == 0 and get("lowload", "decoder_allocs_after", 0) >= 1
+                and get("lowload", "mode_after") == FX_IMAGE and get("lowload", "frames_changed_10s_after", 0) > 0,
+            "off: decoder and file given back, a squeeze in the dark purges nothing, plays again after on":
+                get("offstall", "decoder_live_off") == 0 and get("offstall", "files_open_off") == 0
+                and get("offstall", "purges_while_off") == 0 and get("offstall", "mode_after_on") == FX_IMAGE
+                and get("offstall", "frames_after_on", 0) > 0,
+            "live data: decoder given back, a squeeze purges nothing, plays again after":
+                get("realtime", "decoder_live_during") == 0 and get("realtime", "purges_during") == 0
+                and get("realtime", "mode_after") == FX_IMAGE and get("realtime", "frames_after", 0) > 0,
+            "frozen: decoder given back, pixels kept, plays again when unfrozen":
+                get("frozen", "decoder_live_frozen") == 0 and get("frozen", "pixels_kept") == 1
+                and get("frozen", "frames_after", 0) > 0,
+            "no segment name under the floor: decoder still given back, no purge":
+                get("nonamestall", "decoder_frees_while_held", 0) >= 1 and get("nonamestall", "purges") == 0
+                and get("nonamestall", "mode_after") == FX_IMAGE,
+            "a new GIF while given back: no load or file while short, loads after":
+                get("parkednew", "decoder_allocs_squeezed") == 0 and get("parkednew", "file_opens_squeezed") == 0
+                and get("parkednew", "files_open_squeezed") == 0 and get("parkednew", "decoder_allocs_after", 0) >= 1
+                and get("parkednew", "frames_after", 0) > 0,
+            "largest block under floor + load, a second block takes the decoder: the GIF loads (the curtain's case)":
+                get("twoblocks", "decoder_allocs") == 1 and get("twoblocks", "largest_after", 0) >= 15360
+                and get("twoblocks", "frames", 0) > 0 and get("twoblocks", "purges") == 0,
+            "the logged collapse (45,580 B in TCP-segment blocks): no purge, the look stays":
+                get("incident", "purges") == 0 and get("incident", "mode_after") == FX_IMAGE,
+        })
         if reference_squid is not None:
-            out["the GIF look holds 3,584 B less than without the patches"] = squid[:1] == [reference_squid - 3584]
+            decoder = r["cycle"].get("sizeof_AnimatedGIF_host", 0)
+            out["the file costs at most 2 kB beside the decoder, at least 3 kB less than without the patches"] = (
+                bool(squid) and squid[0] - decoder <= 2048 and reference_squid - squid[0] >= 3000)
     else:
         out["45,580 B squeeze reproduces the collapse: heap guard purge, segment left on Solid"] = (
-            stall.get("guard", {}).get("purges", 0) >= 1 and s.get("mode_after") == 0)
-        out["new GIF look short of the decoder: the failing new aborts"] = low.get("rc") == -6
+            r["stall"].get("guard", {}).get("purges", 0) >= 1 and get("stall", "mode_after") == 0)
+        out["the logged collapse reached in the model: free several kB, largest under one block, purge"] = (
+            get("incident", "free_at_height", 0) >= 5000 and get("incident", "largest_at_height", 1 << 30) < 1468
+            and get("incident", "purges", 0) >= 1)
+        out["off with the GIF look: a squeeze in the dark purges the look"] = get("offstall", "purges_while_off", 0) >= 1
+        out["GIF look short of the decoder: the failing new aborts"] = r["lowload"].get("rc") == -6
     return out
 
 
@@ -203,7 +243,7 @@ def reverted(image_loader):
         path.parent.mkdir()
         path.write_text(image_loader)
         for patch in reversed(PATCHES):
-            subprocess.run(["git", "apply", "-R", patch], cwd=directory, check=True)
+            subprocess.run(["git", "apply", "-R", "--include=wled00/image_loader.cpp", patch], cwd=directory, check=True)
         return path.read_text()
 
 
@@ -228,8 +268,16 @@ def report(name, verdicts):
 def verify(database, work):
     paths = configured(database)
     source = (paths[0] / "wled00" / "image_loader.cpp").read_text()
-    if "imageParked" not in source or "file.setBufferSize(512);" not in source:
+    if "void releaseIdleImage()" not in source or "file.setBufferSize(512);" not in source:
         raise ValueError("the configured image_loader.cpp lacks image-heap-floor.patch or image-file-buffer.patch")
+    loop = function((paths[0] / "wled00" / "wled.cpp").read_text(), "void WLED::loop()")
+    depth, end = 0, loop.index("{", loop.index("if (!realtimeMode || realtimeOverride"))
+    for end in range(end, len(loop)):
+        depth += (loop[end] == "{") - (loop[end] == "}")
+        if depth == 0:
+            break
+    if loop.count("releaseIdleImage();") != 1 or loop.index("releaseIdleImage();") < end:
+        raise ValueError("WLED::loop() must call releaseIdleImage() once, after the block live data skips")
     unpatched = variant(paths, reverted(source), work / "reverted")
     reference = next(p["dram_delta"] for p in unpatched["cycle"]["phases"] if p["phase"] == "squid_end")
     if not report("without the patches", checks(unpatched, fixed=False)):
@@ -242,9 +290,11 @@ def verify(database, work):
         run(asan, scenario, env)["rc"] == 0 for scenario in ("cycle", "moves"))
     if not report("configured", verdicts):
         raise ValueError("the configured Image effect failed a check")
-    stall = results["stall"]["stall"]
-    print(f"configured: GIF look {reference - 3584} B (unpatched {reference} B); 45,580 B squeeze: largest block "
-          f"never below {stall['min_model_largest']} B, free never below {stall['min_model_free']} B", flush=True)
+    stall, squid = results["stall"]["stall"], unpatched["incident"]["incident"]
+    patched = next(p["dram_delta"] for p in results["cycle"]["phases"] if p["phase"] == "squid_end")
+    print(f"configured: GIF look {patched} B (unpatched {reference} B); 45,580 B squeeze: largest block never below "
+          f"{stall['min_model_largest']} B, free never below {stall['min_model_free']} B; unpatched at the collapse's "
+          f"height: free {squid['free_at_height']} B, largest {squid['largest_at_height']} B", flush=True)
     for fault in FAULTS:
         verdicts = checks(variant(paths, planted(source, fault), work / fault), fixed=True, reference_squid=reference)
         failed = [label for label, ok in verdicts.items() if not ok]
