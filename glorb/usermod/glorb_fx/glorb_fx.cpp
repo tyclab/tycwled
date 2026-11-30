@@ -218,12 +218,16 @@ static void glorb_blur2d(uint8_t blur_amount) {
 // SEGENV.step phase instead of strip.now/custom3; per-axis steps (cN>>5)+8;
 // palette index (v>>shift)+beatsin8(2,0,~(0xFF>>shift)); 64/255 temporal
 // blend with the previous frame.
+// c3=Pace is ours, not the fork's: the phase advances ((sx >> 6) + 1) x (c3 + 4) / 20 a frame, so 16 (WLED's
+// default, on every factory look) is the fork's pace frame for frame and 12 is 0.8 of it (operator, 2026-11-30:
+// "slow down all animations ... all down 20%"; speed alone has no step between half and full pace). The step
+// counts twentieths and wraps where the phase does, at 65536.
 static void glorb_mode_hiphotic(void) {
   if (!strip.isMatrix || !SEGMENT.is2D()) GLORB_FALLBACK;
   const int cols = SEG_W;
   const int rows = SEG_H;
-  SEGENV.step += (SEGMENT.speed >> 6) + 1;
-  const uint16_t a = (uint16_t)SEGENV.step;
+  SEGENV.step = (SEGENV.step + ((SEGMENT.speed >> 6) + 1u) * (SEGMENT.custom3 + 4u)) % (20u * 65536u);
+  const uint16_t a = (uint16_t)(SEGENV.step / 20u);
   const uint8_t shift  = 3 - (SEGMENT.intensity >> 6);
   const uint8_t himask = (uint8_t)~(0xFF >> shift);
   const uint8_t bwave  = glorb_beatsin8(2, 0, himask);
@@ -240,7 +244,7 @@ static void glorb_mode_hiphotic(void) {
     }
   }
 }
-static const char _data_FX_MODE_GLORB_HIPHOTIC[] PROGMEM = "Hiphotic@Speed,Hue variation,X scale,Y scale;!;!;2g";
+static const char _data_FX_MODE_GLORB_HIPHOTIC[] PROGMEM = "Hiphotic@Speed,Hue variation,X scale,Y scale,Pace;!;!;2g";
 
 // ---- Black Hole (fork fx 192) — decompiled, HIGH -------------------------
 // sx=X scale (bpm), ix=Y scale (bpm), c1=Intensity (star count 2..5),
