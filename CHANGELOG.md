@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ## [Unreleased]
 
+- The GLORBs' Hiphotic has a Pace slider (custom3): the phase advances ((speed >> 6) + 1) × (custom3 + 4) / 20
+  a frame, so 16, WLED's default and every factory look's value, keeps the fork's pace frame for frame and 12
+  is 0.8 of it; speed alone has no step between half and full pace. The GLORBs' slot 6 (Hiphotic on Ocean)
+  sets 12 (operator, 2026-11-30: "slow down all animations ... all down 20%").
 - Curtain and GLORB looks now retain the brightness set on the lamp, including across playlist steps.
 
 ### Changed

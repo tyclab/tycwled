@@ -546,8 +546,9 @@ look on the curtain's palette, Ocean (Moon Blurz, GLORBs Hiphotic, Exoys Edge Tw
 and the GLORBs 7 "TycStation" plays the lamp's `tycstation-<size>.gif` (since 2026-11-23); the Exoys play
 Edge Colorwaves on the TycStation palette (ID 255). The couch's DJ Light on 6 and 7 takes its colours
 from the sound and no palette. Operator, 2026-11-30: "no living room light scenes all devices should
-match". Every GIF plays at Image speed 96 and the couch's and the Exoys' looks on 6 and 7 at 0.8 of
-their earlier pace (operator, 2026-11-30: "slow down all animations ... all down 20%";
+match". Every GIF plays at Image speed 96 and the couch's, the GLORBs' and the Exoys' looks on 6 and 7 at 0.8
+of their earlier pace (operator, 2026-11-30: "slow down all animations ... all down 20%"; the GLORBs' Hiphotic
+through its Pace slider, custom3 12, from the `fleet_glorb` release after fleet-20261130-5b76b6d;
 `tests/test_presets.py` `Themes`). The Exoys follow the rule since 2026-11-18 (operator: "fully integrate both into house
 modes etc. also on remotes"): the looks that stood on their squid slots keep their names and fields in
 23 to 28 (Exoy both from 1, Edge Flow from 2, Edge Aurora from 3, Edge Pacifica from 4, Edge Plasma
