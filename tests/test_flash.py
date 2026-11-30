@@ -649,6 +649,109 @@ class GammaPlacement(unittest.TestCase):
                 self.assertEqual(posts, [])
 
 
+class ExoyOriginalBytes(unittest.TestCase):
+    """um.Exoy.orig_limit true means the original firmware's limited wire bytes only on an Exoy image that reports
+    /json/info "exoy_output" "original-direct" (and carries the string); any other image would process the output
+    twice. flash turns it off just before such an image goes on, and back on only where the old image still runs."""
+
+    EXOY = {"ver": "16.0.1", "release": "ESP32", "mac": "00005e005303"}
+    UM = {"AudioReactive": {"enabled": True}, "Syslog": {"hostname": "tycdodecalinks", "port": 1515},
+          "Exoy": {"period_us": 0, "orig_limit": True}}
+
+    def run_flash(self, upload, direct_image=False, lock=False, access=None):
+        """A whole flash onto an Exoy lamp at orig_limit true that runs the direct image (vid 2611301). `upload`:
+        what the lamp runs afterwards, "old" or "new" (vid 2611290, no exoy_output), and curl's exit code."""
+        lamp = {"image": "old", "um": copy.deepcopy(self.UM), "uptime": 600, "posts": []}
+
+        def info():
+            old = lamp["image"] == "old"
+            return self.EXOY | {"vid": 2611301 if old else 2611290, "uptime": lamp["uptime"]} | \
+                ({"exoy_output": "original-direct"} if old else {})
+
+        def get(host, path):
+            return {"/json/info": info(),
+                    "/json/cfg": {"um": copy.deepcopy(lamp["um"]), "nw": {"espnow": True, "linked_remote": ["00005e00530a"]},
+                                  "ota": {"lock": lock}},
+                    "/json/state": {"seg": [], "on": True, "bri": 128}}[path]
+
+        def post(host, path, body):
+            lamp["posts"].append((path, copy.deepcopy(body)))
+            if path == "/json/cfg" and "um" in body:
+                lamp["um"] = wledlab._merged(lamp["um"], body["um"])
+
+        def run(cmd, **kw):
+            lamp["image"], code = upload
+            lamp["uptime"] = 5
+            return SimpleNamespace(returncode=code, stdout="Update successful!" if code == 0 else "", stderr="")
+
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as snap:
+            firmware = os.path.join(snap, "firmware.bin")
+            with open(firmware, "wb") as f:
+                f.write(image("ESP32") + (b"exoy_output\0original-direct\0" if direct_image else b""))
+            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
+            with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
+                    patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
+                    patch.object(wledlab.time, "sleep"), patch.object(wledlab, "wait_for_restart", side_effect=lambda *x: info()), \
+                    contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    wledlab._cmd_flash(args, access)
+                    message = None
+                except (SystemExit, RuntimeError) as stop:
+                    message = str(stop)
+        return message, lamp, printed.getvalue()
+
+    def cfg_posts(self, lamp):
+        return [body for path, body in lamp["posts"] if path == "/json/cfg"]
+
+    def test_an_image_without_the_direct_output_gets_orig_limit_off_and_says_so(self):
+        message, lamp, printed = self.run_flash(("new", 0))
+        self.assertIsNone(message, printed)
+        self.assertIs(lamp["um"]["Exoy"]["orig_limit"], False)
+        self.assertIn("um.Exoy.orig_limit: true -> false", printed)
+        self.assertIn("cfg: unchanged", printed)
+        # one write, over the lamp's own usermod blocks and remotes (a "um" write runs every usermod's reader)
+        body, = self.cfg_posts(lamp)
+        self.assertEqual(body["um"]["Syslog"], self.UM["Syslog"])
+        self.assertEqual(body["nw"]["linked_remote"], ["00005e00530a"])
+
+    def test_an_image_with_the_direct_output_keeps_it(self):
+        message, lamp, printed = self.run_flash(("new", 0), direct_image=True)
+        self.assertEqual(self.cfg_posts(lamp), [])
+        self.assertNotIn("orig_limit", printed)
+
+    def test_a_failed_upload_turns_it_back_on_only_on_the_old_image(self):
+        message, lamp, _ = self.run_flash(("old", 28))
+        self.assertIs(lamp["um"]["Exoy"]["orig_limit"], True)
+        self.assertIn("um.Exoy.orig_limit is back at true", message)
+        message, lamp, _ = self.run_flash(("new", 28))  # curl timed out, but the lamp took the image
+        self.assertIs(lamp["um"]["Exoy"]["orig_limit"], False)
+        self.assertIn("it runs vid 2611290, so um.Exoy.orig_limit stays false", message)
+
+    def test_a_lamp_back_on_the_old_partition_gets_it_back_and_says_so(self):
+        message, lamp, printed = self.run_flash(("old", 0))
+        self.assertIsNone(message, printed)
+        self.assertIs(lamp["um"]["Exoy"]["orig_limit"], True)
+        self.assertIn("um.Exoy.orig_limit: back to true: the lamp still runs vid 2611301", printed)
+        self.assertIn("cfg: unchanged", printed)
+
+    def test_a_refusal_leaves_it_alone(self):
+        message, lamp, _ = self.run_flash(("new", 0), lock=True)
+        self.assertEqual(message, "REFUSED: OTA is locked; supply --credentials-file")
+        self.assertEqual(self.cfg_posts(lamp), [])
+        self.assertIs(lamp["um"]["Exoy"]["orig_limit"], True)
+
+    def test_a_failure_to_unlock_ota_turns_it_back_on(self):
+        class Access:
+            def unlock_ota(self, ota):
+                raise RuntimeError("no answer")
+
+        message, lamp, _ = self.run_flash(("new", 0), lock=True, access=Access())
+        self.assertEqual(message, "no answer")
+        self.assertEqual((lamp["image"], lamp["um"]["Exoy"]["orig_limit"]), ("old", True))
+
+
 class ImageRelease(unittest.TestCase):
     def write(self, data):
         handle, path = tempfile.mkstemp(suffix=".bin")

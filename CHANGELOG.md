@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   None of this is measured on a lamp yet.
 - `wledlab.py install --cfg` sends an override's `um` block over the lamp's own usermod blocks: a write
   with `um` runs every usermod's settings reader, and Syslog's reset a host, port or name it lacked.
+- `wledlab.py flash` turns an Exoy lamp's `um.Exoy.orig_limit` off just before an image without
+  `"exoy_output": "original-direct"` goes on, and back on only where the old image still runs.
 - `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench
   comparisons (`fleet/patches/telemetry-frames.patch`); no release builds it.
 - `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and

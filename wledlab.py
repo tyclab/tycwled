@@ -1544,6 +1544,18 @@ WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an 
 # show(), so the factory's 2.8 meant for the source halves its light.
 SOURCE_GAMMA = "source-0.14.4"
 OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
+# An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value
+# and carries the string; on any other Exoy image um.Exoy.orig_limit true processes the output twice.
+EXOY_DIRECT = "original-direct"
+
+
+def exoy_orig_limit(cfg):
+    return (((cfg or {}).get("um") or {}).get("Exoy") or {}).get("orig_limit") is True
+
+
+def image_has_exoy_direct(path):
+    with open(path, "rb") as f:
+        return EXOY_DIRECT.encode() in f.read()
 
 
 def colour_gamma(cfg):
@@ -1666,6 +1678,33 @@ def gamma_reset(a, expected_cfg, gamma_before):
     return _merged(expected_cfg, {"light": {"gc": now["light"]["gc"]}})
 
 
+def old_image(info0, info):
+    """The lamp still runs the image it ran before the flash."""
+    return info.get("vid") == info0.get("vid") and info.get("exoy_output") == info0.get("exoy_output")
+
+
+def exoy_set(a, cfg0, expected_cfg, on):
+    """Writes um.Exoy.orig_limit over the lamp's own usermod blocks and remotes (cfg_payload); returns the expected cfg."""
+    post(a.host, "/json/cfg", cfg_payload({"um": {"Exoy": {"orig_limit": on}}}, cfg0))
+    if not on:
+        if exoy_orig_limit(get(a.host, "/json/cfg")):
+            sys.exit("REFUSED: the lamp keeps um.Exoy.orig_limit true, which this image would apply twice; nothing flashed")
+        print(f"um.Exoy.orig_limit: true -> false: this image does not report exoy_output {EXOY_DIRECT!r}")
+    return _merged(expected_cfg, {"um": {"Exoy": {"orig_limit": on}}})
+
+
+def exoy_restore(a, info0, cfg0, expected_cfg):
+    """After a failed upload: orig_limit goes back on only on the old image."""
+    try:
+        info = get(a.host, "/json/info")
+        if old_image(info0, info):
+            exoy_set(a, cfg0, expected_cfg, True)
+            return "; um.Exoy.orig_limit is back at true"
+        return f"; it runs vid {info.get('vid')}, so um.Exoy.orig_limit stays false"
+    except Exception as e:
+        return f"; um.Exoy.orig_limit stays false ({type(e).__name__}): check it"
+
+
 def gamma_restore(a, info0, gamma_before):
     """After a failed upload: the old colour gamma goes back only to the old image, which keeps it on the source."""
     try:
@@ -1698,6 +1737,8 @@ def _cmd_flash(a, access):
     # Set to 1 just before the upload (gamma_reset), so no refusal on the way leaves the lamp at 1.
     reset_gamma = info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware)
     gamma_before = cfg0["light"]["gc"] if reset_gamma else None
+    # The same for an Exoy lamp's orig_limit: off just before the upload when the image does not send the originals.
+    reset_exoy = exoy_orig_limit(cfg0) and not image_has_exoy_direct(a.firmware)
     expected_cfg = cfg0
     if a.cfg_migration:
         try:
@@ -1719,12 +1760,16 @@ def _cmd_flash(a, access):
         sys.exit("REFUSED: OTA is locked; supply --credentials-file")
     if reset_gamma:
         expected_cfg = gamma_reset(a, expected_cfg, gamma_before)
+    if reset_exoy:
+        expected_cfg = exoy_set(a, cfg0, expected_cfg, False)
     if access:
         try:
             access.unlock_ota(cfg0.get("ota", {}))
         except BaseException:
             if gamma_before:  # nothing was uploaded: the image that keeps the gamma on the source still runs
                 post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
+            if reset_exoy:
+                exoy_set(a, cfg0, expected_cfg, True)
             raise
     # skipValidation=1 before the file: the release check is release_refusal() above, not the lamp's (see there).
     cmd = ["curl", "-s", "-m", "300", "-F", "skipValidation=1", "-F", f"update=@{a.firmware}", f"http://{a.host}/update"]
@@ -1736,6 +1781,8 @@ def _cmd_flash(a, access):
         report = undo_failed_upload(a, info0, state0, answer)
         if gamma_before:
             report += gamma_restore(a, info0, gamma_before)
+        if reset_exoy:
+            report += exoy_restore(a, info0, cfg0, expected_cfg)
         sys.exit(report)
     t0 = time.time()
     time.sleep(8)
@@ -1752,6 +1799,9 @@ def _cmd_flash(a, access):
         expected_cfg = _merged(expected_cfg, {"light": {"gc": gamma_before}})
         print(f"light.gc: back to {json.dumps(gamma_before)}: the lamp runs vid {info1.get('vid')} with the gamma on "
               "the source, not the image uploaded")
+    if reset_exoy and old_image(info0, info1):
+        expected_cfg = exoy_set(a, cfg0, expected_cfg, True)
+        print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")

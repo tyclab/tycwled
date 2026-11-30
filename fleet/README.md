@@ -243,6 +243,9 @@ On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma
 factory's 2.8 on every pixel. The old gamma goes back only where the old image still runs: after a
 failed upload when the lamp reports that image's `vid` and `"gamma"`, after an accepted one when the lamp
 booted an image with `"gamma"` again (the flash says so), and when unlocking OTA fails before the upload.
+An Exoy lamp's `um.Exoy.orig_limit` true goes the same way: `flash` sets it false just before the upload
+of an image that does not carry `"exoy_output": "original-direct"`, and true again only where the lamp
+still runs the old image (same `vid` and `exoy_output`).
 
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads
