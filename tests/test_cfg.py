@@ -54,6 +54,18 @@ class CfgPayload(unittest.TestCase):
                                                           "hw": overrides["hw"], "ota": overrides["ota"],
                                                           "if": overrides["if"]}), [])
 
+    def test_an_overrides_conditions_name_top_level_info_keys(self):
+        # The GLORB's ("gamma", from glorb-source-gamma.patch) and the Exoys' ("exoy_output", from the Exoy image) are
+        # top-level /json/info keys; the condition block never goes to the lamp.
+        for path, key, value in (("glorb/wled16-port/cfg-overrides.json", "gamma", "source-0.14.4"),
+                                 ("fleet/overlays/exoy-links-domraem.json", "exoy_output", "original-direct"),
+                                 ("fleet/overlays/exoy-rechts-domraem.json", "exoy_output", "original-direct")):
+            with self.subTest(path=path):
+                needs, body = wledlab.cfg_requirements(json.loads((Path(ROOT) / path).read_text()))
+                self.assertEqual(needs, {key: value})
+                self.assertNotIn("wledlab", body)
+        self.assertEqual(wledlab.cfg_requirements({"id": {"name": "TycMoon"}}), ({}, {"id": {"name": "TycMoon"}}))
+
     def test_no_usermod_block_goes_out_without_a_usermod_override(self):
         self.assertNotIn("um", wledlab.cfg_payload(OVERRIDES, {**LAMP, "um": {"Syslog": {"host": "192.0.2.41"}}}))
 

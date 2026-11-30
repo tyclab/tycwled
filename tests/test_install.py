@@ -88,7 +88,8 @@ class Lamp:
     def get(self, host, path):
         if path == "/json/info":
             info = {"ver": "16.0.1", "leds": {}, "live": self.live_stream}
-            return info | ({"gamma": self.gamma} if getattr(self, "gamma", None) else {})
+            info |= {"gamma": self.gamma} if getattr(self, "gamma", None) else {}
+            return info | ({"exoy_output": self.exoy_output} if getattr(self, "exoy_output", None) else {})
         if path == "/json/cfg":
             return copy.deepcopy(self.cfg)
         state = copy.deepcopy(self.state)
@@ -247,6 +248,33 @@ class Install(unittest.TestCase):
         body = self.lamp.calls[-1][1]
         self.assertNotIn("wledlab", body)
         self.assertEqual((body["light"]["gc"], body["if"]["live"]["no-gc"]), ({"bri": 1, "col": 2.8, "val": 2.8}, True))
+
+    def test_an_exoy_overlay_waits_for_the_image_that_sends_the_originals_bytes(self):
+        # um.Exoy.orig_limit true means the original firmware's limited wire bytes only on the image that reports
+        # "exoy_output": "original-direct"; on today's image it would process the output twice.
+        for side in ("links", "rechts"):
+            with self.subTest(side=side):
+                self.lamp.calls.clear()
+                self.lamp.exoy_output = None
+                with open(os.path.join(ROOT, "fleet", "overlays", f"exoy-{side}-domraem.json")) as f:
+                    overlay = json.load(f)
+                self.assertIs(overlay["um"]["Exoy"]["orig_limit"], True)
+                self.cfg_file(overlay)
+                with self.assertRaises(SystemExit) as stop:
+                    wledlab._cmd_install(self.args)
+                self.assertRegex(str(stop.exception), r"^REFUSED: .*exoy_output None, wanted 'original-direct'")
+                self.assertEqual([c for c in self.lamp.calls if c[0] == "post"], [])
+                self.lamp.exoy_output = "original-direct"
+                needs, body = wledlab.cfg_requirements(overlay)
+                self.assertEqual(needs, {"exoy_output": "original-direct"})
+                self.assertNotIn("wledlab", body)
+                # The mock lamp keeps only some keys: the overlay is new to it before the write and lands after it.
+                with patch.object(wledlab, "cfg_unapplied", side_effect=[["um.Exoy.orig_limit"], []]):
+                    wledlab._cmd_install(self.args)
+                written = [c[1] for c in self.lamp.calls if c[0] == "post" and "um" in c[1]]  # the /json/cfg body
+                self.assertEqual(len(written), 1)
+                self.assertEqual(written[0]["um"]["Exoy"]["orig_limit"], True)
+                self.assertNotIn("wledlab", written[0])
 
     def test_an_overlay_without_a_condition_does_not_ask_for_the_gamma(self):
         # The Exoy lamps take gc 2.8 on the output (fleet/overlays/exoy-*.json); their image has no source gamma.

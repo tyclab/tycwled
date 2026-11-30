@@ -95,7 +95,13 @@ the couch's DOM-WLE-ADM has it; AudioReactive reads a changed microphone setting
 Sound sync is off (`sync.mode` 0). From 2026-11-18 to 2026-11-20 the DOM-WLE-As, which have no
 microphone, received the couch's sound sync. The output is limited to
 6000 mA at 55 mA per LED (operator, 2026-11-18: "set limit back to 6A"; 6500 mA each while one
-black GL-C-618WL drove both lamps from one 5 V 12 A supply). The Exoy engine renders each scene
+black GL-C-618WL drove both lamps from one 5 V 12 A supply). `um.Exoy.orig_limit` true: the Exoy effects
+send the original firmware's wire bytes without WLED's gamma and brightness; WLED's brightness 60 to 255 goes
+into the engine as the original's brightness (below 60 the engine runs at 60 and WLED dims the rest), and the
+same 6000 mA limit caps them (tyclab/tycExoyWled image of branch `fix/exoy-factory-engine-20261130` and later;
+both lamps had false saved, which an image keeps; check: tycExoyWled `wled/tools/check_lamp.py`). Only
+that image reports `/json/info` `"exoy_output": "original-direct"`, and the overlays ask for it (`"wledlab"`):
+`install --cfg` refuses them on an older Exoy image, which would process the output twice. The Exoy engine renders each scene
 at its own frame period (`um.Exoy.period_us` 0, for image vid 2611181 and later; an older image
 reads 0 as 11 ms): the unchanged original firmware's mean frame time in that scene in the emulator,
 18.4 to 19.9 ms for 67 scenes, 22.5 ms for Rhythm Run and Gloze and 16.0 ms for the static Custom
