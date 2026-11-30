@@ -132,7 +132,8 @@ adding a palette or another file leaves the lamp's look alone.
 compares every segment field. `--effects` compares the lamp's `/json/eff`
 against `effects.json` only after the uploads and exits on a mismatch, so
 check the IDs (`GET /json/eff`) before running `install` on a new build.
-`--cfg` posts the overrides — gamma, FPS and the power cap; see the gamma
+`--cfg` posts the overrides — gamma, FPS, the power cap and the factory's
+microphone squelch 4; see the gamma
 note under "GLORB facts" for why it is 1.0 and not the factory's 2.8 — and
 reads every key back. Do not post that file with a bare `curl`: WLED 16
 drops every paired ESP-NOW remote on a `/json/cfg` write that carries no
@@ -278,6 +279,21 @@ Two measurement rules learned the hard way:
   copying it to the port applies a transform the reference lamp does not —
   which cost half the light output. Verified: setting `gc` to 1.0 moved the
   current ratios on presets 4/2/9 from 0.473/0.588/0.699 to 1.047/1.104/0.979.
+- **`fleet_glorb` runs the factory's 0.14.4 engine around the effects**
+  (`fleet/patches/glorb-*.patch`, defines set only in `glorb_port`;
+  `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after
+  every CI build). A frame starts once more than 1000 / fps ms have passed
+  (0.14.4 `nowUp > next_time`): 24 ms at fps 42, as the factory image recorded
+  on the bench (24.00 ms mean), where WLED 16 drew every 23 ms. Segment colours
+  and palettes 2-5 take gamma 2.8 at the source, as 0.14.4 with the factory's
+  `gc.col` 2.8; the output stays at `gc` 1.0. Each channel leaves as
+  NeoPixelBusLg dims it, (v × (bri + 1)) >> 8 of the colour before brightness,
+  with 0.14.4's current limit, instead of WLED 16's video scaling (rounded, the
+  lowest bit kept on every channel above a quarter of the brightest, which at
+  brightness 45 lit 14 % more LEDs). AudioReactive's limiter runs once per
+  429 µs microphone step, as 0.14.4 runs it once per main-loop pass. WLED 16's
+  built-in palette tables (0, 6, 11, 12 and 13-71) still differ from 0.14.4's;
+  the factory presets use none of them.
 - **Unmapped raster cells are part of the algorithm.** The ledmap sends 40 of
   the 120 raster cells to -1, and 0.14.4 maps every effect pixel access through
   the ledmap immediately — writes to those cells are dropped and reads come

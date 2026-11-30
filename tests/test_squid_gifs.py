@@ -30,17 +30,17 @@ GIFS = {
 # Column 0 faces the wall behind both GLORBs and column 10, opposite it, the room (operator, 2026-11-24 test:
 # "green atz wall directly behuind", "blue circles straight up front").
 ROOM_COLUMN = 10
-# A GLORB as it plays its arm waves (WLED 16.0.1): service() draws every 1000 / fps ms; the Image effect (image_loader.cpp,
-# Speed 128) shows the next GIF frame on the first draw at least one GIF delay after the last; the bus scales each colour
-# by the lamp's brightness with color_fade(c, bri, video) (colors.cpp), which keeps the lowest bit of every channel
-# above a quarter of the brightest + 1, so the brightest channel shows odd values only: one output step is 2.
+# A GLORB as it plays its arm waves (fleet_glorb, WLED 0.14.4's engine on 16.0.1): service() draws once more than
+# 1000 / fps ms have passed (glorb-frame-interval.patch); the Image effect (image_loader.cpp, Speed 128) shows the next GIF
+# frame on the first draw at least one GIF delay after the last; the bus scales each channel by the lamp's brightness as
+# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). The waves were reviewed on WLED 16's video
+# scaling, whose steps were 2 counts; they still move by at most 2 counts a frame.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
-GLORB_ARMS, ONE_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2
+GLORB_ARMS, MAX_COUNTS = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2
 
 
 def glorb_fade(colour, bri):
-    top = (max(colour) >> 2) + 1
-    return [((v * bri + 127) >> 8) | (v > top) for v in colour]
+    return [(v * (bri + 1)) >> 8 for v in colour]
 
 
 def read(path):
@@ -122,6 +122,7 @@ class SquidGifs(unittest.TestCase):
 
     def test_a_glorb_shows_every_arm_wave_frame_for_one_draw(self):
         # A delay above the draw time shows each frame for two or three draws, unevenly (50 ms on 23 ms: 46 or 69 ms).
+        # The draw time is 1000 / fps + 1 ms (24 ms at fps 42); the bound keeps the stricter 1000 / fps.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
             fps = json.load(f)["hw"]["led"]["fps"]
         for path in GLORB_ARMS.values():
@@ -133,7 +134,7 @@ class SquidGifs(unittest.TestCase):
                 with self.subTest(path=path, frame=frame):
                     self.assertLessEqual(delay, 1000 // fps)
 
-    def test_no_glorb_led_moves_more_than_one_output_step_at_the_reviewed_brightness(self):
+    def test_no_glorb_led_moves_more_than_two_counts_at_the_reviewed_brightness(self):
         # The two waves were reviewed at 45/255. A later choice on the dimmer changes the scale,
         # while the same GIF at that reference brightness must still meet the original bound.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "ledmap.json")) as f:
@@ -143,7 +144,7 @@ class SquidGifs(unittest.TestCase):
             shown = [[glorb_fade(frame[3 * i:3 * i + 3], 45) for i in leds] for frame in frames]
             step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
                        for a, b in zip(p, q))
-            self.assertLessEqual(step, ONE_STEP, path)
+            self.assertLessEqual(step, MAX_COUNTS, path)
 
     def test_the_colour_turns_opposite_ways_round_the_two_glorbs(self):
         # Operator, 2026-11-25: "clour should rotate in the other direction on left one". The left ball's file is the

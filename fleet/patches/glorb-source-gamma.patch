@@ -1,0 +1,79 @@
+diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
+--- a/wled00/FX_fcn.cpp
++++ b/wled00/FX_fcn.cpp
+@@ -56,6 +56,18 @@ uint16_t Segment::_clipStop = 0;
+ uint8_t  Segment::_clipStartY = 0;
+ uint8_t  Segment::_clipStopY = 1;
+ 
++#ifdef WLED_GAMMA_AT_SOURCE
++// WLED 0.14 gamma placement: segment colours and the colour palettes 2-5 carry the gamma, the output none.
++// Same table as 0.14's NeoGammaWLEDMethod::calcGammaTable(); the configured (output) gamma stays as set.
++static uint32_t gammaAtSource32(uint32_t c) {
++  static uint8_t table[256];
++  if (table[255] != 255) {
++    for (size_t i = 0; i < 256; i++) table[i] = (int)(powf((float)i / 255.0f, WLED_GAMMA_AT_SOURCE) * 255.0f + 0.5f);
++  }
++  return RGBW32(table[R(c)], table[G(c)], table[B(c)], table[W(c)]);
++}
++#endif
++
+ // copy constructor
+ Segment::Segment(const Segment &orig) {
+   //DEBUG_PRINTF_P(PSTR("-- Copy segment constructor: %p -> %p\n"), &orig, this);
+@@ -232,6 +244,11 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
+   // palette 0 is a varying palette depending on effect and may be replaced by segment's color if so
+   // instructed in color_from_palette()
+   if (pal == 0) pal = _default_palette; // _default_palette is set in setMode(), differs depending on effect
++  #ifdef WLED_GAMMA_AT_SOURCE
++  const auto paletteColor = [this](unsigned i) { return gammaAtSource32(colors[i]); };
++  #else
++  const auto paletteColor = [this](unsigned i) { return colors[i]; };
++  #endif
+   const int umCount   = usermodPalettes.size();
+   const int custCount = customPalettes.size();
+   if (pal >= FIXED_PALETTE_COUNT) {
+@@ -249,25 +266,25 @@ void Segment::loadPalette(CRGBPalette16 &targetPalette, uint8_t pal) {
+       targetPalette = _randomPalette; //random palette is generated at intervals in handleRandomPalette()
+       break;
+     case 2: {//primary color only
+-      CRGB prim = colors[0];
++      CRGB prim = paletteColor(0);
+       targetPalette = CRGBPalette16(prim);
+       break;}
+     case 3: {//primary + secondary
+-      CRGB prim = colors[0];
+-      CRGB sec  = colors[1];
++      CRGB prim = paletteColor(0);
++      CRGB sec  = paletteColor(1);
+       targetPalette = CRGBPalette16(prim,prim,sec,sec);
+       break;}
+     case 4: {//primary + secondary + tertiary
+-      CRGB prim = colors[0];
+-      CRGB sec  = colors[1];
+-      CRGB ter  = colors[2];
++      CRGB prim = paletteColor(0);
++      CRGB sec  = paletteColor(1);
++      CRGB ter  = paletteColor(2);
+       targetPalette = CRGBPalette16(ter,sec,prim);
+       break;}
+     case 5: {//primary + secondary (+tertiary if not off), more distinct
+-      CRGB prim = colors[0];
+-      CRGB sec  = colors[1];
++      CRGB prim = paletteColor(0);
++      CRGB sec  = paletteColor(1);
+       if (colors[2]) {
+-        CRGB ter = colors[2];
++        CRGB ter = paletteColor(2);
+         targetPalette = CRGBPalette16(prim,prim,prim,prim,prim,sec,sec,sec,sec,sec,ter,ter,ter,ter,ter,prim);
+       } else {
+         targetPalette = CRGBPalette16(prim,prim,prim,prim,prim,prim,prim,prim,sec,sec,sec,sec,sec,sec,sec,sec);
+@@ -429,6 +446,9 @@ void Segment::beginDraw(uint16_t prog) {
+     Segment::_currentPalette = tmpPalette; // copy transitioning/temporary palette
+     #endif
+   }
++  #ifdef WLED_GAMMA_AT_SOURCE
++  for (unsigned i = 0; i < NUM_COLORS; i++) _currentColors[i] = gammaAtSource32(_currentColors[i]); // after the blend, as 0.14
++  #endif
+ }
+ 
+ // relies on WS2812FX::service() to call it for each frame

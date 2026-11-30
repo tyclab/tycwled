@@ -11,6 +11,18 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
+  only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
+  as on the factory image (24.00 ms on the bench; this build drew every 23.36 ms). Each channel leaves
+  as NeoPixelBusLg dims it, (v × (bri + 1)) >> 8, with 0.14.4's current limit, instead of WLED 16's video
+  scaling, which at brightness 45 lit 14 % more LEDs and never left the brightest channel even. Segment
+  colours and palettes 2-5 take gamma 2.8 at the source, as 0.14.4; the output gamma stays 1.0.
+  AudioReactive's limiter runs once per 429 µs microphone step, as 0.14.4 once per main-loop pass; at
+  the lamps' 3,600 loops a second it ran 1.5 times as fast. The microphone squelch is the factory's 4
+  (`cfg-overrides.json`; both lamps read 0). `fleet/check_glorb_engine.py` runs the configured firmware
+  code against 0.14.4 after each CI build. The arm waves take 4.1 s instead of 4.0 s. None of this is
+  measured on a lamp yet.
+
 - The GLORBs' arm waves run at half speed with the colour turning round the ball, and the two balls
   turn it opposite ways (operator, 2026-11-25, with the frames streamed to the lamps: "window sided
   with colour turning animation should 1/2 speed", "No both glorbs ship window side", "clour should

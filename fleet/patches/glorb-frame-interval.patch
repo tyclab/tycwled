@@ -1,0 +1,14 @@
+diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
+--- a/wled00/FX_fcn.cpp
++++ b/wled00/FX_fcn.cpp
+@@ -1325,6 +1325,10 @@ void WS2812FX::service() {
+   now = nowUp + timebase;                               // common time base for all effects
+   if (!timeToShow) return;                              // too early for service
+   if (_suspend || elapsed <= MIN_FRAME_DELAY) return;   // keep wifi alive - no matter if triggered or unlimited
++  #ifdef WLED_FRAME_AFTER_FRAMETIME
++  // WLED 0.14 timing: a frame starts once MORE than the frame time has passed (nowUp > next_time), 24 ms at 42 fps
++  if (!_triggered && _targetFps != FPS_UNLIMITED && elapsed == _frametime) return;
++  #endif
+ 
+   _isServicing = true;
+   bool doShow = _triggered;    // true if ≥1 active segment was processed (and strip was not suspended mid-loop), or trigger received → triggers show()

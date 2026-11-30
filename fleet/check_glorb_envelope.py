@@ -36,6 +36,22 @@ def firmware_clock(source):
     return "\n".join([*constants, "namespace pi {", *tables, agc, "}", clock])
 
 
+def limiter_path(source):
+    """The configured limiter, the envelope clock and the loop's code after the sampling, as one host program."""
+    limiter = function(source, "void limitSampleDynamics").replace("unsigned long", "uint32_t")
+    head = re.search(r"void loop\(\)\s*override\s*\{", source)
+    if not head:
+        raise ValueError("AudioReactive's loop() is missing")
+    loop = function(source[head.start():].replace("override", "", 1), "void loop")
+    start = loop.find("lastUMRun = t_now;")
+    end = loop.find("limitSampleDynamics();", start)
+    if start < 0 or end < 0:
+        raise ValueError("The loop's volume and limiter step after the sampling is missing")
+    tail = loop[start + len("lastUMRun = t_now;"):end + len("limitSampleDynamics();")]
+    clock = function(source, "void updatePdmEnvelope")
+    return "\n".join([limiter, clock, "void passTail() {", tail, "}"])
+
+
 DRIVER = r"""
 #include <algorithm>
 #include <cassert>
@@ -54,6 +70,14 @@ namespace pi {
     double sampleMax = 0, control_integrated = 1;
 }
 void getSample() { ++samples; }
+int soundAgc = 1;
+float sampleAgc = 0, sampleAvg = 0, volumeSmth = 0, pdmVolumeSmth = 0;
+uint32_t limiterSteps;
+void limitSampleDynamics(unsigned long when = 0, bool scheduled = false) {
+    // WLED 0.14.4 runs the limiter once per main-loop pass, after that pass's one sample step
+    assert(scheduled && when == lastAgcMs && limiterSteps + 1 == samples);
+    ++limiterSteps;
+}
 bool checkSequence = true;
 void agcAvg(uint32_t when, bool scheduled) {
     assert(scheduled);
@@ -98,8 +122,8 @@ int main(int argc, char **argv) {
     for (uint32_t elapsed = 0;; elapsed = std::min(elapsed + loopUs, runUs)) {
         nowUs = startUs + elapsed;
         updatePdmEnvelope();
-        // One update at t=0 and one per calibrated period, whatever the main-loop cadence.
-        assert(samples == 1 + elapsed / PERIOD_US);
+        // One update at t=0 and one per calibrated period, whatever the main-loop cadence; one limiter step each.
+        assert(samples == 1 + elapsed / PERIOD_US && limiterSteps == samples);
 
         if (elapsed == runUs) break;
     }
@@ -129,8 +153,48 @@ int main(int argc, char **argv) {
 """
 
 
+# The limiter path with the lamps' limiter (rise 80 ms, fall 1400 ms): sampleAgc steps from 200 to 0 at 2 s. WLED 0.14.4
+# limits once per main-loop pass and counts each pass as at least 1 ms, so its fall takes 200 / (196 / 1400) = 1429
+# passes; on the 429 us clock that is 1429 x 0.429 ms = 0.613 s, whatever the main loop's own rate.
+LIMITER = r"""
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cmath>
+uint64_t nowUs;
+int64_t esp_timer_get_time() { return static_cast<int64_t>(nowUs); }
+uint32_t millis() { return static_cast<uint32_t>(nowUs / 1000); }
+bool limiterOn = true;
+uint16_t attackTime = 80, decayTime = 1400;
+uint8_t soundAgc = 1, dmType = 5;
+float sampleAgc = 0, sampleAvg = 0, volumeSmth = 0, pdmVolumeSmth = 0, my_magnitude = 0, FFT_Magnitude = 1, multAgc = 1;
+int16_t volumeRaw = 0, rawSampleAgc = 0, sampleRaw = 0;
+uint32_t t_now;
+void getSample() {}
+void agcAvg(uint32_t when, bool) { sampleAgc = when < 2000 ? 200.0f : 0.0f; }
+"""
+
+LIMITER_DRIVER = r"""
+int main(int argc, char **argv) {
+    const uint32_t loopUs = std::strtoul(argv[1], nullptr, 10);
+    double fallS = -1;
+    for (nowUs = 0; nowUs < 4000000; nowUs += loopUs) {
+        t_now = millis();
+        updatePdmEnvelope();
+        passTail();
+        if (nowUs >= 2000000 && fallS < 0 && volumeSmth <= 0.0f) fallS = (nowUs - 2000000) / 1e6;
+    }
+    const double want = std::ceil(200.0 / (196.0 / 1400.0)) * PERIOD_US / 1e6;
+    std::printf("main loop every %u us: volume falls 200 -> 0 in %.4f s (0.14.4 on the %u us clock: %.4f s)\n",
+                loopUs, fallS, PERIOD_US, want);
+    if (fallS < 0 || std::fabs(fallS - want) > (PERIOD_US + loopUs) / 1e6) return 1;
+}
+"""
+
+
 def verify(database):
-    clock = firmware_clock(configured_source(database))
+    source = configured_source(database)
+    clock = firmware_clock(source)
     with tempfile.TemporaryDirectory() as directory:
         cpp = Path(directory) / "clock.cpp"
         binary = cpp.with_suffix("")
@@ -140,7 +204,13 @@ def verify(database):
         for start in (0, 2**32 - 100000, (2**32 - 98) * 1000):
             for interval in (50, PERIOD_US, 340, 1550, 5000, 22000):
                 subprocess.run([binary, str(start), str(interval)], check=True)
-    print("GLORB PDM envelope cadence, AGC timestamps, rollover and stall recovery verified")
+        constants = "\n".join(line for line in clock.splitlines() if line.startswith("constexpr uint32_t "))
+        cpp.write_text(LIMITER + f"constexpr uint32_t PERIOD_US = {PERIOD_US};\n" + constants + "\n"
+                       + limiter_path(source) + LIMITER_DRIVER)
+        subprocess.run(["c++", "-std=c++17", "-O2", cpp, "-o", binary], check=True)
+        for interval in (50, 280, PERIOD_US, 900, 1550, 5000):
+            subprocess.run([binary, str(interval)], check=True)
+    print("GLORB PDM envelope cadence, AGC timestamps, rollover, stall recovery and limiter cadence verified", flush=True)
 
 
 if __name__ == "__main__":

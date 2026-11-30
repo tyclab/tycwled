@@ -57,10 +57,13 @@ baseline runs on its own clock (`fleet/patches/glorb-pdm-envelope.patch`), and
 with that clock at 467 µs the Running effect answered a lasting tone at the same
 time with either cache size (345 Hz: 13.95 s with 16 KB, 13.93 s with 32 KB).
 AudioReactive's limiter after it (rise and fall time, 80 and 1,400 ms on the
-lamps) runs each time the main loop services AudioReactive (a pass is skipped
-while the LEDs are written and less than 2 ms have passed) and counts every call
-as at least 1 ms, so above 1,000 such calls a second the volume rises and falls
-faster than configured. On the
+lamps) counts every call as at least 1 ms, so above 1,000 calls a second the
+volume rises and falls faster than configured. WLED 0.14.4 calls it once per
+main-loop pass, after that pass's one microphone step; this build calls it once
+per step of the 429 µs clock, so the main loop's own rate no longer sets it
+(`fleet/check_glorb_envelope.py`: a fall from 200 takes 0.613 s at every loop
+period from 50 µs to 5 ms, where calling it once per pass took 0.400 s at the
+lamps' 280 µs). The figures below were recorded before that change. On the
 same bench recordings, 0.85 to 1.10 s after the tone stopped, Running advanced
 this many steps per frame:
 
