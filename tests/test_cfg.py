@@ -123,6 +123,16 @@ class Overlays(unittest.TestCase):
                 self.assertTrue(0 < output["maxpwr"] <= 6000, (path, output["maxpwr"]))
                 self.assertTrue(55 <= output["ledma"] < 255, (path, output["ledma"]))
 
+    def test_every_dodeca_hands_its_engine_the_master_brightness(self):
+        # tyclab/tycExoyWled's original output stage takes WLED's output brightness, scaledBri(getBrightness()), into
+        # the Exoy engine 1:1 from 60 to 255 (the original app's slider range). That is the master brightness only with
+        # brightness gamma off ("gc" "bri" 1: WLED 16.0.1 cfg.cpp sets gammaCorrectBri for any other value) and the
+        # brightness multiplier at 100 %; the colour gamma (col, val 2.8) stays for the stock looks.
+        for path in DODECA:
+            light = self.load(path)["light"]
+            self.assertEqual(light.get("scale-bri"), 100, path)
+            self.assertEqual(light["gc"], {"bri": 1, "col": 2.8, "val": 2.8}, path)
+
     def test_every_output_an_overlay_writes_limits_its_current(self):
         # WLED 16.0.1 (bus_manager.cpp): an LED current of 0 turns an output's limiter off, and a global limit above 0
         # takes the place of the per-output ones. So each output has an LED current above 0 and a limit above 0, its
