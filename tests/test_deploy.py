@@ -159,18 +159,35 @@ class Deploy(Rollout):
         self.assertEqual((state["bri"], state["seg"][0]["fx"], state["seg"][0]["sx"]), (90, 1, 200))
         self.assertEqual([r for r in lamp.requests if r[0] == "POST" and (r[2] or {}).get("v")], [])
 
-    def test_after_a_restart_the_restarts_own_fields_go_back_and_another_writers_stay(self):
-        # The review's case: after the flash's restart a brightness rule writes {"on": false, "bri": 45} and nothing
-        # else. The power reads as the boot left it and the segments are the boot's: both go back; the brightness stays.
+    def after_restart(self, *bodies):
+        """A lit lamp flashed; after its restart another writer sends `bodies`. Returns the line, the state before and
+        the state after."""
         lamp = self.moon()
         lamp.write({"ps": 1})
         lamp.loop()
         before = lamp.state()
-        lamp.boot_writers = [lambda lamp: lamp.write({"on": False, "bri": 45})]
+        lamp.boot_writers = [lambda lamp: [lamp.write(body) for body in bodies]]
         line = self.deploy(lamp, self.b)
-        self.assertEqual((line["result"], line["look"]), ("deployed", "left"))
-        state = lamp.state()
-        self.assertEqual((state["on"], state["bri"], state["seg"]), (True, 45, before["seg"]))
+        return line, before, lamp.state()
+
+    def test_after_a_restart_a_lamp_another_writer_keeps_dark_stays_dark(self):
+        # The review's cases: a brightness rule writes {"on": false, "bri": 45}, then the room's off look {"on": false}.
+        # The power reads as the boot's, but another writer's brightness shows: the power stays off, the segments of
+        # the look from before go back (they do not light a dark lamp), the brightness stays.
+        for bodies in (({"on": False, "bri": 45},), ({"on": False, "bri": 45}, {"on": False})):
+            with self.subTest(bodies=bodies):
+                line, before, state = self.after_restart(*bodies)
+                self.assertEqual((line["result"], line["look"]), ("deployed", "left"))
+                self.assertEqual((state["on"], state["bri"], state["seg"]), (False, 45, before["seg"]))
+
+    def test_after_a_restart_another_writers_power_and_brightness_stay_and_the_segments_go_back(self):
+        for body, on, bri in (({"on": True}, True, 200), ({"bri": 90}, True, 90)):
+            with self.subTest(body=body):
+                line, before, state = self.after_restart(body)
+                self.assertEqual((line["look"], state["on"], state["bri"], state["seg"]), ("left", on, bri, before["seg"]))
+
+    def test_after_a_restart_the_line_says_what_it_expected_and_read(self):
+        line, before, state = self.after_restart({"on": False, "bri": 45})
         self.assertIn("  state: not the boot state the restart leaves (expected on False, bri 255, no preset, default "
                       "segments; read on False, bri 45, preset -1, effects [0])", self.printed)
         self.assertNotIn("another writer", self.printed)
@@ -499,7 +516,7 @@ class Deploy(Rollout):
         line = self.deploy(lamp, self.b)
         self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
         self.assertIn("its colour gamma is back", line["reason"])
-        self.assertEqual(lamp.cfg["light"]["gc"]["col"], 2.8)
+        self.assertEqual((lamp.cfg["light"]["gc"]["col"], line["look"]), (2.8, "restored"))
         self.assert_locked(lamp)
 
     def test_a_lamp_whose_settings_do_not_lock_fails_at_the_end(self):

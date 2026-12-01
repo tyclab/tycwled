@@ -294,7 +294,8 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
   left ends, the preset marker comes back also where the look is already on the lamp, the lamp's own answer to
   the write decides, and a lamp that plays a playlist sent whole (playlist 0) gets its presets written and not
   recalled, as nothing could start it again. After a restart or an ended playback the tool's own change goes back
-  field by field where the lamp still shows it; what another writer set since stays. A changed file is written over
+  field by field where the lamp still shows it, never lighting a lamp another writer keeps dark; what another
+  writer set since stays. A changed file is written over
   its old copy where both fit, else the old copy
   goes first; the old copy must read whole by the lamp's file list, and every failure puts it back and reads it
   back. The PIN session opens again after every restart.

@@ -1373,7 +1373,9 @@ def boot_change(before, boot, presets=None, stopped=False):
 
     def undo(state):
         request = {}
-        if known and bool(state.get("on")) == bool(on):
+        # The power goes back where it reads as the boot's, but never lights a lamp that reads dark while another
+        # writer's fields show: that writer may keep it dark. A whole boot state takes the whole look (put_look_back).
+        if known and bool(state.get("on")) == bool(on) and (state.get("on") or not before.get("on")):
             request["on"] = before.get("on")
         if known and state.get("bri") == bri:
             request |= {"bri": before.get("bri"), "on": request.get("on", state.get("on"))}  # a bare bri switches on
@@ -2013,6 +2015,8 @@ def undo_failed_upload(a, info0, state0, answer):
         time.sleep(5)
         outcome, _, _ = put_look_back(a.host, state0, change=boot_change(
             state0, get(a.host, "/json/cfg").get("def", {}), presets_of(readback(a.host, "/presets.json"))))
+        if outcome and getattr(a, "looks", None) is not None:
+            a.looks.append(outcome)
         return (f"The lamp {'restarted by itself' if alone else 'was restarted to undo the segment reset of the upload'}, "
                 f"runs vid {info.get('vid')} and " + {
                     "restored": "got its look back", "left": "got back the fields its restart had set, the rest stands",
