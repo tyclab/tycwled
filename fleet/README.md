@@ -281,8 +281,10 @@ and every file it names. [`bundle-fleet.json`](bundle-fleet.json) is the family'
 usermods, effect map, inputs and `epoch`, per lamp its image and content. Every lamp's cfg ends with
 [`remotes.json`](remotes.json): the three remotes tycpve's `wled:remotes` pairs, Wi-Fi sleep off as it sets it, and
 ESP-NOW on, which that job left as each lamp had it (on 2026-12-01 every reachable lamp had it on). A lamp file's
-name is a plain file name other than `tyclamps.json`, `presets.json` and `cfg.json`. [`bundle.py`](bundle.py)
-assembles and checks the bundle from the files tracked at the tagged commit.
+name is a plain file name, not `tyclamps.json` or `presets.json`, without `cfg.json` or `sec` in it and not starting
+with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never serves one that holds `sec`, and takes
+`index.*` for its own page. [`bundle.py`](bundle.py) assembles and checks the bundle from the files tracked at the
+tagged commit.
 
 A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag

@@ -232,8 +232,15 @@ def effect_ids(presets):
 
 
 LAMP_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-# The rollout tool keeps these names for its marker, the presets and the config: never a lamp file's.
-TOOL_FILES = ("tyclamps.json", "presets.json", "cfg.json")
+# The rollout tool keeps its marker's and the presets' names. WLED 16.0.1 matches by substring: an upload whose name
+# holds "cfg.json" restarts the lamp (wled_server.cpp), one holding "sec" is never served (file.cpp handleFileRead),
+# and a file "index.*" stands in for its own page.
+TOOL_FILES = ("tyclamps.json", "presets.json")
+
+
+def lamp_file_refused(name):
+    return not LAMP_FILE.fullmatch(name) or name in TOOL_FILES or "cfg.json" in name or "sec" in name or \
+        name.startswith("index.")
 
 
 def read_file(path):
@@ -293,7 +300,7 @@ def lamp_entries(table, sources, images, put):
         files, names = [], set()
         for path in lamp.get("files") or []:
             file_name = posixpath.basename(path)
-            if not LAMP_FILE.fullmatch(file_name) or file_name in TOOL_FILES:
+            if lamp_file_refused(file_name):
                 raise BundleError(f"lamp {key}: {path}: the rollout tool writes no lamp file called {file_name!r}")
             if file_name in names:
                 raise BundleError(f"lamp {key}: two files are called {file_name}")

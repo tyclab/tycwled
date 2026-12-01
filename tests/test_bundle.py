@@ -362,10 +362,22 @@ class Refusals(unittest.TestCase):
             self.assert_refused(Repo(self, files={"overlays/g-presets.json": presets}), ["glorb", "preset 2", word])
 
     def test_a_lamp_file_name_the_rollout_tool_does_not_write_is_refused(self):
-        for name in ("presets.json", "cfg.json", "tyclamps.json", ".arms.gif", "arms one.gif", "-arms.gif"):
+        # WLED 16.0.1 matches names by substring: an upload whose name holds "cfg.json" restarts the lamp, one holding
+        # "sec" is never served (file.cpp), so its read-back fails; a file "index.*" stands in for its own page.
+        for name in ("presets.json", "cfg.json", "tyclamps.json", ".arms.gif", "arms one.gif", "-arms.gif",
+                     "old-cfg.json", "cfg.json.gif", "secret.gif", "insect.gif", "index.htm", "index.gif"):
             table = copy.deepcopy(TABLE)
             table["lamps"]["moon"]["files"] = ["squid/" + name]
             self.assert_refused(Repo(self, table, {"squid/" + name: b"x"}), ["moon", name])
+
+    def test_a_lamp_file_name_that_only_resembles_them_is_kept(self):
+        table = copy.deepcopy(TABLE)
+        table["lamps"]["moon"]["files"] = ["squid/index-arms.gif", "squid/cfg-arms.gif"]
+        repo = Repo(self, table, {"squid/index-arms.gif": b"x", "squid/cfg-arms.gif": b"y"})
+        commit = repo.commit()
+        code, out, err = repo.build(self, repo.tag("2612010", commit), commit)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([f["name"] for f in manifest(out)["lamps"]["moon"]["files"]], ["index-arms.gif", "cfg-arms.gif"])
 
     def test_a_cfg_that_is_no_object_or_asks_for_no_string_is_refused(self):
         for cfg, word in (([1, 2], "no JSON object"), ({"wledlab": {"info": {"exoy_output": 2.8}}}, "2.8")):
