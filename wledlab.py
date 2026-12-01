@@ -1397,6 +1397,8 @@ def _cmd_install(a, access=None):
                 get(a.host, "/json/info"); break
             except Exception:
                 pass
+        if access is not None:
+            access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
     if restart_look is not None and not recall and not restore_look(a.host, restart_look):
         raise LookFailure("the look from before the restart did not come back")
@@ -1924,6 +1926,7 @@ def _cmd_flash(a, access):
         expected_cfg = exoy_set(a, cfg0, expected_cfg, True)
         print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
     if access:
+        access.unlock()  # the restart closed the PIN session; it is open again before anything that needs it
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
     # A dark controller can have its startup playlist loaded, waiting for power. In 16.0.1

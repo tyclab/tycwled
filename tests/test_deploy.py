@@ -245,6 +245,25 @@ class Deploy(Rollout):
             self.assertEqual((wledlab.settings_request("lamp", "/settings/sec"), wledlab.settings_request("lamp", "/update")),
                              (401, 401))
 
+    def test_a_cfg_change_that_needs_a_restart_ends_done(self):
+        # The restart closes the PIN session (wled.h: correctPIN only without a PIN); the done marker needs it again.
+        lamp = self.moon()
+        look = lamp.state()
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMoon", "mdns": "tycmond"}},)))
+        self.assertEqual((line["result"], line["written"]), ("deployed", ["cfg"]))
+        self.assertEqual((lamp.uptime, lamp.files["/tyclamps.json"], lamp.state()), (5, marker(B, "done"), look))
+        self.assert_locked(lamp)
+
+    def test_a_lamp_with_its_pin_set_and_the_ota_lock_off_is_flashed_installed_and_done(self):
+        # As a rollout broken off in the flash leaves a lamp: no OTA lock to restore, so nothing reopened the session.
+        lamp = self.moon(ota_lock=False)
+        bundle = write_bundle(os.path.join(self.dir, "c"), B, vid=NEW, presets=SLOWER, files=(("squid-eyes.gif", gif("squid-ink.gif")),))
+        line = self.deploy(lamp, bundle)
+        self.assertEqual((line["result"], line["written"]), ("deployed", ["squid-eyes.gif", "presets.json"]))
+        self.assertEqual((lamp.vid, lamp.files["/squid-eyes.gif"], lamp.files["/tyclamps.json"]),
+                         (NEW, gif("squid-ink.gif"), marker(B, "done")))
+        self.assert_locked(lamp)
+
     def test_a_lamp_whose_settings_do_not_lock_fails_at_the_end(self):
         lamp = self.moon()
         lamp.stuck_open = True
