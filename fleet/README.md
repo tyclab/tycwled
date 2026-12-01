@@ -279,26 +279,30 @@ A release of the fleet family is one bundle: `bundle.json` names each image, the
 cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
 and every file it names. [`bundle-fleet.json`](bundle-fleet.json) is the family's table: per image its release name,
 usermods, effect map, inputs and `epoch`, per lamp its image and content. Every lamp's cfg ends with
-[`remotes.json`](remotes.json): the three remotes, ESP-NOW on and Wi-Fi sleep off, as tycpve's
-`wled:remotes` sets them. [`bundle.py`](bundle.py) assembles and checks the bundle from the files tracked at the
-tagged commit.
+[`remotes.json`](remotes.json): the three remotes tycpve's `wled:remotes` pairs, Wi-Fi sleep off as it sets it, and
+ESP-NOW on, which that job left as each lamp had it (on 2026-12-01 every reachable lamp had it on). A lamp file's
+name is a plain file name other than `tyclamps.json`, `presets.json` and `cfg.json`. [`bundle.py`](bundle.py)
+assembles and checks the bundle from the files tracked at the tagged commit.
 
 A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
 whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
-family tag, or when a family tag sits on a commit that is neither the tagged one nor its ancestor: a release tags the
-top of the family's history, and a rollback is a hold where the lamps' pins live. It builds only the images whose source differs from the previous bundle's
-(the newest earlier release with a `bundle.json`). An image's source is the hash of the tracked files its inputs name
-(build script, overrides, patches, usermods and the checks its build runs; not the release workflow), its table entry
-and the WLED version. A built image carries the stamp as its `vid` and is a release asset with its `.elf`; the others
-keep their file, `vid` and `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a
-test or the docs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a
+family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
+release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off
+main never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds
+only the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An
+image's source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the
+checks its build runs; not the release workflow), its effect map, its table entry and the WLED version. A built image
+carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
+`built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
+the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a
 listed file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map,
-or when a cfg file asks for a `/json/info` value (`"wledlab"`) its image does not carry. The release is created as a
-draft, gets its assets, and is then published.
+or when the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release
+is created as a draft, gets its assets, and is then published.
 
 The first bundle adopts the images named in [`bundle-seed.json`](bundle-seed.json), the builds the lamps ran before it,
-where the source at the seed's commit equals the source at the tag.
+where the source at the seed's commit equals the source at the tag. Its tag sits on the commit of every image it adopts
+or a later one, with a stamp above their `vid`s.
 
 ```sh
 tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)   # a later release that day: 1, 2, ...

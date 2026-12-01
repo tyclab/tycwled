@@ -237,6 +237,71 @@ class Manifest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("schema", err)
 
+    def built(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        code, out, err = repo.build(self, repo.tag("2612010", commit), commit)
+        self.assertEqual(code, 0, err)
+        return out
+
+    def rewrite_tar(self, out, change):
+        path = os.path.join(out, "bundle.tar.gz")
+        with tarfile.open(path) as tar:
+            members = [(m.name, tar.extractfile(m).read()) for m in tar]
+        with tarfile.open(path, "w:gz") as tar:
+            for name, data in change(members):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+
+    def rewrite_manifest(self, out, change):
+        doc = manifest(out)
+        change(doc)
+        with open(os.path.join(out, "bundle.json"), "w") as f:
+            json.dump(doc, f)
+        os.remove(os.path.join(out, "bundle.tar.gz"))
+
+    def test_verify_refuses_a_tar_that_differs_from_the_manifest_or_its_files(self):
+        changes = {
+            "lacks a member": lambda ms: [(n, d) for n, d in ms if n != "images/img_a.bin"],
+            "member with other bytes": lambda ms: [(n, d + b"x" if n == "images/img_a.bin" else d) for n, d in ms],
+            "other bundle.json": lambda ms: [(n, d + b" " if n == "bundle.json" else d) for n, d in ms],
+            "a name twice": lambda ms: ms + [ms[0]]}
+        for label, change in changes.items():
+            out = self.built()
+            self.assertEqual(run("verify", "--bundle", out)[0], 0)
+            self.rewrite_tar(out, change)
+            self.assertEqual(run("verify", "--bundle", out)[0], 1, label)
+
+    def test_verify_refuses_a_path_outside_the_bundle_and_a_path_listed_twice(self):
+        def escape(doc):
+            doc["lamps"]["moon"]["files"][0]["path"] = "../arms.gif"
+
+        def twice(doc):
+            doc["lamps"]["spare"]["cfg"] = doc["lamps"]["moon"]["cfg"]
+        for label, change, word in (("outside", escape, "../arms.gif"), ("twice", twice, "lamps/moon/cfg/0-moon.json")):
+            out = self.built()
+            self.rewrite_manifest(out, change)
+            code, _, err = run("verify", "--bundle", out)
+            self.assertEqual(code, 1, label)
+            self.assertIn(word, err, label)
+
+    def test_the_same_build_twice_gives_the_same_bytes(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        tag = repo.tag("2612010", commit)
+        outs = [repo.build(self, tag, commit)[1] for _ in range(2)]
+
+        def tree(out):
+            found = {}
+            for root, _, names in os.walk(out):
+                for name in names:
+                    with open(os.path.join(root, name), "rb") as f:
+                        found[os.path.relpath(os.path.join(root, name), out)] = f.read()
+            return found
+        self.assertEqual(tree(outs[0]), tree(outs[1]))
+        self.assertIn("bundle.tar.gz", tree(outs[0]))
+
 
 class Refusals(unittest.TestCase):
     def assert_refused(self, repo, words, images=None):
@@ -282,6 +347,57 @@ class Refusals(unittest.TestCase):
         table = copy.deepcopy(TABLE)
         table["lamps"]["moon"]["files"].append("maps/arms.gif")
         self.assert_refused(Repo(self, table, {"maps/arms.gif": b"GIF89a other"}), ["moon", "arms.gif"])
+
+    def test_a_segment_given_as_one_object_is_checked_and_an_fx_that_is_no_integer_is_refused(self):
+        # WLED reads a lone segment object as the first segment (json.cpp deserializeState).
+        for seg, word in (({"fx": 222}, "fx 222"), ([{"fx": "222"}], "'222'"), ([{"fx": True}], "True")):
+            presets = copy.deepcopy(FILES["overlays/g-presets.json"])
+            presets["2"]["seg"] = seg
+            self.assert_refused(Repo(self, files={"overlays/g-presets.json": presets}), ["glorb", "preset 2", word])
+
+    def test_a_lamp_file_name_the_rollout_tool_does_not_write_is_refused(self):
+        for name in ("presets.json", "cfg.json", "tyclamps.json", ".arms.gif", "arms one.gif", "-arms.gif"):
+            table = copy.deepcopy(TABLE)
+            table["lamps"]["moon"]["files"] = ["squid/" + name]
+            self.assert_refused(Repo(self, table, {"squid/" + name: b"x"}), ["moon", name])
+
+    def test_a_cfg_that_is_no_object_or_asks_for_no_string_is_refused(self):
+        for cfg, word in (([1, 2], "no JSON object"), ({"wledlab": {"info": {"exoy_output": 2.8}}}, "2.8")):
+            self.assert_refused(Repo(self, files={"overlays/g.json": cfg}), ["glorb", "overlays/g.json", word])
+
+    def test_the_condition_is_the_merged_cfgs_as_the_lamp_gets_one_write(self):
+        # The tool merges the cfg list, a later file's key winning: only the last condition on a key reaches the lamp.
+        repo = Repo(self, files={"overlays/g.json": {"id": {"name": "G"}, "wledlab": {"info": {"gamma": "none-here"}}}})
+        commit = repo.commit()
+        code, _, err = repo.build(self, repo.tag("2612010", commit), commit)
+        self.assertEqual(code, 0, err)
+
+    def test_a_nonempty_out_is_refused(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        out = repo.out(self)
+        os.makedirs(out)
+        with open(os.path.join(out, "stale"), "w") as f:
+            f.write("x")
+        code, _, err = run("build", "--table", repo.table, "--images", repo.images(self), "--tag",
+                           repo.tag("2612010", commit), "--commit", commit, "--out", out)
+        self.assertEqual(code, 1)
+        self.assertIn("not empty", err)
+        self.assertEqual(os.listdir(out), ["stale"])
+
+    def test_an_input_glob_star_stays_in_its_directory_and_matches_whole_paths(self):
+        self.assertTrue(bundle.glob("usermods/*.cpp").match("usermods/fx.cpp"))
+        self.assertFalse(bundle.glob("usermods/*.cpp").match("usermods/fx/fx.cpp"))
+        self.assertTrue(bundle.glob("usermods/**").match("usermods/fx/fx.cpp"))
+        self.assertFalse(bundle.glob("fleet/build.sh").match("fleet/build.sh.orig"))
+        self.assertFalse(bundle.glob("fleet/build.sh").match("xfleet/build.sh"))
+
+    def test_the_wled_version_is_part_of_every_source(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        before = run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1]
+        repo.set_table(dict(TABLE, wled="16.0.2"))
+        self.assertNotEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1], before)
 
     def test_an_input_that_matches_no_tracked_file_fails(self):
         table = copy.deepcopy(TABLE)
@@ -354,11 +470,48 @@ class CarryForward(unittest.TestCase):
         commit = repo.commit()
         self.assertEqual(repo.needs_build("--commit", commit)[1], ["img_a", "img_b"])
 
+    def test_a_changed_effect_map_rebuilds_its_image(self):
+        # A carried image keeps its map's ids: a map that gains one names an effect the carried build never checked.
+        repo = Repo(self)
+        first, previous = self.first_release(repo)
+        presets = copy.deepcopy(FILES["overlays/g-presets.json"])
+        presets["2"]["seg"][0]["fx"] = 222
+        commit = repo.commit({"maps/b.json": dict(FILES["maps/b.json"], **{"222": "New"}),
+                              "overlays/g-presets.json": presets})
+        tag = repo.tag("2612011", commit)
+        self.assertEqual(repo.needs_build("--tag", tag, "--commit", commit, "--previous", previous)[1], ["img_b"])
+        code, _, err = repo.build(self, tag, commit, {}, "--previous", previous)
+        self.assertEqual(code, 1)
+        self.assertIn("img_b", err)
+
+    def test_a_carried_image_that_is_not_the_previous_bundles_is_refused(self):
+        repo = Repo(self)
+        first, previous = self.first_release(repo)
+        with open(os.path.join(previous, "images", "img_a.bin"), "ab") as f:
+            f.write(b"x")
+        commit = repo.commit({"CHANGELOG.md": "y\n"})
+        code, _, err = repo.build(self, repo.tag("2612011", commit), commit, {}, "--previous", previous)
+        self.assertEqual(code, 1)
+        self.assertIn("img_a", err)
+
+    def test_a_previous_bundle_of_another_family_or_schema_is_refused(self):
+        for key, value in (("family", "exoy"), ("schema", 2)):
+            repo = Repo(self)
+            first, previous = self.first_release(repo)
+            doc = manifest(previous)
+            doc[key] = value
+            with open(os.path.join(previous, "bundle.json"), "w") as f:
+                json.dump(doc, f)
+            commit = repo.commit({"CHANGELOG.md": "y\n"})
+            code, _, err = repo.needs_build("--tag", repo.tag("2612011", commit), "--commit", commit, "--previous", previous)
+            self.assertEqual(code, 1, key)
+            self.assertIn(str(value), err, key)
+
 
 class Seed(unittest.TestCase):
-    def seeded(self, change):
-        repo = Repo(self)
-        old = repo.commit()
+    def seeded(self, change, repo=None):
+        repo = repo or Repo(self)
+        old = repo.commit({"CHANGELOG.md": "# Changelog\n\n- seed\n"})
         assets = tempfile.mkdtemp(prefix="bundle-seed-")
         self.addCleanup(shutil.rmtree, assets)
         seed = {"images": {}}
@@ -399,6 +552,29 @@ class Seed(unittest.TestCase):
         code, _, err = repo.build(self, repo.tag("2612010", commit), commit, {}, "--seed", seed, "--seed-assets", assets)
         self.assertEqual(code, 1)
         self.assertIn("img_a", err)
+
+    def test_the_first_tag_sits_on_or_after_the_seeds_commit(self):
+        # The lamps run the seed's builds: a first tag on an older commit would roll them back to older content.
+        repo = Repo(self)
+        older = repo.commit()
+        repo, commit, seed, assets = self.seeded({"CHANGELOG.md": "# Changelog\n\n- x\n"}, repo)
+        tag = repo.tag("2612010", older)
+        code, _, err = repo.needs_build("--tag", tag, "--commit", older, "--seed", seed)
+        self.assertEqual(code, 1)
+        self.assertIn("img_a", err)
+        code, _, err = repo.build(self, tag, older, {}, "--seed", seed, "--seed-assets", assets)
+        self.assertEqual(code, 1)
+
+    def test_the_first_stamp_is_above_every_adopted_vid(self):
+        repo, commit, seed, assets = self.seeded({"glorb/fx.cpp": "int g3;\n"})
+        for stamp in ("2611300", "2611290"):
+            tag = repo.tag(stamp, commit)
+            code, _, err = repo.build(self, tag, commit, {"img_b": b"\xe9 b source-0.14.4"}, "--seed", seed,
+                                      "--seed-assets", assets)
+            self.assertEqual(code, 1, stamp)
+            self.assertIn("2611300", err)
+            repo.git("tag", "-d", tag)
+        self.assertEqual(repo.needs_build("--tag", repo.tag("2611301", commit), "--commit", commit, "--seed", seed)[0], 0)
 
 
 class TagRule(unittest.TestCase):
@@ -451,13 +627,26 @@ class TagRule(unittest.TestCase):
         second = repo.commit({"CHANGELOG.md": "x\n"})
         newer = repo.tag("2612010", second)
         self.refused(repo, f"fleet-2612012-{first[:7]}", first, [newer])
+
+    def test_a_family_tag_off_main_holds_no_release_back(self):
+        # Such a tag never published (its release was refused), and fleet-* tags cannot be deleted.
+        repo = Repo(self)
+        first = repo.commit()
+        repo.tag("2612010", first)
         side = repo.commit({"CHANGELOG.md": "side\n"}, on_main=False)
-        repo.git("reset", "-q", "--hard", second)
-        third = repo.commit({"CHANGELOG.md": "y\n"})
-        off_line = repo.tag("2612011", side)
-        self.refused(repo, f"fleet-2612012-{third[:7]}", third, [off_line])
-        repo.git("tag", "-d", off_line)
-        self.assertEqual(repo.needs_build("--tag", f"fleet-2612012-{third[:7]}", "--commit", third)[0], 0)
+        repo.tag("9912310", side)
+        repo.tag("2612011", side)
+        repo.git("reset", "-q", "--hard", first)
+        second = repo.commit({"CHANGELOG.md": "y\n"})
+        self.assertEqual(repo.needs_build("--tag", f"fleet-2612012-{second[:7]}", "--commit", second)[0], 0)
+
+    def test_a_mistyped_high_stamp_on_main_holds_every_later_stamp_above_it(self):
+        repo = Repo(self)
+        first = repo.commit()
+        mistyped = repo.tag("9912310", first)
+        second = repo.commit({"CHANGELOG.md": "y\n"})
+        self.refused(repo, f"fleet-2612020-{second[:7]}", second, [mistyped])
+        self.assertEqual(repo.needs_build("--tag", f"fleet-9912311-{second[:7]}", "--commit", second)[0], 0)
 
     def test_the_previous_release_is_the_newest_earlier_one_of_the_family(self):
         tags = "fleet-2612010-aaaaaaa\nfleet-2612011-bbbbbbb\nfleet-20261130-50fb217\nexoy-2612019-ccccccc\n" \
@@ -536,6 +725,10 @@ class RealTree(unittest.TestCase):
         # glorb_fx is compiled into fleet_glorb alone: fleet_esp32 and fleet_gledopto of fleet-20261130-5b76b6d hold
         # none of its own strings, fleet_glorb of fleet-20261130-50fb217 holds them.
         before, after = self.sources(self.head.blobs), self.changed("glorb/usermod/glorb_fx/glorb_fx.cpp")
+        self.assertEqual([name for name in before if after[name] != before[name]], ["fleet_glorb"])
+
+    def test_a_changed_effect_map_rebuilds_its_image_only(self):
+        before, after = self.sources(self.head.blobs), self.changed("glorb/wled16-port/effects.json")
         self.assertEqual([name for name in before if after[name] != before[name]], ["fleet_glorb"])
 
     @unittest.skipUnless(os.path.exists(SEED), "no seed: the family has released a bundle")

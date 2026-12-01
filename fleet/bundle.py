@@ -121,13 +121,18 @@ def source(table, name, blobs, strict=True):
         if strict and not hits:
             raise BundleError(f"input {pattern!r} of {name} matches no tracked file")
         picked.update(hits)
+    # A carried image keeps the effect ids its build was checked against: its map is one of its sources.
+    if image.get("effects") in blobs:
+        picked[image["effects"]] = blobs[image["effects"]]
+    elif image.get("effects") and strict:
+        raise BundleError(f"effect map {image['effects']} of {name} is not tracked")
     doc = {"files": sorted(picked.items()), "entry": image, "wled": table["wled"]}
     return sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
 
 
 def check_tag(repo, family, tag, commit, main):
     """The stamp of a tag `<family>-<YYMMDDN>-<short sha>` on `commit`, which is on main, above every stamp of the
-    family's tags and the commit or a descendant of every one of them."""
+    family's tags on main and the commit or a descendant of every one of them. A tag off main never published."""
     m = TAG.fullmatch(tag)
     if not m or m["family"] != family:
         raise BundleError(f"tag {tag!r} is not {family}-<YYMMDDN>-<7 hex of the tagged commit>")
@@ -148,9 +153,11 @@ def check_tag(repo, family, tag, commit, main):
         o = TAG.fullmatch(other)
         if other == tag or not o or o["family"] != family:
             continue
+        at = resolve(repo, other)
+        if not is_ancestor(repo, at, main):
+            continue
         if int(o["stamp"]) >= stamp:
             raise BundleError(f"{other} has stamp {o['stamp']}: {tag}'s stamp must be above every {family} tag's")
-        at = resolve(repo, other)
         if not is_ancestor(repo, at, commit):
             raise BundleError(f"{other} tags {at[:7]}, which is not {commit[:7]} or an ancestor of it: a release "
                               "tags the top of the family's history (a rollback is a hold in tyclamps)")
@@ -194,6 +201,20 @@ def plan(table, sources, previous_doc=None, seed=None, base=None):
     return out
 
 
+def check_seed(repo, decisions, commit, stamp=None):
+    """The first bundle starts where the lamps are: on the commit of every image it adopts or a later one, with a
+    stamp above their vids."""
+    for name, d in decisions.items():
+        if d["how"] != "adopt":
+            continue
+        entry = d["from"]
+        if not is_ancestor(repo, entry["commit"], commit):
+            raise BundleError(f"image {name}: the seed's commit {entry['commit'][:7]} is not {commit[:7]} or an "
+                              "ancestor of it: the first bundle tags that commit or a later one")
+        if stamp is not None and stamp <= entry["vid"]:
+            raise BundleError(f"image {name}: the stamp {stamp} is not above the seed's vid {entry['vid']}")
+
+
 def merged(base, over):
     out = json.loads(json.dumps(base))
     for key, value in over.items():
@@ -203,9 +224,21 @@ def merged(base, over):
 
 def effect_ids(presets):
     for key, preset in presets.items():
-        for seg in (preset.get("seg") or []) if isinstance(preset, dict) else []:
+        segments = (preset.get("seg") or []) if isinstance(preset, dict) else []
+        # WLED reads a lone segment object as the first segment (json.cpp deserializeState).
+        for seg in [segments] if isinstance(segments, dict) else segments:
             if isinstance(seg, dict) and "fx" in seg:
                 yield key, seg["fx"]
+
+
+LAMP_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The rollout tool keeps these names for its marker, the presets and the config: never a lamp file's.
+TOOL_FILES = ("tyclamps.json", "presets.json", "cfg.json")
+
+
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def lamp_entries(table, sources, images, put):
@@ -224,19 +257,21 @@ def lamp_entries(table, sources, images, put):
             except BundleError as e:
                 raise BundleError(f"lamp {key}: {e}") from None
 
-        cfg = []
+        cfg, whole = [], {}
         for i, path in enumerate(lamp.get("cfg") or []):
             data = read(path)
             doc = json.loads(data)
             if not isinstance(doc, dict):
                 raise BundleError(f"lamp {key}: {path} is no JSON object")
-            for field, want in ((doc.get("wledlab") or {}).get("info") or {}).items():
-                if not isinstance(want, str):
-                    raise BundleError(f"lamp {key}: {path} needs /json/info {field} {want!r}, which no image can show")
-                if images is not None and want.encode() not in images[name]:
-                    raise BundleError(f"lamp {key}: {path} needs /json/info {field} {want!r}, which image {name} "
-                                      "does not carry")
+            whole = merged(whole, doc)
             cfg.append(put(f"lamps/{key}/cfg/{i}-{posixpath.basename(path)}", data))
+        # The tool writes the list as one document, a later file's key winning, and asks the merged conditions.
+        for field, want in ((whole.get("wledlab") or {}).get("info") or {}).items():
+            asked = f"lamp {key}: its cfg ({', '.join(lamp['cfg'])}) needs /json/info {field} {want!r}"
+            if not isinstance(want, str):
+                raise BundleError(f"{asked}, which no image can show")
+            if images is not None and want.encode() not in images[name]:
+                raise BundleError(f"{asked}, which image {name} does not carry")
         presets = None
         if lamp.get("presets"):
             data = read(lamp["presets"])
@@ -245,14 +280,21 @@ def lamp_entries(table, sources, images, put):
                 if table["wled"] not in WLED_EFFECTS:
                     raise BundleError(f"no table of WLED {table['wled']}'s own effect ids to check {key}'s presets")
                 count, reserved = WLED_EFFECTS[table["wled"]]
-                bad = [f"preset {k} fx {fx}" for k, fx in effect_ids(json.loads(data))
-                       if fx not in known and not (0 <= fx < count and fx not in reserved)]
+                bad = []
+                for k, fx in effect_ids(json.loads(data)):
+                    if isinstance(fx, bool) or not isinstance(fx, int):
+                        bad.append(f"preset {k} fx {fx!r} is no effect id")
+                    elif fx not in known and not (0 <= fx < count and fx not in reserved):
+                        bad.append(f"preset {k} fx {fx} is neither WLED {table['wled']}'s own nor in {name}'s "
+                                   f"effect map {image['effects']}")
                 if bad:
-                    raise BundleError(f"lamp {key}: {', '.join(bad)} not in {name}'s effect map {image['effects']}")
+                    raise BundleError(f"lamp {key}: {'; '.join(bad)}")
             presets = put(f"lamps/{key}/presets.json", data)
         files, names = [], set()
         for path in lamp.get("files") or []:
             file_name = posixpath.basename(path)
+            if not LAMP_FILE.fullmatch(file_name) or file_name in TOOL_FILES:
+                raise BundleError(f"lamp {key}: {path}: the rollout tool writes no lamp file called {file_name!r}")
             if file_name in names:
                 raise BundleError(f"lamp {key}: two files are called {file_name}")
             names.add(file_name)
@@ -279,8 +321,9 @@ def build(a):
     base = base_tree(a.base)
     sources = Sources(Tree(repo, commit), base)
     previous_doc = load_previous(a.previous, table) if a.previous else None
-    seed = json.load(open(a.seed)) if a.seed else None
+    seed = json.loads(read_file(a.seed)) if a.seed else None
     decisions = plan(table, sources, previous_doc, seed, base)
+    check_seed(repo, decisions, commit, stamp)
     payload = {}
 
     def put(path, data):
@@ -298,7 +341,7 @@ def build(a):
             if not os.path.isfile(built):
                 raise BundleError(f"image {name}: its sources changed (source {d['source'][:12]}), but {built} "
                                   "was not built")
-            data, vid, built_by = open(built, "rb").read(), stamp, a.tag
+            data, vid, built_by = read_file(built), stamp, a.tag
         else:
             if os.path.exists(built):
                 raise BundleError(f"image {name}: {built} was built, but its sources are those of "
@@ -306,7 +349,7 @@ def build(a):
             o = d["from"]
             where = os.path.join(a.previous, o["path"]) if d["how"] == "carry" else \
                 os.path.join(a.seed_assets or "", o["tag"], o["asset"])
-            data = open(where, "rb").read()
+            data = read_file(where)
             if sha256(data) != o["sha256"]:
                 raise BundleError(f"image {name}: {where} is not the image of sha256 {o['sha256']}")
             vid, built_by = o["vid"], o.get("built_by") or o["tag"]
@@ -412,12 +455,12 @@ def main(argv=None):
         elif a.cmd == "needs-build":
             table, repo = load_table(a.table), repo_of(a.table)
             commit = resolve(repo, a.commit)
-            if a.tag:
-                check_tag(repo, table["family"], a.tag, commit, a.main)
+            stamp = check_tag(repo, table["family"], a.tag, commit, a.main) if a.tag else None
             base = base_tree(a.base)
-            seed = json.load(open(a.seed)) if a.seed else None
+            seed = json.loads(read_file(a.seed)) if a.seed else None
             previous_doc = load_previous(a.previous, table) if a.previous else None
             decisions = plan(table, Sources(Tree(repo, commit), base), previous_doc, seed, base)
+            check_seed(repo, decisions, commit, stamp)
             print(json.dumps([name for name, d in decisions.items() if d["how"] == "build"]))
         elif a.cmd == "build":
             build(a)
