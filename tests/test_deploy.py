@@ -631,6 +631,35 @@ class Deploy(Rollout):
                 self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "install", flashed))
                 self.assertIn("huge.gif does not fit", line["reason"])
 
+    def test_a_copy_that_would_leave_no_block_for_the_marker_fails_before_a_delete(self):
+        # The curtain's numbers: 26 blocks free beside a 54-block GIF. 80 blocks would fill the file system and leave the
+        # done marker no room, so every later run would read latched; 79 leave it one.
+        for blocks, result in ((79, "deployed"), (80, "failed")):
+            with self.subTest(blocks=blocks):
+                lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin-water.gif")})
+                lamp.fs_total = lamp.used() + 26 * BLOCK
+                new = b"GIF89a" + b"x" * ((blocks - 1) * 4088 + 94)
+                self.assertEqual(wledlab.littlefs_blocks(len(new)), blocks)
+                files = EYES + (("squid-skin-water.gif", new),)
+                line = self.deploy(lamp, write_bundle(os.path.join(self.dir, f"fill-{blocks}"), B, files=files))
+                deletes = [r for r in lamp.requests if r[0] == "SET" and r[1].startswith("/edit?func=delete")]
+                self.assertEqual(line["result"], result)
+                held = lamp.files["/squid-skin-water.gif"]
+                if blocks == 79:
+                    self.assertEqual((held == new, lamp.files["/tyclamps.json"]), (True, marker(B, "done")))
+                else:
+                    self.assertEqual((line["stage"], deletes, held == gif("squid-skin-water.gif")), ("install", [], True))
+                    self.assertIn("one block for the marker", line["reason"])
+
+    def test_a_failed_upload_whose_curl_the_stop_signal_killed_names_it(self):
+        lamp = self.moon()
+        lamp.run = lambda command, **kwargs: (lamp.arrive("OTA", command[-1]), os.kill(os.getpid(), signal.SIGTERM),
+                                              SimpleNamespace(returncode=-15, stdout="", stderr=""))[2]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertTrue(line["reason"].startswith("stopped by SIGTERM during the image upload"), line["reason"])
+        self.assertEqual((lamp.ota_lock, lamp.files["/tyclamps.json"]), (True, marker(B, "deploying")))
+
     def test_a_lamp_with_a_pin_gets_its_wifi_lock_too(self):
         lamp = self.moon()
         lamp.cfg["ota"]["lock-wifi"] = False

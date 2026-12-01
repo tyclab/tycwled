@@ -1278,11 +1278,12 @@ def replace_file(host, name, raw, previous):
         raise FileFailure(name, f"{name}: the lamp's copy read {len(previous)} of its {sizes[name]} bytes; nothing of it "
                                 "was deleted or written", True)
     # Refused where it cannot fit even with the old copy gone: before the delete, not after three tries and a put-back.
+    # One block stays for the marker deploy writes last: a lamp filled to the last block would latch on every run.
     room = free_bytes(host, most=True) + (littlefs_blocks(sizes[name]) * LFS_BLOCK if name in sizes else 0)
-    if littlefs_blocks(len(raw)) * LFS_BLOCK > room:
-        raise FileFailure(name, f"{name} does not fit: it needs {littlefs_blocks(len(raw))} blocks, the lamp has room for "
-                                f"{max(room, 0) // LFS_BLOCK} even without its old copy; nothing of it was deleted or "
-                                "written", True)
+    if (littlefs_blocks(len(raw)) + 1) * LFS_BLOCK > room:
+        raise FileFailure(name, f"{name} does not fit: it needs {littlefs_blocks(len(raw))} blocks and one block for the "
+                                f"marker, the lamp has room for {max(room, 0) // LFS_BLOCK} even without its old copy; "
+                                "nothing of it was deleted or written", True)
     if not make_room(host, name, len(raw), sizes):
         raise FileFailure(name, f"{name}: the lamp did not delete its old copy; nothing of the new one was written", True)
     if put_file(host, name, raw):
@@ -2140,6 +2141,8 @@ def _cmd_flash(a, access):
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
         report = undo_failed_upload(a, info0, state0, answer)
+        if STOP:  # the stop signal reached curl too (a job's whole process group): the upload was cut by it
+            report = f"stopped by {STOP[0]} during the image upload; {report}"
         if access and (gamma_before or reset_exoy):
             try:
                 access.unlock()  # a restart of the undo closed the PIN session the cfg writes below need

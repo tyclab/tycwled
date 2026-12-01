@@ -341,10 +341,11 @@ class FileReplacement(LampCase):
         self.assertEqual(len(self.deletes(lamp)), 2)
 
     def test_a_copy_that_fits_by_bytes_but_not_by_littlefs_blocks_replaces_after_a_delete(self):
-        # 2105344 bytes are 514 blocks of 4096, 516 once littlefs keeps its CTZ pointers in them (lfs.c); 515 are free.
+        # 2105344 bytes are 514 blocks of 4096, 516 once littlefs keeps its CTZ pointers in them (lfs.c); 516 are free,
+        # which the rounded numbers do not prove, and the old copy's block stays for the marker.
         size = 2105344
         lamp = self.moon(files={"/plain.bin": b"o" * 4096})
-        lamp.fs_total = lamp.used() + 515 * BLOCK
+        lamp.fs_total = lamp.used() + 516 * BLOCK
         path = os.path.join(self.dir, "plain.bin")
         with open(path, "wb") as f:
             f.write(b"n" * size)
