@@ -1213,10 +1213,11 @@ def littlefs_blocks(size):
     return i + 1
 
 
-def free_bytes(host):
-    """The least room the lamp's file system has: /json/info "fs" gives used and total bytes / 1000, rounded down."""
+def free_bytes(host, most=False):
+    """The room the lamp's file system has at least (or with `most`, at most): /json/info "fs" gives used and total
+    bytes / 1000, rounded down (json.cpp)."""
     fs = get(host, "/json/info").get("fs", {})
-    return (fs.get("t", 0) - fs.get("u", 0)) * 1000 - 999
+    return (fs.get("t", 0) - fs.get("u", 0)) * 1000 + (999 if most else -999)
 
 
 def file_sizes(host):
@@ -1251,6 +1252,12 @@ def replace_file(host, name, raw, previous):
     if name in sizes and len(previous) != sizes[name]:
         raise FileFailure(name, f"{name}: the lamp's copy read {len(previous)} of its {sizes[name]} bytes; nothing of it "
                                 "was deleted or written", True)
+    # Refused where it cannot fit even with the old copy gone: before the delete, not after three tries and a put-back.
+    room = free_bytes(host, most=True) + (littlefs_blocks(sizes[name]) * LFS_BLOCK if name in sizes else 0)
+    if littlefs_blocks(len(raw)) * LFS_BLOCK > room:
+        raise FileFailure(name, f"REFUSED: {name} needs {littlefs_blocks(len(raw))} blocks; the lamp has room for "
+                                f"{max(room, 0) // LFS_BLOCK} even without its old copy, and nothing of it was deleted or "
+                                "written", True)
     if not make_room(host, name, len(raw), sizes):
         raise FileFailure(name, f"{name}: the lamp did not delete its old copy; nothing of the new one was written", True)
     if put_file(host, name, raw):
@@ -1259,7 +1266,9 @@ def replace_file(host, name, raw, previous):
     if name not in sizes:
         delete_file(host, name)  # no cut-off copy stays under a name a preset may show
         raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; it holds no copy of it", False)
-    back = make_room(host, name, len(previous), file_sizes(host)) and put_file(host, name, previous)
+    # A copy that is still whole (no upload got through) is left as it is: putting it back would delete it first.
+    back = readback(host, name, timeout=60) == previous or (
+        make_room(host, name, len(previous), file_sizes(host)) and put_file(host, name, previous))
     print(f"previous {name} put back:", "OK" if back else "FAILED")
     raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; " + (
         "its previous copy is back" if back else "its previous copy could not be put back"), back)

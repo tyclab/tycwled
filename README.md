@@ -130,7 +130,8 @@ A file the lamp already holds byte for byte is not sent again. A changed one is 
 copy where both fit side by side, as WLED's file system keeps the old copy until the new one is
 complete; where they do not (the curtain has room for no GIF twice), the old copy is deleted first.
 The old copy must read whole against the lamp's own file list before either, and when the new bytes
-do not read back, after three tries, the old ones go back and are read back.
+do not read back, after three tries, the old ones go back and are read back, unless the lamp still holds
+them whole. A copy that would not fit even with the old one gone is refused before anything is deleted.
 `presets.json` goes up compact, as
 WLED writes it itself; what the lamp reads back decides whether it arrived, not the upload's
 answer, and the upload is repeated until it has. If it never does, the earlier presets go back and

@@ -319,6 +319,21 @@ class FileReplacement(LampCase):
         self.install(lamp, PRESETS, files=[path])
         self.assertEqual((lamp.files["/plain.bin"] == b"n" * size, self.deletes(lamp)), (True, ["/edit?func=delete&path=%2Fplain.bin"]))
 
+    def test_a_copy_the_reported_room_does_not_prove_fits_beside_the_old_one_goes_after_a_delete(self):
+        # /json/info reports bytes / 1000 rounded down: 103 KB free can be one block short of 25 blocks or exactly 25.
+        # The tool counts on the least the numbers allow, so a copy of exactly 25 blocks goes in after a delete.
+        lamp = self.moon(files={"/plain.bin": b"o" * 4096})
+        size = max(n for n in range(24 * BLOCK, 26 * BLOCK) if wledlab.littlefs_blocks(n) == 25)
+        while lamp.used() % 1000 < 600:  # the used bytes' remainder decides what the rounded numbers say
+            lamp.files[f"/pad{len(lamp.files)}.bin"] = b"p"
+        lamp.fs_total = lamp.used() + 25 * BLOCK
+        self.assertEqual(lamp.info()["fs"]["t"] - lamp.info()["fs"]["u"], 103)
+        path = os.path.join(self.dir, "plain.bin")
+        with open(path, "wb") as f:
+            f.write(b"n" * size)
+        self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/plain.bin"] == b"n" * size, self.deletes(lamp)), (True, ["/edit?func=delete&path=%2Fplain.bin"]))
+
     def test_a_new_file_that_does_not_land_leaves_no_cut_copy(self):
         lamp = self.moon()
         path = os.path.join(self.dir, "squid-new.gif")
@@ -328,6 +343,31 @@ class FileReplacement(LampCase):
         with self.assertRaisesRegex(SystemExit, "squid-new.gif: .*holds no copy of it"):
             self.install(lamp, PRESETS, files=[path])
         self.assertNotIn("/squid-new.gif", lamp.files)
+
+    def test_an_old_copy_still_whole_after_failed_uploads_is_neither_deleted_nor_rewritten(self):
+        # The review's sizes: 216 KB on the lamp, 74 KB new, 123 KB free. The new copy fits beside the old one, so it is
+        # written over; its uploads get no answer and write nothing, and the old copy is still there, whole.
+        lamp = self.moon(files={"/squid-skin.gif": gif("squid-skin.gif")})
+        lamp.fs_total = lamp.used() + 30 * BLOCK
+        path = os.path.join(self.dir, "squid-skin.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+        self.cut(lamp, "/squid-skin.gif")
+        with self.assertRaisesRegex(SystemExit, "squid-skin.gif: .*its previous copy is back"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/squid-skin.gif"], self.deletes(lamp)), (gif("squid-skin.gif"), []))
+        self.assertEqual(len([r for r in lamp.requests if r[:2] == ("UPLOAD", "/squid-skin.gif")]), 3)
+
+    def test_a_copy_that_does_not_fit_even_without_the_old_one_is_refused_before_anything(self):
+        lamp = self.moon(files={"/plain.bin": b"o" * 4096})
+        lamp.fs_total = lamp.used() + 10 * BLOCK
+        path = os.path.join(self.dir, "plain.bin")
+        with open(path, "wb") as f:
+            f.write(b"n" * (20 * BLOCK))
+        with self.assertRaisesRegex(SystemExit, "^REFUSED: /plain.bin needs 21 blocks"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/plain.bin"], self.deletes(lamp)), (b"o" * 4096, []))
+        self.assertNotIn("/plain.bin", [r[1] for r in lamp.requests if r[0] == "UPLOAD"])
 
     def test_an_old_copy_that_reads_short_is_neither_deleted_nor_written(self):
         lamp = self.moon()

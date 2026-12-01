@@ -288,7 +288,8 @@ class Deploy(Rollout):
         huge = (("squid-eyes.gif", gif("squid-ink.gif")), ("huge.gif", b"G" * (lamp.fs_total + 1)))
         broken = write_bundle(os.path.join(self.dir, "broken"), B, files=huge)
         line = self.deploy(lamp, broken)
-        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", ["squid-eyes.gif"]))
+        # The second file is refused before anything of it is deleted or written, after the first one went up.
+        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "refusal", ["squid-eyes.gif"]))
         self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "deploying"))
         self.assert_locked(lamp)
         self.assertEqual(self.deploy(lamp, broken)["result"], "latched")
