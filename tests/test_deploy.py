@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import wledlab  # noqa: E402
 from test_flash import image  # noqa: E402
-from test_look import PRESETS, SLOWER, WAVES, LampCase, gif, wired  # noqa: E402
+from test_look import PRESETS, SLOWER, LampCase, gif, wired  # noqa: E402
 from wled16 import BLOCK, OTA_PASSWORD, PIN  # noqa: E402
 
 MAC = "00:00:5e:00:53:01"
@@ -316,13 +316,85 @@ class Deploy(Rollout):
         self.assertLess(order.index(("SET", "/edit?func=delete&path=%2Fsquid-skin-water.gif")),
                         order.index(("UPLOAD", "/squid-skin-water.gif")))
 
-    def test_a_look_the_lamp_did_not_take_fails_at_the_look(self):
+    def test_a_look_the_lamp_did_not_take_after_its_restart_fails_at_the_look(self):
         lamp = self.moon()
-        lamp.write({"tt": 0, "seg": [dict(WAVES, n="tycstation.gif")]})
+        lamp.write({"ps": 1})  # the arm waves: the look names its GIF
         lamp.untaken = {"n"}
-        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER))
+        line = self.deploy(lamp, self.b)
         self.assertEqual((line["result"], line["stage"]), ("failed", "look"))
+        self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "deploying"))
         self.assert_locked(lamp)
+
+    def test_a_lit_lamp_with_changed_presets_gets_no_state_write(self):
+        # Operator, 2026-12-01: "Stay on look". The presets are written and read back; none is recalled on screen.
+        lamp = self.moon()
+        look = lamp.state()
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER))
+        self.assertEqual((line["result"], line["written"]), ("deployed", ["presets.json"]))
+        self.assertEqual([r for r in lamp.requests if r[0] == "POST"], [])
+        self.assertEqual((lamp.state(), json.loads(lamp.files["/presets.json"])), (look, SLOWER))
+
+
+class PlaylistSentWhole(Rollout):
+    """A lamp that plays a playlist sent to it whole (playlist 0, which only its sender can start again, as Home
+    Assistant's curtain cycle) is held, nothing written, wherever the rollout would end that playlist: a flash, a cfg
+    change that needs a restart, a file it shows that must be replaced. Otherwise it rolls out and the playlist runs on."""
+
+    def cycling(self, first, **kwargs):
+        """The Moon playing presets 1 and 2 as a playlist sent whole, showing preset `first`."""
+        lamp = self.moon(**kwargs)
+        lamp.write({"on": True, "playlist": {"ps": [first, 3 - first], "dur": 2400, "transition": 0, "repeat": 0}})
+        lamp.loop()
+        self.assertEqual((lamp.state()["pl"], lamp.state()["ps"]), (0, first))
+        return lamp
+
+    def assert_held(self, bundle, first, reason):
+        for options in ((), ("--plan",), ("--force",)):
+            with self.subTest(reason=reason, options=options):
+                lamp = self.cycling(first)
+                line = self.deploy(lamp, bundle, *options)
+                self.assertEqual((line["result"], line["stage"], line["written"]), ("held", None, []))
+                self.assertIn(reason, line["reason"])
+                self.assertEqual((writes(lamp), unlocks(lamp)), ([], []))
+                self.assertEqual((lamp.files["/tyclamps.json"], lamp.state()["pl"]), (marker(A, "done"), 0))
+
+    def assert_rolled_out(self, bundle, first, written):
+        lamp = self.cycling(first)
+        line = self.deploy(lamp, bundle)
+        self.assertEqual((line["result"], line["written"]), ("deployed", written))
+        self.assertEqual((lamp.state()["pl"], lamp.files["/tyclamps.json"]), (0, marker(B, "done")))
+        self.assertEqual([r for r in lamp.requests if r[0] == "POST" and r[1] == "/json/state"], [])
+        return lamp
+
+    def changed_gif(self):
+        return write_bundle(os.path.join(self.dir, "gif"), B, files=(("squid-eyes.gif", gif("squid-ink.gif")),))
+
+    def test_a_flash_is_held(self):
+        self.assert_held(self.b, 2, "flash")
+
+    def test_a_changed_file_the_lamp_shows_is_held(self):
+        self.assert_held(self.changed_gif(), 1, "squid-eyes.gif")
+
+    def test_a_changed_file_the_lamp_does_not_show_rolls_out(self):
+        lamp = self.assert_rolled_out(self.changed_gif(), 2, ["squid-eyes.gif"])
+        self.assertEqual(lamp.files["/squid-eyes.gif"], gif("squid-ink.gif"))
+
+    def test_changed_presets_roll_out(self):
+        lamp = self.assert_rolled_out(write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER), 1, ["presets.json"])
+        self.assertEqual(json.loads(lamp.files["/presets.json"]), SLOWER)
+
+    def test_a_cfg_change_without_a_restart_rolls_out(self):
+        lamp = self.assert_rolled_out(write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMond"}},)),
+                                      1, ["cfg"])
+        self.assertEqual(lamp.cfg["id"]["name"], "TycMond")
+
+    def test_a_cfg_change_that_needs_a_restart_is_held(self):
+        self.assert_held(write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMoon", "mdns": "tycmond"}},)),
+                         1, "id.mdns")
+
+    def test_nothing_but_the_marker_rolls_out(self):
+        lamp = self.assert_rolled_out(write_bundle(os.path.join(self.dir, "c"), B), 1, [])
+        self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("UPLOAD", "/tyclamps.json")] * 2)
 
 
 if __name__ == "__main__":

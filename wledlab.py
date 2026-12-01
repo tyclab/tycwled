@@ -1266,7 +1266,9 @@ def _cmd_install(a, access=None):
             held = json.loads(held_raw)
         except ValueError:
             held = None
-    recall = a.presets and held != json.load(open(a.presets))
+    # deploy recalls nothing on screen (operator, 2026-12-01: "Stay on look"); a hand-run install checks every preset.
+    walk = getattr(a, "recall", True)
+    recall = walk and a.presets and held != json.load(open(a.presets))
     playing = get(a.host, "/json/state") if a.presets else None
     look = playing if getattr(a, "restore", False) else None
     if look and recall:
@@ -1308,7 +1310,7 @@ def _cmd_install(a, access=None):
             raise LookFailure("the look from before the upload did not come back")
     if a.presets:
         names = {ws.get("n") for v in json.load(open(a.presets)).values() if v for ws in v.get("seg", [])}
-        recall = recall or bool(changed & names)
+        recall = walk and (recall or bool(changed & names))
         if recall and playing.get("pl") == 0:
             # A playlist sent whole (Home Assistant's curtain cycle) runs as playlist 0 (playlist.cpp loadPlaylist); a
             # recall ends it (presets.cpp applyPreset) and its entries are nowhere to start it again from. It reads each
@@ -1316,14 +1318,14 @@ def _cmd_install(a, access=None):
             print("presets: not recalled: the lamp plays a playlist sent to it whole, which a recall would end for good")
             recall, whole = False, True
     if a.presets and held_raw == compact_presets(json.load(open(a.presets))):
-        print("presets: already on the lamp" + ("" if recall or whole else "; no file they show changed, not recalled"))
+        print("presets: already on the lamp" + ("" if recall or whole or not walk else "; no file they show changed, not recalled"))
     elif a.presets:
         # The same presets in another form (the repository's readable one, from before 2026-11-11) are sent once
         # more, compact, and not recalled: nothing a preset shows has changed.
         sent = upload_presets(a.host, json.load(open(a.presets)))
         wrote("presets.json")
         print("presets:", "written compact" if sent else "NOT WRITTEN", "| readback ok:", sent,
-              "" if recall or whole else "| same presets as before, not recalled")
+              "" if recall or whole or not walk else "| same presets as before, not recalled")
         if not sent:
             # The lamp may hold a cut-off file now: what it held before goes back, and nothing is recalled.
             if held is not None:
@@ -2050,6 +2052,29 @@ def lock_lamp(host, access, credentials, pin_missing):
         print("locks: settings PIN, OTA and Wi-Fi locked")
 
 
+def whole_playlist_hold(host, lamp, state, flash, overrides):
+    """Why the rollout would end the playlist sent whole (playlist 0, which only its sender can start again) the lamp
+    plays, or None: the flash's restart, a cfg change WLED takes only on a restart, or a file it shows being replaced
+    (its playback ends first, and a segment write that names an effect unloads the playlist; json.cpp)."""
+    if state.get("pl") != 0:
+        return None
+    whole = "the lamp plays a playlist sent to it whole, which "
+    if flash:
+        return whole + "the flash's restart would end"
+    if overrides:
+        before = get(host, "/json/cfg")
+        planned = connect_only_planned(before, cfg_payload(overrides, before)) if cfg_unapplied(overrides, before) else []
+        if planned:
+            return whole + f"the restart for {', '.join(planned)} would end"
+    shown = {seg.get("n") for seg in state.get("seg", []) if seg.get("fx") == IMAGE_FX}
+    for path, name in lamp["files"]:
+        if name in shown:
+            with open(path, "rb") as f:
+                if read_file(host, "/" + name) != f.read():
+                    return whole + f"replacing {name}, which it shows, would end"
+    return None
+
+
 def lamp_vid(host):
     try:
         return get(host, "/json/info").get("vid")
@@ -2084,7 +2109,7 @@ def _deploy(a, workdir, report, stage):
     if same_tag and marker.get("state") == "deploying" and not a.force:
         raise DeployEnd("latched", f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again")
     flash = info.get("vid") != lamp["vid"]
-    cfg = None
+    cfg = overrides = None
     if lamp["cfg"]:
         merged = {}
         for path in lamp["cfg"]:
@@ -2093,10 +2118,13 @@ def _deploy(a, workdir, report, stage):
         cfg = os.path.join(workdir, "cfg.json")
         with open(cfg, "w") as f:
             json.dump(merged, f)
-        needs = cfg_requirements(merged)[0]
+        needs, overrides = cfg_requirements(merged)
         unmet = [f"{k} {info.get(k)!r}, wanted {v!r}" for k, v in needs.items() if info.get(k) != v]
         if unmet and not flash:
             raise DeployEnd("failed", f"the lamp's cfg needs /json/info {needs}; it reads {'; '.join(unmet)}", "refusal")
+    hold = whole_playlist_hold(a.host, lamp, get(a.host, "/json/state"), flash, overrides)
+    if hold:
+        raise DeployEnd("held", hold)
     report["reason"] = (f"flash {info.get('vid')} to {lamp['vid']}, then install" if flash else "install") + \
         ("" if marker is None else f"; marker {marker.get('tag')} {marker.get('state')}")
     if a.plan:
@@ -2132,7 +2160,7 @@ def _deploy(a, workdir, report, stage):
                 stage[0] = "install"
                 _cmd_install(argparse.Namespace(
                     host=a.host, ledmap=None, palette=None, presets=lamp["presets"], effects=None, cfg=cfg,
-                    reboot=False, file=staged, restore=True, written=report["written"]), access)
+                    reboot=False, file=staged, restore=True, recall=False, written=report["written"]), access)
             except BaseException as failure:
                 error, failed_stage = failure, stage[0]
             try:
