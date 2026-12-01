@@ -19,9 +19,10 @@ NOT_FOUND = b"<!DOCTYPE html><html><head><title>Not found</title></head><body><h
 DENIED = "<html><body> <h2>Access Denied</h2>Please unlock OTA in security settings!</body> </html>"
 BLOCK = 4096  # a littlefs block: a file takes whole blocks
 
-# The segment fields json.cpp's differs() compares (SegmentCopy): a write that changes none of them, and no brightness,
-# power or "nl", is no change (stateChanged stays false). The name, cct, blend mode and selection are not among them.
-DIFFERS = ("col", "start", "stop", "startY", "stopY", "of", "grp", "spc", "on", "frz", "rev", "mi", "rY", "mY", "tp",
+# The segment fields json.cpp's differs() compares (SegmentCopy), and cct, whose setter marks a change itself
+# (FX_fcn.cpp setCCT): a write that changes none of them, and no brightness, power or "nl", is no change (stateChanged
+# stays false). The name, blend mode and selection are not among them.
+DIFFERS = ("cct", "col", "start", "stop", "startY", "stopY", "of", "grp", "spc", "on", "frz", "rev", "mi", "rY", "mY", "tp",
            "set", "si", "m12", "fx", "pal", "bri", "sx", "ix", "c1", "c2", "c3", "o1", "o2", "o3")
 
 
@@ -73,6 +74,11 @@ class Wled16:
             return copy.deepcopy(self.cfg)
         if path == "/json/eff":
             return list(self.eff)
+        if path.startswith("/edit?"):  # wled_server.cpp createEditHandler, func=list: behind the PIN, wsec.json left out
+            if self.pin and not self.correct_pin:
+                raise urllib.error.HTTPError(f"http://{host}{path}", 401, "Unauthorized", {}, None)
+            return [{"name": name[1:], "type": "file", "size": len(raw)} for name, raw in self.files.items()
+                    if "wsec" not in name]
         return self.state()
 
     def post(self, host, path, body):
@@ -124,7 +130,14 @@ class Wled16:
             if self.pin and not self.correct_pin:
                 return 401
             name = urllib.parse.parse_qs(path.split("?", 1)[1])["path"][0]
-            return 200 if self.files.pop(name, None) is not None else 404
+            if name not in self.files:
+                return 404
+            # The Image effect keeps the GIF it plays open (image_loader.cpp); esp_littlefs refuses to unlink an open
+            # file (vfs_littlefs_unlink: EBUSY), and the editor answers "Delete failed".
+            if any(seg.get("fx") == wledlab.IMAGE_FX and "/" + seg.get("n", "") == name for seg in self.active()):
+                return 500
+            del self.files[name]
+            return 200
         assert path == "/settings/sec", path
         if fields is None:
             return 401 if self.pin and not self.correct_pin else 200

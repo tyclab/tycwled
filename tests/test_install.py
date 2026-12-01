@@ -93,8 +93,12 @@ class Lamp:
         return 200
 
     def get(self, host, path):
+        if path.startswith("/edit?"):  # the editor's listing (wled_server.cpp, func=list)
+            return [{"name": name[1:], "type": "file", "size": len(raw)} for name, raw in self.files.items()]
         if path == "/json/info":
-            info = {"ver": "16.0.1", "leds": {}, "live": self.live_stream}
+            # A file system with room for any of these files beside its old copy (json.cpp: bytes / 1000).
+            info = {"ver": "16.0.1", "leds": {}, "live": self.live_stream,
+                    "fs": {"u": sum(map(len, self.files.values())) // 1000, "t": 983}}
             info |= {"gamma": self.gamma} if getattr(self, "gamma", None) else {}
             return info | ({"exoy_output": self.exoy_output} if getattr(self, "exoy_output", None) else {})
         if path == "/json/cfg":

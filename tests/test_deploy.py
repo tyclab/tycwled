@@ -296,6 +296,21 @@ class Deploy(Rollout):
         line = self.deploy(lamp, self.b)
         self.assertEqual((line["result"], line["stage"], line["reason"]), ("failed", "flash", "release is 'ESP32_Ethernet', expected 'ESP32'"))
 
+    def test_written_names_only_what_the_lamp_reads_back(self):
+        lamp = self.moon()
+        real = lamp.upload
+
+        def upload(host, name, path, timeout=30):
+            if name == "/presets.json":
+                lamp.arrive("UPLOAD", name, b"")
+                raise RuntimeError("curl exit 52")
+            return real(host, name, path, timeout)
+        lamp.upload = upload
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER,
+                                              files=(("squid-eyes.gif", gif("squid-ink.gif")),)))
+        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", ["squid-eyes.gif"]))
+        self.assertEqual(json.loads(lamp.files["/presets.json"]), PRESETS)
+
     def test_a_lamp_whose_settings_do_not_lock_fails_at_the_end(self):
         lamp = self.moon()
         lamp.stuck_open = True

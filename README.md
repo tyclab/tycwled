@@ -125,9 +125,11 @@ sent to the lamp whole (playlist 0, Home Assistant's curtain cycle) is not ended
 written and not recalled, and it reads each from the file when it comes to it. A preset that
 does not read back as written makes `install` exit non-zero.
 
-A file the lamp already holds byte for byte is not sent again; a changed one replaces its old copy,
-which is deleted first, as WLED's file system keeps the old copy until the new one is complete and
-the curtain has room for no GIF twice (the old bytes go back when the new ones do not land).
+A file the lamp already holds byte for byte is not sent again. A changed one is written over its old
+copy where both fit side by side, as WLED's file system keeps the old copy until the new one is
+complete; where they do not (the curtain has room for no GIF twice), the old copy is deleted first.
+The old copy must read whole against the lamp's own file list before either, and when the new bytes
+do not read back, after three tries, the old ones go back and are read back.
 `presets.json` goes up compact, as
 WLED writes it itself; what the lamp reads back decides whether it arrived, not the upload's
 answer, and the upload is repeated until it has. If it never does, the earlier presets go back and

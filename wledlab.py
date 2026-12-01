@@ -129,28 +129,33 @@ def compact_presets(presets):
     return json.dumps(presets, separators=(",", ":")).encode()
 
 
-def upload_presets(host, presets, attempts=3):
-    """Put `presets` on the lamp as its presets.json; True once the lamp reads back exactly the compact file.
+def put_file(host, name, data, attempts=3, timeout=120):
+    """Put `data` on the lamp as `name`; True once the lamp reads back exactly those bytes.
 
     What the lamp reads back decides, not the upload's answer: on 2026-11-11 tycdodeca dropped one 69 KB
     upload after 21 KB and kept the cut-off file, and wrote the next one completely without answering (curl exit 52
     both times). So the upload is repeated until the file is there."""
-    folder = tempfile.mkdtemp(prefix="wledlab-presets-")
-    path = os.path.join(folder, "presets.json")
+    folder = tempfile.mkdtemp(prefix="wledlab-file-")
+    path = os.path.join(folder, "data")
     try:
         with open(path, "wb") as f:
-            f.write(compact_presets(presets))
+            f.write(data)
         for attempt in range(attempts):
             try:
-                upload(host, "/presets.json", path, timeout=60)
+                upload(host, name, path, timeout=timeout)
             except RuntimeError as error:
-                print(f"presets: upload {attempt + 1} of {attempts} got no answer: {error}")
-            if readback(host, "/presets.json", timeout=60) == compact_presets(presets):
+                print(f"{name}: upload {attempt + 1} of {attempts} got no answer: {error}")
+            if readback(host, name, timeout=60) == data:
                 return True
             time.sleep(5)
         return False
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def upload_presets(host, presets, attempts=3):
+    """Put `presets` on the lamp as its presets.json, compact (put_file); True once it reads back."""
+    return put_file(host, "/presets.json", compact_presets(presets), attempts, timeout=60)
 
 
 def readback(ip, name, timeout=10):
@@ -1191,33 +1196,72 @@ def end_image_playback(host, state, names):
     return held
 
 
-def replace_file(host, name, path, raw, previous):
-    """Puts the file at `path` on the lamp as `name` and reads it back; exits when it does not land.
+# esp_littlefs's block (CONFIG_LITTLEFS_BLOCK_SIZE, the ESP32 flash sector): a file takes whole blocks.
+LFS_BLOCK = 4096
 
-    WLED 16.0.1 opens an upload under its name for writing (wled_server.cpp handleUpload, "w"); littlefs keeps the old
-    copy's blocks until the new copy is closed, and a write that runs out of room is never committed. So a replacement
-    needs its own size free beside the old copy, which the curtain's 107 KB free hold for none of its 136 to 219 KB
-    GIFs: the old copy is deleted first. When the new one does not land, the old bytes (`previous`) go back."""
-    old = delete_file(host, name)
-    if old not in (200, 404):
-        sys.exit(f"{name}: the lamp did not delete its old copy (HTTP {old}); nothing of the new one was written")
-    sent = upload(host, name, path, timeout=120)
-    same = readback(host, name, timeout=60) == raw
-    print(f"file {name}:", sent, "| readback ok:", same)
-    if same:
+
+def littlefs_blocks(size):
+    """The blocks littlefs gives a file of `size` bytes: its CTZ skip-list stores ctz(i) + 1 pointers of 4 bytes in
+    block i (lfs.c lfs_ctz_index, which this follows for the file's last byte)."""
+    if size <= 0:
+        return 0
+    off, room = size - 1, LFS_BLOCK - 2 * 4
+    i = off // room
+    if i:
+        i = (off - 4 * (bin(i - 1).count("1") + 2)) // room
+    return i + 1
+
+
+def free_bytes(host):
+    """The least room the lamp's file system has: /json/info "fs" gives used and total bytes / 1000, rounded down."""
+    fs = get(host, "/json/info").get("fs", {})
+    return (fs.get("t", 0) - fs.get("u", 0)) * 1000 - 999
+
+
+def file_sizes(host):
+    """The lamp's own listing of its files (wled_server.cpp /edit func=list, behind the PIN): path -> size."""
+    return {"/" + entry["name"].lstrip("/"): entry["size"] for entry in get(host, "/edit?func=list")}
+
+
+class FileFailure(SystemExit):
+    """A file that did not land. `whole` says whether the lamp holds a whole copy (the old one) under its name."""
+
+    def __init__(self, name, message, whole):
+        super().__init__(message)
+        self.name, self.whole = name, whole
+
+
+def make_room(host, name, size, sizes):
+    """Deletes the lamp's copy of `name` when `size` bytes do not fit beside it; False when the lamp refuses."""
+    if name not in sizes or littlefs_blocks(size) * LFS_BLOCK <= free_bytes(host):
+        return True
+    return delete_file(host, name) == 200
+
+
+def replace_file(host, name, raw, previous):
+    """Puts `raw` on the lamp as `name` and reads it back; exits (FileFailure) when it does not land.
+
+    WLED 16.0.1 opens an upload under its name for writing (wled_server.cpp handleUpload, "w"); littlefs commits the
+    new copy whole at close and keeps the old copy's blocks until then, and a write that runs out of room is never
+    committed. So a copy that fits beside the old one is written over it; where it does not (the curtain's 107 KB free
+    beside its 136 to 219 KB GIFs), the old copy is deleted first. Before that the old copy as read (`previous`) must be
+    whole by the lamp's own listing, and after it every failure puts that copy back and reads it back."""
+    sizes = file_sizes(host)
+    if name in sizes and len(previous) != sizes[name]:
+        raise FileFailure(name, f"{name}: the lamp's copy read {len(previous)} of its {sizes[name]} bytes; nothing of it "
+                                "was deleted or written", True)
+    if not make_room(host, name, len(raw), sizes):
+        raise FileFailure(name, f"{name}: the lamp did not delete its old copy; nothing of the new one was written", True)
+    if put_file(host, name, raw):
+        print(f"file {name}: written | readback ok: True")
         return
-    if old == 200:
-        folder = tempfile.mkdtemp(prefix="wledlab-file-")
-        try:
-            copy = os.path.join(folder, "previous")
-            with open(copy, "wb") as f:
-                f.write(previous)
-            delete_file(host, name)
-            upload(host, name, copy, timeout=120)
-            print(f"previous {name} put back:", "OK" if readback(host, name, timeout=60) == previous else "FAILED")
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
-    sys.exit(f"{name}: the lamp does not read back the uploaded bytes")
+    if name not in sizes:
+        delete_file(host, name)  # no cut-off copy stays under a name a preset may show
+        raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; it holds no copy of it", False)
+    back = make_room(host, name, len(previous), file_sizes(host)) and put_file(host, name, previous)
+    print(f"previous {name} put back:", "OK" if back else "FAILED")
+    raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; " + (
+        "its previous copy is back" if back else "its previous copy could not be put back"), back)
 
 
 def look_restored(before, after):
@@ -1239,11 +1283,12 @@ def look_restored(before, after):
     return same
 
 
-def put_look_back(host, before):
+def put_look_back(host, before, missing=()):
     """Writes the look `before` read back onto the lamp. Returns whether the lamp took it, read from its answer to that
     write ("v": WLED serves the state as the write left it, before another writer's request is handled; wled_server.cpp),
     and whether it still shows it 1.5 s later. A saved playlist is recalled asynchronously (presets.cpp applyPreset), so
-    for one the later read decides both."""
+    for one the later read decides both. A look that plays a file in `missing` (one the lamp no longer holds whole) is
+    not taken, whatever the lamp answers."""
     request = look_request(before, get(host, "/json/state"))
     answer = post(host, "/json/state", request | {"v": True})
     time.sleep(1.5)  # outlast a preset's own transition and a recalled playlist's first entry
@@ -1253,14 +1298,16 @@ def put_look_back(host, before):
     except (TypeError, ValueError):
         reply = None
     took = reply if "seg" in request and isinstance(reply, dict) and "seg" in reply else later
-    return look_restored(before, took), look_restored(before, later)
+    lost = any(seg.get("fx") == IMAGE_FX and seg.get("n") in missing for seg in before.get("seg", []))
+    return look_restored(before, took) and not lost, look_restored(before, later)
 
 
-def restore_look(host, before):
+def restore_look(host, before, missing=()):
     """Put back power, brightness, segments with their names and the preset marker as read before the presets were
     recalled; False when the lamp did not take them. A look another writer sets after the lamp took this one passes."""
-    taken, kept = put_look_back(host, before)
-    print("look restored:", ("OK" + ("" if kept else "; something else changed it afterwards")) if taken else "MISMATCH")
+    taken, kept = put_look_back(host, before, missing)
+    print("look restored:", ("OK" + ("" if kept else "; something else changed it afterwards")) if taken else
+          "MISMATCH" + ("; it plays a file the lamp does not hold whole" if missing else ""))
     return taken
 
 
@@ -1308,18 +1355,25 @@ def _cmd_install(a, access=None):
     shown = get(a.host, "/json/state") if pending else {}
     keep = getattr(a, "keep_playlist", False) and shown.get("pl") == 0
     stopped = [] if keep else end_image_playback(a.host, shown, {name[1:] for _, name, _, _ in pending})
+    failure = None
     try:
         for path, name, raw, previous in pending:
             if keep and any(seg.get("fx") == IMAGE_FX and seg.get("n") == name[1:]
                             for seg in get(a.host, "/json/state").get("seg", [])):
                 raise PlaylistInTheWay(name[1:])
             changed.add(name[1:])
-            replace_file(a.host, name, path, raw, previous)
+            replace_file(a.host, name, raw, previous)
             wrote(name[1:])
             if gif_frames(raw) > 1:
                 animated[name[1:]] = gif_frames(raw)
+    except FileFailure as error:
+        failure = error
+        raise
     finally:
-        if stopped and not restore_look(a.host, shown):
+        missing = {failure.name[1:]} if failure is not None and not failure.whole else set()
+        if stopped and not restore_look(a.host, shown, missing):
+            if failure is not None:
+                raise SystemExit(f"{failure}; the look from before the upload did not come back")
             raise LookFailure("the look from before the upload did not come back")
     if a.presets:
         names = {ws.get("n") for v in json.load(open(a.presets)).values() if v for ws in v.get("seg", [])}
@@ -1336,7 +1390,8 @@ def _cmd_install(a, access=None):
         # The same presets in another form (the repository's readable one, from before 2026-11-11) are sent once
         # more, compact, and not recalled: nothing a preset shows has changed.
         sent = upload_presets(a.host, json.load(open(a.presets)))
-        wrote("presets.json")
+        if sent:
+            wrote("presets.json")
         print("presets:", "written compact" if sent else "NOT WRITTEN", "| readback ok:", sent,
               "" if recall or whole or not walk else "| same presets as before, not recalled")
         if not sent:
@@ -1366,7 +1421,6 @@ def _cmd_install(a, access=None):
                          "plays a live stream: nothing written, run again when the show is over")
             shown = get(a.host, "/json/state") if planned and not a.reboot else None
             post(a.host, "/json/cfg", payload); time.sleep(1)
-            wrote("cfg")
             after = get(a.host, "/json/cfg")
             # A locked lamp does not hear its OTA switches in that body: they go through the security form.
             switches = {k: v for k, v in overrides.get("ota", {}).items()
@@ -1385,6 +1439,7 @@ def _cmd_install(a, access=None):
                 print("  ", b)
             if bad:
                 sys.exit("cfg overrides did not land as written")
+            wrote("cfg")
             connect = connect_only_changes(before, after)
             if connect and not a.reboot:
                 print("cfg:", ", ".join(connect), "changed and take effect only when the lamp connects: rebooting")

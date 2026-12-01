@@ -58,8 +58,6 @@ class LampCase(unittest.TestCase):
         lamp.loop()
         return lamp
 
-
-class LookAfterRollout(LampCase):
     def install(self, lamp, presets, files=()):
         path = os.path.join(self.dir, "presets.json")
         with open(path, "w") as f:
@@ -71,6 +69,8 @@ class LookAfterRollout(LampCase):
             wledlab._cmd_install(args)
         return printed.getvalue()
 
+
+class LookAfterRollout(LampCase):
     def test_the_couch_ends_the_segments_the_last_preset_checked_left(self):
         # tycpve job 18495603080: Home Assistant had put its one-segment squid look on the couch (16:19:09); the last
         # preset checked was the boot layout with three segments (16:20:40), and the look put back on segment 0 left
@@ -170,24 +170,110 @@ class LookAfterRollout(LampCase):
             self.install(lamp, SLOWER)
         self.assertEqual(lamp.writers, [])
 
-    def test_a_file_that_does_not_fit_beside_its_old_copy_lands_by_install(self):
+
+
+class FileReplacement(LampCase):
+    """A file the install replaces: written over where the new copy fits beside the old one (littlefs commits it whole
+    at close), the old copy deleted first only where it does not; the old copy proven whole before; every failure after
+    that puts it back, as presets go up, and reads it back."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.dir, "squid-eyes.gif")
+        with open(self.path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+
+    def curtain(self):
+        """A lamp with the curtain's room: 106.5 KB free beside a 216 KB GIF, which its 219 KB successor replaces."""
         lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin.gif")})
         lamp.fs_total = lamp.used() + 26 * BLOCK
         path = os.path.join(self.dir, "squid-skin-water.gif")
         with open(path, "wb") as f:
             f.write(gif("squid-skin-water.gif"))
+        return lamp, path
+
+    def deletes(self, lamp):
+        return [r[1] for r in lamp.requests if r[0] == "SET" and r[1].startswith("/edit?func=delete")]
+
+    def cut(self, lamp, name, keep=None, times=99):
+        """The lamp's uploads of `name` end in a curl error `times` times; with `keep`, it keeps that many bytes."""
+        real, left = lamp.upload, [times]
+
+        def upload(host, target, path, timeout=30):
+            if target != name or not left[0]:
+                return real(host, target, path, timeout)
+            left[0] -= 1
+            with open(path, "rb") as f:
+                raw = f.read()
+            lamp.arrive("UPLOAD", target, raw)
+            if keep is not None:
+                lamp.files[target] = raw[:keep]  # the request went away and the firmware closed what had arrived
+            raise RuntimeError(f"upload {path} -> {host}{target}: curl exit 52")
+        lamp.upload = upload
+
+    def test_a_file_that_fits_beside_its_old_copy_is_written_over(self):
+        lamp = self.moon()
+        self.install(lamp, PRESETS, files=[self.path])
+        self.assertEqual((lamp.files["/squid-eyes.gif"], self.deletes(lamp)), (gif("squid-ink.gif"), []))
+
+    def test_a_file_that_does_not_fit_beside_its_old_copy_replaces_it_after_a_delete(self):
+        lamp, path = self.curtain()
         self.install(lamp, PRESETS, files=[path])
         self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin-water.gif"))
+        self.assertEqual(self.deletes(lamp), ["/edit?func=delete&path=%2Fsquid-skin-water.gif"])
 
-    def test_a_file_that_does_not_land_puts_the_old_copy_back(self):
-        lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin.gif")})
-        lamp.fs_total = lamp.used() + 26 * BLOCK
-        path = os.path.join(self.dir, "squid-skin-water.gif")
-        with open(path, "wb") as f:
-            f.write(b"G" * lamp.fs_total)
-        with self.assertRaisesRegex(SystemExit, "does not read back the uploaded bytes"):
+    def test_an_upload_that_breaks_off_puts_the_old_copy_back(self):
+        for keep in (None, 21000):
+            with self.subTest(keep=keep):
+                lamp = self.moon()
+                self.cut(lamp, "/squid-eyes.gif", keep, times=3)
+                with self.assertRaisesRegex(SystemExit, "squid-eyes.gif: .*its previous copy is back"):
+                    self.install(lamp, PRESETS, files=[self.path])
+                self.assertEqual(lamp.files["/squid-eyes.gif"], gif("squid-eyes.gif"))
+
+    def test_a_new_copy_cut_off_after_a_delete_makes_room_for_the_old_one_again(self):
+        # The cut copy takes the room the old one needs: put back, the cut copy goes first.
+        lamp, path = self.curtain()
+        self.cut(lamp, "/squid-skin-water.gif", keep=200000, times=3)
+        with self.assertRaisesRegex(SystemExit, "its previous copy is back"):
             self.install(lamp, PRESETS, files=[path])
         self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin.gif"))
+        self.assertEqual(len(self.deletes(lamp)), 2)
+
+    def test_an_old_copy_that_reads_short_is_neither_deleted_nor_written(self):
+        lamp = self.moon()
+        real, first = lamp.readback, [True]
+
+        def readback(host, name, timeout=10):
+            raw = real(host, name, timeout)
+            if name == "/squid-eyes.gif" and first[0]:
+                first[0] = False
+                return raw[:5000]  # curl -s prints what arrived
+            return raw
+        lamp.readback = readback
+        with self.assertRaisesRegex(SystemExit, "read 5000 of its 35897 bytes"):
+            self.install(lamp, PRESETS, files=[self.path])
+        self.assertEqual((lamp.files["/squid-eyes.gif"], self.deletes(lamp)), (gif("squid-eyes.gif"), []))
+        self.assertNotIn("/squid-eyes.gif", [r[1] for r in lamp.requests if r[0] == "UPLOAD"])
+
+    def test_a_delete_the_lamp_refuses_writes_nothing(self):
+        lamp, path = self.curtain()
+        real = lamp.settings_request
+        lamp.settings_request = lambda host, request, fields=None: 500 if request.startswith("/edit?func=delete") else \
+            real(host, request, fields)
+        with self.assertRaisesRegex(SystemExit, "did not delete its old copy"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin.gif"))
+        self.assertNotIn("/squid-skin-water.gif", [r[1] for r in lamp.requests if r[0] == "UPLOAD"])
+
+    def test_a_look_that_names_a_file_the_lamp_lost_is_not_restored(self):
+        lamp = self.moon()
+        lamp.write({"ps": 1})  # the arm waves play squid-eyes.gif
+        lamp.loop()
+        self.cut(lamp, "/squid-eyes.gif", keep=21000)
+        with self.assertRaisesRegex(SystemExit, "could not be put back.*did not come back"):
+            self.install(lamp, PRESETS, files=[self.path])
+        self.assertEqual(len(lamp.files["/squid-eyes.gif"]), 21000)
 
 
 if __name__ == "__main__":
