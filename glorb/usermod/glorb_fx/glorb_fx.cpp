@@ -1,10 +1,10 @@
 #include "wled.h"
 #include <atomic>
 
-// GLORB factory effects for WLED 16: the fork's fx 189-195 (0.14.4-GLORB.1.3) reimplemented from
+// GLORB factory effects for WLED 16: the fork's fx 187-198 (0.14.4-GLORB.1.3) reimplemented from
 // glorb/experiments/2026-08-31-reversing/NOTES.md, after stock WLED 0.14.4 (MIT) effects by
-// Stepko/ldirko/Elliott Kember/Andrew Tuline; slider layouts are verbatim from the fork binary.
-// Colorwaves/Running Sound Reactive branches require audioreactive, even though
+// Stepko/ldirko/Elliott Kember/Mark Kriegsman/Andrew Tuline; slider layouts are verbatim from the fork binary.
+// The seven Sound Reactive branches require audioreactive, even though
 // factory presets ship with the toggle off. Constants are pinned to disassembly.
 
 #define PALETTE_SOLID_WRAP (paletteBlend == 1 || paletteBlend == 3)

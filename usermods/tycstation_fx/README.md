@@ -54,7 +54,7 @@ value.
 The effects register with `addEffect(255, …)`, so WLED assigns their IDs at boot; check
 presets by name. On the fleet's v16.0.1 builds the stock table leaves 142, 169, 170 and
 171 free: without glorb_fx the effects take 142, 169 and 170; on the GLORBs glorb_fx
-registers first and they follow at 222 to 224.
+registers first and they follow at 228 to 230.
 
 ## Tests
 

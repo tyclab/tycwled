@@ -1196,3 +1196,88 @@ the original code over 4201 frames with the sound option off and on: every
 logical and mapped byte and the segment state, with a rejected one-byte control
 per case. `verify-20261114-six-effects-virtual.log` records the inputs, hashes,
 results and what the comparison does not cover.
+
+## 2026-11-30: the other six factory effects
+
+The fork's mode table holds twelve effects at fx 187–198 (pairs of metadata string and function: ba2decaa
+`0x4203d9d8`, debug build `0x4203ea80`). No factory preset uses the six below; glorb_fx carries them after the
+six the presets use. Their functions, and every helper they call to a depth of three, are the same
+instructions in the shipped application (ba2decaa…) and in the debug build the emulator runs (888454…), apart
+from addresses, literal-pool offsets and narrow/wide encodings; the constant tables they read are
+byte-identical.
+
+| fx  | effect        | ba2decaa     | debug build  | origin                                                        |
+| --- | ------------- | ------------ | ------------ | ------------------------------------------------------------- |
+| 187 | Static        | `0x4203cee4` | `0x4203df64` | 0.14.4 `mode_static()` itself, also each 2D effect's fallback |
+| 188 | Colorloop     | `0x4203cf10` | `0x4203df90` | fork-own; stock Colorloop is `mode_rainbow`                   |
+| 194 | Swirl         | `0x420422e8` | `0x420436e0` | stock `mode_2DSwirl` changed; stock is now "Swirl - Legacy"   |
+| 196 | Pulse Wave    | `0x420417f4` | `0x42042bf0` | fork-own, by LED position on the ball                         |
+| 197 | Gradient Flow | `0x4203d0ac` | `0x4203e130` | fork-own, by LED position on the ball                         |
+| 198 | Fold          | `0x4203d2cc` | `0x4203e350` | fork-own, by LED position on the ball                         |
+
+```c
+// Colorloop: one colour for the segment, eased in 32/256 per frame
+counter = (sx>>1) + 10; pbri = 255;
+if (check1 && vol > 64) { f = ix*vol/128.0f; counter += clamp(f, 0, 128); pbri = 255 - clamp(f, 0, 192); }
+counter += step;  step = counter;                       // 16 bit
+c = color_from_palette(triangle16(counter) >> 8, false, SOLID_WRAP, 0, pbri);
+if (ix < 128 && !check1) c = color_blend(c, WHITE, 32 - (ix>>2));
+for (i < SEGLEN) setPixelColor(i, color_blend(getPixelColor(i), c, 32));
+
+// Swirl: stock positions widened as in Frizzles/Black Hole, no-sound brightness breathes
+if (call == 0) fill(BLACK);  blur((c1>>1) + 32);
+i = beatsin8(27*sx/255, 2, 2*(cols-2));  j = beatsin8(41*sx/255, 1, rows-2);
+ni = 2*(cols-1) - i;  nj = 2*(cols-1) - j;  ms = millis();
+vol = 0; raw = beatsin8(5, 32, 64); if (check1) { vol = volumeSmth; raw = volumeRaw; }
+add (i%cols, j), (j%cols, i), (ni%cols, nj), (nj%cols, ni), (i%cols, nj), (ni%cols, j) the colours
+ColorFromPalette(ms/11, /13, /17, /29, /37, /41 + vol*4, raw*ix/64, LINEARBLEND)   // 0.14.4 color_add
+
+// Pulse Wave, Gradient Flow, Fold: t = step/1000, LED i at P[i] (unit sphere), cell C[i]
+step += (sx >> (check1 ? 4 : 3)) + 8 + (check1 ? (uint16)vol >> 2 : 0);            // Pulse Wave
+w = 1 << (7 - (ix>>5));  start = (255 - 255/w) * (0.5 + 0.5*sin_t(t*0.01*2pi));
+v = sin_t(t/2)*x + cos_t(0.33t)*y + sin_t(t/4)*z + t;  level = (0.5 + 0.5*sin_t(v)) * 255;
+setPixelColor(C[i], color_from_palette(level/w + start, false, SOLID_WRAP, 0, level));
+
+step += (sx >> (check1 ? 5 : 4)) + 5 + (check1 ? (uint16)vol / 5 : 0);              // Gradient Flow
+s = ix/100;  a = sin16((cos_t(t) + s*x + t) * 65536/2pi);
+b = sin16(((sin_t(t) + s*y) * 1.3 - 0.7t) * 65536/2pi);  c = sin16(((sin_t(0.7t) + s*z) * 0.7 + 1.1t) * 65536/2pi);
+setPixelColor(C[i], color_from_palette((0.5 + 0.5*(a + b + c)/32768*0.333333) * 255, false, SOLID_WRAP, 0));
+
+step += (sx >> (check1 ? 6 : 5)) + 3 + (check1 ? (uint16)vol / 12 : 0);             // Fold
+n = (sin_t(4t)cos_t(t), sin_t(4t)sin_t(t), cos_t(4t));  k = (255-ix) >> 1;
+base = k + (0.5 + 0.5*sin_t(t*0.05*2pi)) * (255 - 2k);   d = n·P[i];
+up = 255*expf(-4.5(1-d)^2);  down = 255*expf(-4.5(1+d)^2);  level = up + down;
+hue = level > 0 ? (base*up + (255-base)*down) / level : base;
+addPixelColor(C[i], color_from_palette(hue, false, SOLID_WRAP, 0, min(level, 255)));  // 0.14.4 color_add
+fadeToBlackBy(64);                                                                     // after all 80
+```
+
+P and C are tables in the image (ba2decaa `0x3c1667ec`, 80 × 3 floats written with three decimals, and
+`0x3c166bac`, the factory ledmap's 80 mapped cells in order). `sin_t`/`cos_t` are 0.14.4's `wled_math.cpp`
+(reduction in double through the ROM's soft-float routines, a six-term series in float), which WLED 16
+replaced; `expf` is newlib's `__ieee754_expf` (`0x42130900`; `_LIB_VERSION` is `_IEEE_` in the image, so the
+wrapper returns it unchanged). The factory compiler fused `a*b+c` into `MADD.S`/`MSUB.S`, one rounding:
+glorb_fx writes those as `fmaf()` and builds the rest with `fp-contract=off`. Every float-to-unsigned
+conversion is `UTRUNC.S`; a negative operand converts as a signed integer (QEMU's model), so Gradient Flow's
+second phase, negative on the ball's negative-y half from the first frame and everywhere after a few seconds,
+wraps rather than sticking at 0. On the ESP32 both are the factory's instructions (`fmaf` compiles to
+`MADD.S`, the cast to `UTRUNC.S`); a host takes QEMU's model. What the cases can tell apart: with negative
+conversions saturating to `0x80000000` Gradient Flow differs from frame 0, with the C library's `sinf`/`cosf`
+Pulse Wave from frame 147, Gradient Flow from 327 and Fold from 109; twice-rounded multiply-adds give the same
+bytes in every case run.
+
+Palette 0: the original wrapper (`0x42018ed4`) dims the segment colour with FastLED's `scale8_video`
+(`0x4214ff60`). glorb_fx had handed it to WLED 16's `color_fade`, which rounds otherwise: Colorwaves on palette
+0 was one step off from frame 0. `glorb_color_from_palette` now does what the original does.
+
+The emulator oracle needed three corrections for these effects. Ghidra 12.0.4's SLEIGH returns `0xffffffff`
+for every `UTRUNC.S` result from 65536 up and `0x80000000` for every negative operand, and its `TRUNC.S`
+multiplies the operand by the raw integer scale bits. The runner now corrects both conversions after the
+instruction as QEMU models the ESP32-S3 (`target/xtensa/fpu_helper.c` `ftoui_s`/`ftoi_s`, the values in
+`tests/tcg/xtensa/test_fp0_conv.S`) and refuses the rounding conversions it does not correct; `MADD.S`/`MSUB.S`
+were already corrected to one rounding. Ghidra cannot decode the DFPU division steps (`DIV0.S` … `DIVN.S`) of
+the ROM's `__divsf3`; its trampoline (`0x40002274`) returns Java's IEEE binary32 quotient instead, a declared
+boundary. The ROM's double routines run as they are. `verify-20261130-six-more-effects-virtual.log` records
+the cases, hashes and results. The 2026-11-14 proofs of the first six stand: their only `UTRUNC.S` converts
+volumes of at most 1023.75, below the range where Ghidra's model goes wrong, and their helpers hold `TRUNC.S`
+only in `setPixelColor`'s arc branch (1D-to-2D mapping 2), which no case takes.

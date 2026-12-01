@@ -254,7 +254,7 @@ wire. A lamp whose output gamma changes needs its file regenerated.
 deep-sea loop's water), on any segment, with Speed, a Sound slider for AudioReactive's volume
 and one size slider each. It also registers the TycStation palette as usermod palette 255,
 encoded for each lamp's gamma setting at runtime. WLED assigns the effect IDs at boot (142,
-169 and 170 on `fleet_esp32` and `fleet_gledopto` and 222 to 224 on `fleet_glorb`, by the
+169 and 170 on `fleet_esp32` and `fleet_gledopto` and 228 to 230 on `fleet_glorb`, by the
 v16.0.1 effect table), so presets name them. The squid figure stays a GIF.
 
 Every lamp runs a build with it. The palette is "TycStation 0" in a lamp's palette list, so

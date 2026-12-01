@@ -33,11 +33,13 @@ Tartan). There is no source release.
 The six effects are disassembled out of the public factory firmware image and
 reimplemented as a WLED 16 usermod, and the factory palettes are shipped
 verbatim. The port is the same algorithms and the same colour data, not a
-lookalike.
+lookalike. The fork's other six effects at fx 187, 188, 194 and 196–198
+(Static, Colorloop, Swirl, Pulse Wave, Gradient Flow, Fold), which no factory
+preset uses, are in the usermod too.
 
 Three pieces, all in this repo:
 
-1. `glorb/usermod/glorb_fx/` — the six effects as a WLED 16 usermod. You build
+1. `glorb/usermod/glorb_fx/` — the twelve effects as a WLED 16 usermod. You build
    WLED yourself with it; there is no prebuilt binary here.
 2. `glorb/wled16-port/` — `ledmap.json`, `presets.json`, six custom palettes and
    the cfg keys to post.
@@ -62,7 +64,7 @@ cp glorb/usermod/glorb_fx/platformio_override.ini WLED/
 cd WLED && pio run -e glorb_port
 ```
 
-`audioreactive` must stay in `custom_usermods` — two of the fork's effects have
+`audioreactive` must stay in `custom_usermods` — seven of the fork's effects have
 Sound Reactive branches, and the GLORB has a PDM microphone (`dmType 5`). The
 override also sets `-D I2S_USE_16BIT_SAMPLES`; without it that microphone reads
 silence on the ESP32-S3 and every sound-reactive effect renders black. See the
@@ -94,8 +96,9 @@ curl -s http://<lamp>/json/eff | python3 -c 'import json,sys; [print(i,n) for i,
 ```
 
 On WLED 16.0.1 they land at 142 Colorwaves, 169 Running, 170 Frizzles,
-171 Black Hole, 220 Hiphotic, 221 Tartan. The committed `presets.json` uses
-those. If yours differ, remap the `fx` values before installing.
+171 Black Hole, 220 Hiphotic, 221 Tartan, 222 Static, 223 Colorloop, 224 Swirl,
+225 Pulse Wave, 226 Gradient Flow, 227 Fold. The committed `presets.json` uses
+the first six. If yours differ, remap the `fx` values before installing.
 
 ### 4. Install the files and the cfg
 
@@ -243,7 +246,7 @@ Two measurement rules learned the hard way:
 
 - `wledlab.py` — stdlib-only CLI (`--help` documents every subcommand,
   including `analyse`, `calibrate-speed`, `check-ledmap` and `push-frame`).
-- `glorb/usermod/glorb_fx/` — the six decompiled effects as a WLED 16 usermod.
+- `glorb/usermod/glorb_fx/` — the twelve decompiled effects as a WLED 16 usermod.
 - `glorb/experiments/2026-08-31-reversing/` — how they were recovered from the
   firmware image: disassembly, notes, per-effect confidence.
 - `glorb/factory-0.14.4-GLORB.1.3/` — factory `cfg.json`, `presets.json`,

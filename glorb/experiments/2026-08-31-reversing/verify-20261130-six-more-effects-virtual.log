@@ -1,0 +1,115 @@
+GLORB Static, Colorloop, Swirl, Pulse Wave, Gradient Flow, Fold -- original-code renderer comparison
+Date: 2026-11-30
+Source: glorb_fx.cpp of each effect's commit on feat/glorb-six-effects-20261130 (SHA256 per section)
+Status: all 23 cases (six effects, sound option off and on, WLED's slider defaults and one other setting) equal
+
+Method
+  Original: the effect function and the WLED helper closure it calls (palette, blend, add, fade, blur,
+  getUMData, 0.14.4 cos_t/sin_t, newlib expf, BusManager) execute from the GLORB.1.3 debug application,
+  SHA256 888454572bc34beb86e1595e86aef3ff9f477e2f6501201011e91279f29c597a, in Ghidra 12.0.4's P-code
+  emulator (Xtensa windowed ABI) against an authored memory bus, as on 2026-11-14. The six functions and
+  every helper they call to a depth of three are the same instructions in the shipped application
+  (ba2decaae3c39ecb4ae4634c4d361d9f65faff67df4d2d2c87fefa68be4dcc79) apart from addresses, literal-pool
+  offsets and narrow/wide encodings; the constant tables they read are byte-identical. Pulse Wave,
+  Gradient Flow and Fold also run the ESP32-S3 ROM's soft-float routines (esp32s3_rev0_rom.elf from
+  tool-esp-rom-elfs, SHA256 c0ce0f338d1de1bdc6efbef1591779a2a42c1ab7d759d3c6ae8ae63a7dd34cfd, sections
+  0x40000400-0x400577a7 mapped as they are).
+  Emulator semantics: MADD.S/MSUB.S round once (Java Math.fma), as before. New for these effects:
+  UTRUNC.S and TRUNC.S results are corrected after the instruction to the ESP32-S3 conversion as QEMU
+  models it (target/xtensa/fpu_helper.c ftoui_s/ftoi_s, tests/tcg/xtensa/test_fp0_conv.S): truncate,
+  a negative UTRUNC.S operand converts as a signed integer, saturate. Ghidra 12.0.4's SLEIGH returns
+  0xffffffff for every UTRUNC.S result from 65536 up and 0x80000000 for every negative operand, and its
+  TRUNC.S multiplies the operand by the raw integer scale bits. ROUND/FLOOR/CEIL conversions fail.
+  Candidate: glorb_fx.cpp compiled on the host (-ffp-contract=off) against the boundary that follows
+  WLED v16.0.1 for every WLED call the usermod makes (the 2026-11-14 boundary, plus
+  Segment::getPixelColor(int), millis() from the frame clock and AudioReactive's volumeRaw slot).
+  Inputs: 20x6 logical cells, factory ledmap with 40 holes, 120-pixel bus, factory palettes expanded
+  as the fork does (palette 0 with colour gamma off on both sides). Frames at 42 Hz rounded to whole
+  milliseconds; processed volumeSmth (and volumeRaw for Swirl) stepped in blocks. Sound option on sets
+  check1. WLED's slider defaults (sx, ix, c1, c2 128, c3 16; the fork's strings set none) and one other
+  speed/intensity per effect. Swirl's default and sound-on-other runs start the clock at 64.5 s, so
+  its 16-bit millis() wraps within the run. The usermod's later header-comment change compiles to the
+  same host binary as the Fold section's source.
+  Compared: every logical and mapped RGB byte and the 12 segment-state bytes (step, call, aux0, aux1)
+  of every frame, no tolerance. Control per case: one flipped bit in the mapped bus of the middle frame
+  of the host capture is rejected at that frame.
+
+Results
+Static (glorb_fx.cpp SHA256 82f1e408f67d4464253bd33f39ef737390ab4fac9904240cd7c646fe7ac85f1f, host binary d885174b79d6a5f3a415f556920259e243a374df09d649f7a6753c54682c171a)
+  static-default         sound off sx 128 ix 128 c1 128 pal 18: 48/48 equal, 1 distinct, 48 lit; corrected FMA 0, conversions 0; control different at frame 24
+    original capture 6afc91a9924b0fe32ce2e409cb8815d6b3de41fd52337b9036e67b68390fc2af, input c8bfdb58352cd3ad4c3d013302705ff9c15c688887a9099b752b4089edd13217
+  static-other           sound off sx   7 ix 250 c1 128 pal 18: 48/48 equal, 1 distinct, 48 lit; corrected FMA 0, conversions 0; control different at frame 24
+    original capture ff484ba8fed542333027374704122364e0ef1f9215aefdabe8c8dbe556e76ec3, input c8bfdb58352cd3ad4c3d013302705ff9c15c688887a9099b752b4089edd13217
+Colorloop (glorb_fx.cpp SHA256 ce55410a7e0000e144114b38aa3ae2619a4aa7068e0c51c54ed9b11a7be433a6, host binary 2c00fc6400dbe7b77239244d784f63a9254abaf902dd46f791f9a70ad2d8c45d)
+  colorloop-default      sound off sx 128 ix 128 c1 128 pal 18: 900/900 equal, 422 distinct, 900 lit; corrected FMA 0, conversions 0; control different at frame 450
+    original capture 4ed357f50d1cc981b39f49f3d6ff235a0f7b7e6926ecdc13aebc0e8fe2c659bb, input 3b34c83b4214ab3e656835e96c69ba4c192cd2bfc101112de49dfd713084b7a7
+  colorloop-other        sound off sx 255 ix  40 c1 128 pal 13: 500/500 equal, 406 distinct, 500 lit; corrected FMA 0, conversions 0; control different at frame 250
+    original capture af0a349eec8a70c39a2b701b71154ba35698e7a2a7290aa812919726de8acfa5, input f3aa1db1be8b546ab4cfcb9609758503ecd49675e03d13809df5f29309c55509
+  colorloop-sound        sound on  sx 128 ix 128 c1 128 pal 59: 600/600 equal, 459 distinct, 600 lit, 600 volume loads each side; corrected FMA 0, conversions 240; control different at frame 300
+    original capture 4656a4362332331e9c66193b6e10b023aa9815f2e13985323642a9cb9d5ad9af, input f341aee72763fbc4782138a96ef776ba02e0e3490c300995e4d8efeb24de547b
+  colorloop-sound-other  sound on  sx 255 ix  40 c1 128 pal 13: 300/300 equal, 256 distinct, 300 lit, 300 volume loads each side; corrected FMA 0, conversions 220; control different at frame 150
+    original capture 5ecf10e22351d6173c511c76365a0e2e53fe5e571eda65a2267933c4e7c4ab5a, input 4849d0804f272ad64c0401d4900ee57bd0937472e2d679f53a83731ba96c89f3
+  colorloop-sound-pal0   sound on  sx 128 ix 200 c1 128 pal  0: 200/200 equal, 94 distinct, 200 lit, 200 volume loads each side; corrected FMA 0, conversions 60; control different at frame 100
+    original capture 1b195d8a8ed27ee6d13e6b64300334be82cb5c3f5715880d096dbe2173292997, input b11f085e0417d30b1ff8b7640f0f28c0a211dc1d441c9dab0bdc83b9f22d2a46
+Swirl (glorb_fx.cpp SHA256 c8d4aae87ba4e1f2d89464a46ea36dd1d750f79c69a234368c204311bcdbaaa4, host binary a9b194a4f6d7d1d0839e85f6029a973b5071800dbdb0c7b55c86388fc8a044ea)
+  swirl-default          sound off sx 128 ix 128 c1 128 pal 18: 500/500 equal, 500 distinct, 500 lit; corrected FMA 3000, conversions 3000; control different at frame 250
+    original capture 0fb8bd8aff43bfcb12fab52061d8f4a21792f78d49f4d40c49c5eab307c51e41, input 20001bea630d416325c5fd9bd83134ce1cb0883559e8a8954b983f0af47f6ce8
+  swirl-other            sound off sx 255 ix  30 c1  10 pal 13: 400/400 equal, 400 distinct, 400 lit; corrected FMA 2400, conversions 2400; control different at frame 200
+    original capture ee25d67e7ca58effc9b5a59399032663338f2bec9004780a351f5f7070c07b15, input 94088b7c0075aaf60ddf7eefe9285a0c8a36a62de80838fe447806726515ccf8
+  swirl-sound            sound on  sx 128 ix 128 c1 128 pal 59: 400/400 equal, 338 distinct, 345 lit, 400 volume loads each side + volumeRaw; corrected FMA 2400, conversions 2400; control different at frame 200
+    original capture 9681ef1d2d95f1795c5aeb85572277c849d529cbd820428ff715b6a06be6967f, input 9897be380e1adb6993aa0ce2da2f5291f645700aa7109180f6eb794883eaeb00
+  swirl-sound-other      sound on  sx 255 ix  30 c1  10 pal 13: 200/200 equal, 179 distinct, 180 lit, 200 volume loads each side + volumeRaw; corrected FMA 1200, conversions 1200; control different at frame 100
+    original capture ea76f6cb4eb9f3f542be0269c0edde23a5d28f98b6c4ca247e259e8b4bfbcd1b, input 5fd0a7fc95b46339c4b17fc5cfd89d8c71181f14607c280d63af207fd33b415d
+Pulse Wave (glorb_fx.cpp SHA256 172b1a1f7ac4eb344eda8ab7f05aa584120b1f98cecd384abe8c15106a584ebd, host binary b24974660cc4c357153dd32d2b78606a4c3cc44348e906bd14776e6d0cb71a9c)
+  pulsewave-default      sound off sx 128 ix 128 c1 128 pal 18: 400/400 equal, 400 distinct, 400 lit; corrected FMA 130000, conversions 64000; control different at frame 200
+    original capture 6c522c017488c69c9433d3b45f5a4ad6054f7248232d876a04906c24626b6271, input 5a48207a6ebcd62a897b281173f7485636720d6f30be4962ae90aaf524c2ae95
+  pulsewave-other        sound off sx 255 ix 220 c1 128 pal 59: 400/400 equal, 400 distinct, 400 lit; corrected FMA 130000, conversions 64000; control different at frame 200
+    original capture ab4a9b7dc1b2ddf24a6964ba832150b1070d4983b218b8e7af65207b283fe975, input 5a48207a6ebcd62a897b281173f7485636720d6f30be4962ae90aaf524c2ae95
+  pulsewave-sound        sound on  sx 128 ix 128 c1 128 pal 13: 300/300 equal, 300 distinct, 300 lit, 300 volume loads each side; corrected FMA 97500, conversions 48300; control different at frame 150
+    original capture 20ff44b3f77a773cdfc9a88aa1607f3ac92cb9fdf286293bdd65196ec297e244, input c47282459f99d7eb74bd6b7c3782b27116134bfa39e53b863cd2ac94324a822c
+  pulsewave-sound-other  sound on  sx 255 ix 220 c1 128 pal 59: 200/200 equal, 200 distinct, 200 lit, 200 volume loads each side; corrected FMA 65000, conversions 32200; control different at frame 100
+    original capture 4f439db56f21a12f7428b0247f2232dae5e4ac7e182205d4363531ba4a8291a0, input 37edcbdc8b3507b59207d6bc1a5f332d64c48deb736751d75102e67cc2d590c3
+Gradient Flow (glorb_fx.cpp SHA256 8be8730a2699f397ba7e4300a65ee9afabe68b5da4cbdad8ece122697b52f646, host binary 578b83f04bd495db20468503836661285f5736b3b70a622746984d1356ebbaea)
+  gradientflow-default   sound off sx 128 ix 128 c1 128 pal 18: 1500/1500 equal, 1500 distinct, 1500 lit; corrected FMA 964500, conversions 480000; control different at frame 750
+    original capture e97cdc90d22c18a3a8770579e90912780c5031493e96f80f51358ecedddc7d51, input f5b6b04c7bca10ff6add7041a4e57597e583a8cc862b9172bf6dfd1faec91e66
+  gradientflow-other     sound off sx 255 ix  30 c1 128 pal 13: 1000/1000 equal, 1000 distinct, 1000 lit; corrected FMA 643000, conversions 320000; control different at frame 500
+    original capture f35b19f5d93d74c891b0092a1fb3b121b2d85645fe01ac886624dc80d96cca6f, input dcc909ad045fbce9425a6ac1e6587ff9c15e6d8aedc7dbc1d85a653fad3805a4
+  gradientflow-sound     sound on  sx 128 ix 128 c1 128 pal 59: 300/300 equal, 300 distinct, 300 lit, 300 volume loads each side; corrected FMA 192900, conversions 96300; control different at frame 150
+    original capture 858c5562ad177deb26e3e47d1c3d72cefe15985a53afd69f8d5431d193cbf566, input c47282459f99d7eb74bd6b7c3782b27116134bfa39e53b863cd2ac94324a822c
+  gradientflow-sound-other sound on  sx 255 ix  30 c1 128 pal 13: 300/300 equal, 300 distinct, 300 lit, 300 volume loads each side; corrected FMA 192900, conversions 96300; control different at frame 150
+    original capture 41b7b16e04a90097d2c59db6583c47447a2d4e1d3104e009a92e10f3f154abc0, input c47282459f99d7eb74bd6b7c3782b27116134bfa39e53b863cd2ac94324a822c
+Fold (glorb_fx.cpp SHA256 3ed724bdedfa8522d9e4bfe08ecaa0cfff28b185bd786e7f765c4ad4c80c42c8, host binary dc7c940a7563047b1d551b5d96597f6d7051f747f11ed922fbbf301fd930f327)
+  fold-default           sound off sx 128 ix 128 c1 128 pal 18: 600/600 equal, 600 distinct, 600 lit; corrected FMA 774776, conversions 168988; control different at frame 300
+    original capture a629ea3109c2c2a9737762d8df58f882ea8a521807b6a5c089e43aef294d81db, input 00dd57f48c2a122f746cdfe1cb6106257a88221328ac5a0360c81f7ffd0869b6
+  fold-other             sound off sx 255 ix  20 c1 128 pal 13: 250/250 equal, 250 distinct, 250 lit; corrected FMA 322848, conversions 70424; control different at frame 125
+    original capture dbf0184cfebe7f1d513f057196e7f9e362ae888a9dbffb08ff554f4fa40de1f0, input 828516c1f3958eaa6bf0a41a69e5e6330da254591e28ea8520038057f9e0005e
+  fold-sound             sound on  sx 128 ix 128 c1 128 pal 59: 200/200 equal, 200 distinct, 200 lit, 200 volume loads each side; corrected FMA 258224, conversions 56512; control different at frame 100
+    original capture e6a2bd19cab6aed99a1219dd9736382c89faa679590e91b471e157712387ce63, input d38176eac52637bc9ff0baa79534c7465d4dfe2e2b63754b5cb17dc72f236e8b
+  fold-sound-other       sound on  sx 255 ix  20 c1 128 pal 13: 150/150 equal, 150 distinct, 150 lit, 150 volume loads each side; corrected FMA 193696, conversions 42398; control different at frame 75
+    original capture 705dec9d606b77ad5accc85a9e00f4525e5651bce5c5da4e96155af1c9b0a183, input e83028c7c328196cbe5f467a550f9e3a124b5f551ea9c40823eefcc0604016f3
+
+Controls
+  Each case: a one-bit change of the host capture's mapped bus in the middle frame is rejected there.
+  Palette 0 (Colorloop, sound on, ix 200): with WLED 16's colour dimming instead of 0.14.4's
+    scale8_video the port differs from frame 62 (logical px 0 B, original 36, port 35).
+  Colorwaves, palette 0, sx/ix 128, sound off, 64 frames: origin/main's glorb_fx.cpp differs from
+    frame 0 (px 0 G 43/42); this branch's 64/64 equal (original capture
+    6f06fd37070b1e8b07915e77472b2f6f6338a49b8c6170e5ca3ab908cd4e855f).
+  Negative UTRUNC.S operands saturating to 0x80000000 (Ghidra's model): Gradient Flow default differs
+    from frame 0 (px 0 R 68/115).
+  The C library's sinf/cosf instead of 0.14.4's cos_t/sin_t: Pulse Wave default differs from frame 147,
+    other from 109, Gradient Flow default from 327, Fold default from 109.
+  Every fmaf() rounded twice: Pulse Wave default and other, Gradient Flow default and other and Fold
+    default stay equal; these cases cannot tell fused from twice-rounded multiply-adds apart.
+
+Not covered
+  The ROM's single-precision division (DIV0.S ... DIVN.S, which Ghidra 12.0.4 cannot decode) is replaced
+  by Java's IEEE binary32 quotient; the conversion semantics are QEMU's model, not measured on a chip (on
+  the ESP32 the port runs the factory's own MADD.S/UTRUNC.S/TRUNC.S, so the model matters for this proof,
+  not for the port). Static's 350 ms call interval (pixels unchanged); effect switches, transitions and
+  the WLED 16 calls of the outgoing effect (both sides start from black); frame cadence (both sides take
+  the same scripted times); 0.14 bus read-back below brightness 255; colour gamma (palette 0 runs with
+  colour gamma off on both sides, SEGCOLOR is the same raw colour on both); 1D segments and mappings
+  other than M12 pixels; microphone PDM/AGC (processed volumeSmth and volumeRaw are the input); the
+  compiled S3 build beyond registration and the checks fleet_glorb's build runs; whole-firmware runs;
+  physical output. No lamp was contacted or flashed. Vendor bytes and captures stay untracked.

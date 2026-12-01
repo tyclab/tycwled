@@ -216,6 +216,16 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
 
 ### Added
 
+- `glorb_fx` carries the fork's other six effects, which no factory preset uses: Static, Colorloop, Swirl,
+  Pulse Wave, Gradient Flow and Fold (fork fx 187, 188, 194, 196-198; ids 222-227 on WLED 16.0.1, after
+  the six the presets use, so TycStation's effects move to 228-230 on `fleet_glorb`). Each was compared
+  frame by frame with the original code from the factory image in the emulator, with Sound Reactive off
+  and on and at two speed and intensity settings (`glorb/experiments/2026-08-31-reversing/NOTES.md`).
+  Palette 0 now dims the segment colour with 0.14.4's `scale8_video`: Colorwaves on palette 0 was one
+  step off the original from the first frame. `fleet/check_glorb_engine.py` checks that the build
+  registers the strings `PORT_EFFECTS` lists (the fork's slider strings, Hiphotic with its Pace) and that
+  the presets' effect ids stay where `effects.json` pins them. Not run on a lamp.
+
 - `wledlab.py flash --usermods AudioReactive,Syslog`: the usermod settings blocks (`/json/cfg`
   `um`) the image carries. The lamp must then have exactly these after the flash; a block from
   before that is not among them may go with its usermod, and the tool names it. A declared block

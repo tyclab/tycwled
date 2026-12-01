@@ -9,9 +9,11 @@ Read for this topic; paths below are relative to the repository root unless stat
 - 0.14 writes effects THROUGH the ledmap: the 40 unmapped cells drop writes and read black —
   energy sinks in fade/blur loops. The usermod reproduces this via `glorb_cellMapped()` in
   `glorb_fx.cpp`; do not remove that gating.
-- The six fork effects live at fx 189–193 and 195 (194 is stock Swirl). On the port they are
-  auto-assigned 142/169/170/171/220/221 — `glorb/wled16-port/effects.json` pins the mapping and
-  `install --effects` asserts it against the lamp; a WLED version bump can renumber them.
+- The fork's twelve effects live at fx 187–198; the presets use 189–193 and 195. 194 is the fork's own
+  Swirl, not stock (stock Swirl became "Swirl - Legacy"). On the port the preset effects are
+  auto-assigned 142/169/170/171/220/221 and the other six 222–227 — `glorb/wled16-port/effects.json`
+  pins the preset ones and `install --effects` asserts them against the lamp; a WLED version bump can
+  renumber them.
 - The GLORB's PDM mic (ESP32-S3) is silent unless `glorb/usermod/glorb_fx/platformio_override.ini`
   sets `-D I2S_USE_16BIT_SAMPLES`: with 32-bit samples it reads `PDM digital - quiet`, AGC pinned
   at exactly `1.00 x`, GEQ black. Measured, mechanism unproven — the `/ 65536.0f` downscale is a
