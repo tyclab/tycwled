@@ -38,7 +38,7 @@ def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": 
             f.write(data)
         return {"path": relative, "sha256": hashlib.sha256(data).hexdigest()}
 
-    built = put("images/fleet_esp32.bin", image(image_release or release) + b"vid=%d" % vid)
+    built = put("images/fleet_esp32.bin", image(image_release or release) + b"vid=%d;usermods=AudioReactive,Syslog" % vid)
     built |= {"release": release, "vid": vid, "usermods": ["AudioReactive", "Syslog"], "source": "0" * 64,
               "built_by": tag, "effects": put("images/effects.json", json.dumps(effects).encode()) if effects else None}
     moon = {"image": "fleet_esp32",
@@ -263,6 +263,38 @@ class Deploy(Rollout):
         self.assertEqual((lamp.vid, lamp.files["/squid-eyes.gif"], lamp.files["/tyclamps.json"]),
                          (NEW, gif("squid-ink.gif"), marker(B, "done")))
         self.assert_locked(lamp)
+
+    def test_a_lamp_that_does_not_run_the_bundles_build_after_the_flash_fails_and_latches(self):
+        # The image is not the build its manifest names (a seed typed wrong, a generator fault): marked done, the lamp
+        # would read pending and be flashed again on every run.
+        bundle = write_bundle(os.path.join(self.dir, "c"), B, vid=NEW)
+        with open(os.path.join(bundle, "bundle.json")) as f:
+            manifest = json.load(f)
+        built = manifest["images"]["fleet_esp32"]
+        with open(os.path.join(bundle, built["path"]), "rb") as f:
+            raw = f.read().replace(b"vid=%d" % NEW, b"vid=%d" % (NEW + 1))
+        with open(os.path.join(bundle, built["path"]), "wb") as f:
+            f.write(raw)
+        built["sha256"] = hashlib.sha256(raw).hexdigest()
+        with open(os.path.join(bundle, "bundle.json"), "w") as f:
+            json.dump(manifest, f)
+        lamp = self.moon()
+        line = self.deploy(lamp, bundle)
+        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", True))
+        self.assertIn(str(NEW + 1), line["reason"])
+        self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "deploying"))
+        self.assertEqual(self.deploy(lamp, bundle)["result"], "latched")
+
+    def test_the_flash_gets_the_images_usermods_and_release(self):
+        lamp = self.moon()
+        lamp.cfg["um"]["Exoy"] = {"orig_limit": False}  # a block the image does not carry goes with the old image
+        self.assertEqual(self.deploy(lamp, self.b)["result"], "deployed")
+        self.assertEqual(sorted(lamp.cfg["um"]), ["AudioReactive", "Syslog"])
+        self.assertIn("usermod blocks gone with the old image, which the new one does not carry: Exoy", self.printed)
+        lamp = self.moon()
+        lamp.first_boot_release = "ESP32_Ethernet"
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"], line["reason"]), ("failed", "flash", "release is 'ESP32_Ethernet', expected 'ESP32'"))
 
     def test_a_lamp_whose_settings_do_not_lock_fails_at_the_end(self):
         lamp = self.moon()

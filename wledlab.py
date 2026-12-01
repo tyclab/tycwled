@@ -2168,6 +2168,9 @@ def _deploy(a, workdir, report, stage):
                     finally:
                         now = lamp_vid(a.host)
                         report["flashed"] = None if now is None else now != info.get("vid")
+                    if now != lamp["vid"]:
+                        raise DeployEnd("failed", f"the lamp runs build {now} after the flash; the bundle's image is "
+                                                  f"{lamp['vid']}", "flash")
                 if lamp["effects"]:
                     stage[0] = "flash"
                     wrong = effect_id_mismatches(a.host, lamp["effects"])

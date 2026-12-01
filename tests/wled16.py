@@ -41,7 +41,7 @@ class Wled16:
     the lamp's on/off), `down`, `stays_down` (no return from a restart),
     `stuck_open` (the settings lock does not lock), `refuses_lock` (the security form does not set the OTA lock),
     `update_open` (the OTA page answers whatever the lock reads), `first_boot_cfg` (cfg values a new image writes on
-    its first boot)."""
+    its first boot), `first_boot_release` (the release name a new image reports)."""
 
     def __init__(self, presets, vid=2611300, release="ESP32", mac="00005e005301", pin=PIN, ota_lock=True,
                  fs_total=240 * BLOCK, files=None, effects=None):
@@ -60,6 +60,7 @@ class Wled16:
         self.preset, self.playlist, self.entries, self.entry, self.queued = 0, -1, [], -1, 0
         self.live_stream, self.down, self.stays_down, self.stuck_open = False, False, False, False
         self.untaken, self.first_boot_cfg, self.refuses_lock, self.update_open = set(), {}, False, False
+        self.first_boot_release = None
         self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
         self.watchers = []  # called with each request of the tool's as it arrives: a clock that moves with them
 
@@ -151,8 +152,13 @@ class Wled16:
             return SimpleNamespace(returncode=0, stdout=DENIED, stderr="")
         path = next(field for field in command if field.startswith("update=@"))[len("update=@"):]
         with open(path, "rb") as f:
-            self.vid = int(re.search(rb"vid=(\d+)", f.read()).group(1))
+            data = f.read()
+        self.vid = int(re.search(rb"vid=(\d+)", data).group(1))
+        self.release = self.first_boot_release or self.release
         self.cfg = wledlab._merged(self.cfg, {"vid": self.vid} | self.first_boot_cfg)
+        carried = re.search(rb"usermods=([A-Za-z,]*)", data)
+        if carried:  # the first boot writes cfg.json anew: a block for each usermod the image carries, no other
+            self.cfg["um"] = {name: self.cfg["um"].get(name, {"enabled": True}) for name in carried.group(1).decode().split(",")}
         self.restart()
         return SimpleNamespace(returncode=0, stdout="Update successful!", stderr="")
 
