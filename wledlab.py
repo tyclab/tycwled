@@ -1136,6 +1136,15 @@ class PlaylistInTheWay(Exception):
         self.name = name
 
 
+STOP = []  # the signal deploy's handler noted (terminate)
+
+
+def stop_point():
+    """Between two steps of a rollout: a noted SIGTERM ends it here, on the failure path."""
+    if STOP:
+        raise Terminated(f"stopped by {STOP[0]}")
+
+
 class LookFailure(SystemExit):
     """The look from before did not come back: an exit like the tool's others, told apart from them by its type."""
 
@@ -1499,6 +1508,7 @@ def _cmd_install(a, access=None):
     failure = None
     try:
         for path, name, raw, previous in pending:
+            stop_point()
             if keep and any(seg.get("fx") == IMAGE_FX and seg.get("n") == name[1:]
                             for seg in get(a.host, "/json/state").get("seg", [])):
                 raise PlaylistInTheWay(name[1:])
@@ -1525,6 +1535,7 @@ def _cmd_install(a, access=None):
             # preset from the file when it comes to it, so the new presets show without a recall.
             print("presets: not recalled: the lamp plays a playlist sent to it whole, which a recall would end for good")
             recall, whole = False, True
+    stop_point()
     if a.presets and held_raw == compact_presets(json.load(open(a.presets))):
         print("presets: already on the lamp" + ("" if recall or whole or not walk else "; no file they show changed, not recalled"))
     elif a.presets:
@@ -1540,6 +1551,7 @@ def _cmd_install(a, access=None):
             if held is not None:
                 print("previous presets put back:", "OK" if upload_presets(a.host, held) else "FAILED")
             sys.exit("presets.json did not arrive on the lamp as written")
+    stop_point()
     if a.cfg:
         needs, overrides = cfg_requirements(json.load(open(a.cfg)))
         if needs:
@@ -1600,6 +1612,7 @@ def _cmd_install(a, access=None):
             a.host, restart_look, change=boot_change(restart_look, booted, presets_of(readback(a.host, "/presets.json"))),
             looks=looks):
         raise LookFailure("the look from before the restart did not come back")
+    stop_point()
     info = get(a.host, "/json/info")
     print("rebooted:" if a.reboot else "live:", info["ver"], "matrix", info["leds"].get("matrix"),
           "ledmap", get(a.host, "/json/state").get("ledmap"), "custom palettes", info.get("cpalcount"))
@@ -2186,8 +2199,9 @@ class Terminated(Exception):
 
 
 def terminate(signum, frame):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup that follows runs to its end
-    raise Terminated(f"stopped by {signal.Signals(signum).name}")
+    """Notes the signal and nothing else: the step it falls into (an image's upload, restart and look; one file's
+    delete, upload and put-back; the OTA relock) runs to its end, and stop_point() between steps ends the rollout."""
+    STOP.append(signal.Signals(signum).name)
 
 
 class DeployEnd(Exception):
@@ -2401,7 +2415,9 @@ def _deploy(a, workdir, report, stage, looks):
     try:
         with settings_access(a.host, a.credentials_file) as access:
             try:
+                stop_point()
                 write_marker(a.host, lamp, "deploying", workdir)
+                stop_point()
                 if flash:
                     stage[0] = "flash"
                     image = argparse.Namespace(
@@ -2417,17 +2433,20 @@ def _deploy(a, workdir, report, stage, looks):
                     if now != lamp["vid"]:
                         raise DeployEnd("failed", f"the lamp runs build {now} after the flash; the bundle's image is "
                                                   f"{lamp['vid']}", "flash")
+                stop_point()
                 if lamp["effects"]:
                     stage[0] = "flash"
                     wrong = effect_id_mismatches(a.host, lamp["effects"])
                     if wrong:
                         raise DeployEnd("failed", "effect IDs on the lamp differ from the image's map: " +
                                         "; ".join(wrong), "flash")
+                stop_point()
                 stage[0] = "install"
                 _cmd_install(argparse.Namespace(
                     host=a.host, ledmap=None, palette=None, presets=lamp["presets"], effects=None, cfg=cfg,
                     reboot=False, file=staged, recall=False, keep_playlist=True, looks=looks,
                     written=report["written"]), access)
+                stop_point()
             except BaseException as failure:
                 error, failed_stage = failure, stage[0]
             # A stop of the tool's own at a safe point (PlaylistInTheWay) ends like a finished rollout, marked paused.
@@ -2471,6 +2490,7 @@ def cmd_deploy(a):
               "written": [], "look": "untouched", "reason": None}
     stage, tempdir, looks = ["refusal", False], tempfile.tempdir, []
     workdir = a.workdir or tempfile.mkdtemp(prefix="wledlab-deploy-")
+    STOP.clear()
     stopping = signal.signal(signal.SIGTERM, terminate)
     try:
         os.makedirs(workdir, mode=0o700, exist_ok=True)
@@ -2488,6 +2508,7 @@ def cmd_deploy(a):
         report.update(result="failed", stage=stage[0], reason=f"{type(error).__name__}: {' '.join(str(error).split())}")
     finally:
         signal.signal(signal.SIGTERM, stopping)
+        STOP.clear()
         tempfile.tempdir = tempdir
         if not a.workdir:
             shutil.rmtree(workdir, ignore_errors=True)

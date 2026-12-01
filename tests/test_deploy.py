@@ -252,16 +252,74 @@ class Deploy(Rollout):
         self.assertEqual(self.deploy(lamp, self.b)["reason"],
                          f"a rollout of {B} broke off on this lamp; --force rolls it out again")
 
-    def test_sigterm_takes_the_failure_path(self):
-        # A cancelled or timed-out job sends SIGTERM: the locks go back and the JSON line is printed.
-        lamp = self.moon()
-        lamp.watchers.append(lambda lamp, method, path, body: os.kill(os.getpid(), signal.SIGTERM) if method == "OTA" else None)
+    def terminated(self, lamp, bundle):
+        """A deploy run that gets a real SIGTERM where the lamp's fake sends one (a cancelled or timed-out job): it ends
+        the step it is in, then stops as on a failure, locks restored and read back, marker deploying, JSON line out."""
         handler = signal.getsignal(signal.SIGTERM)
-        line = self.deploy(lamp, self.b)
-        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
-        self.assertIn("SIGTERM", line["reason"])
-        self.assertEqual((lamp.ota_lock, lamp.correct_pin, lamp.files["/tyclamps.json"]), (True, False, marker(B, "deploying")))
+        line = self.deploy(lamp, bundle)
         self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
+        self.assertEqual(line["result"], "failed")
+        self.assertIn("stopped by SIGTERM", line["reason"])
+        self.assertEqual((lamp.ota_lock, lamp.correct_pin, lamp.files["/tyclamps.json"]), (True, False, marker(B, "deploying")))
+        return line
+
+    def kill(self, *args):
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    def test_sigterm_while_the_image_uploads_lets_the_flash_end(self):
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+        look = lamp.state()
+        real = lamp.run
+        lamp.run = lambda command, **kwargs: (self.kill(), real(command, **kwargs))[1]
+        line = self.terminated(lamp, self.b)
+        self.assertEqual((line["stage"], line["flashed"], line["look"], lamp.vid, lamp.state()), ("flash", True, "restored", NEW, look))
+
+    def test_sigterm_in_the_wait_for_the_restart_lets_the_flash_end(self):
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+        look = lamp.state()
+        real = lamp.wait_for_restart
+        lamp.wait_for_restart = lambda *args: (self.kill(), real(*args))[1]
+        line = self.terminated(lamp, self.b)
+        self.assertEqual((line["stage"], line["look"], lamp.vid, lamp.state()), ("flash", "restored", NEW, look))
+
+    def test_sigterm_between_a_delete_and_its_upload_lets_the_file_land(self):
+        lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin.gif")})
+        lamp.fs_total = lamp.used() + 26 * BLOCK
+        real, sent = lamp.upload, []
+
+        def upload(host, name, path, timeout=30):
+            if name == "/squid-skin-water.gif" and not sent:
+                sent.append(name)
+                self.kill()
+            return real(host, name, path, timeout)
+        lamp.upload = upload
+        files = EYES + (("squid-skin-water.gif", gif("squid-skin-water.gif")),)
+        line = self.terminated(lamp, write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER, files=files))
+        self.assertEqual((line["stage"], line["written"]), ("install", ["squid-skin-water.gif"]))
+        self.assertEqual((lamp.files["/squid-skin-water.gif"], json.loads(lamp.files["/presets.json"])),
+                         (gif("squid-skin-water.gif"), PRESETS))  # landed whole; the presets come after the stop
+
+    def test_sigterm_in_the_poll_after_a_cfg_restart_lets_the_look_come_back(self):
+        lamp = self.moon()
+        look = lamp.state()
+        real_post, real_get, armed = lamp.post, lamp.get, []
+
+        def post(host, path, body):
+            armed.extend([1] if path == "/json/state" and body.get("rb") else [])
+            return real_post(host, path, body)
+
+        def get(host, path):
+            if armed == [1] and path == "/json/info":
+                armed.append(2)
+                self.kill()
+            return real_get(host, path)
+        lamp.post, lamp.get = post, get
+        line = self.terminated(lamp, write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMoon", "mdns": "tycmond"}},)))
+        self.assertEqual((line["stage"], line["written"], line["look"], lamp.state()), ("install", ["cfg"], "restored", look))
 
     def test_force_rolls_out_a_current_lamp_without_flashing_it(self):
         lamp = self.moon()
