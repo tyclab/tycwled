@@ -307,6 +307,27 @@ class FileReplacement(LampCase):
         self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin.gif"))
         self.assertEqual(len(self.deletes(lamp)), 2)
 
+    def test_a_copy_that_fits_by_bytes_but_not_by_littlefs_blocks_replaces_after_a_delete(self):
+        # 2105344 bytes are 514 blocks of 4096, 516 once littlefs keeps its CTZ pointers in them (lfs.c); 515 are free.
+        size = 2105344
+        lamp = self.moon(files={"/plain.bin": b"o" * 4096})
+        lamp.fs_total = lamp.used() + 515 * BLOCK
+        path = os.path.join(self.dir, "plain.bin")
+        with open(path, "wb") as f:
+            f.write(b"n" * size)
+        self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/plain.bin"] == b"n" * size, self.deletes(lamp)), (True, ["/edit?func=delete&path=%2Fplain.bin"]))
+
+    def test_a_new_file_that_does_not_land_leaves_no_cut_copy(self):
+        lamp = self.moon()
+        path = os.path.join(self.dir, "squid-new.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+        self.cut(lamp, "/squid-new.gif", keep=21000)
+        with self.assertRaisesRegex(SystemExit, "squid-new.gif: .*holds no copy of it"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertNotIn("/squid-new.gif", lamp.files)
+
     def test_an_old_copy_that_reads_short_is_neither_deleted_nor_written(self):
         lamp = self.moon()
         real, first = lamp.readback, [True]

@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -175,7 +176,9 @@ class Deploy(Rollout):
 
     def test_a_current_lamp_and_a_plan_write_and_unlock_nothing(self):
         lamp = self.moon()
-        self.assertEqual(self.deploy(lamp, self.a), {"lamp": "moon", "result": "current", "stage": None, "from_vid": OLD,
+        line = self.deploy(lamp, self.a)
+        self.assertEqual((writes(lamp), unlocks(lamp), [r[0] for r in lamp.requests]), ([], [], ["GET", "GET"]))
+        self.assertEqual(line, {"lamp": "moon", "result": "current", "stage": None, "from_vid": OLD,
                                                      "to_vid": OLD, "flashed": False, "written": [], "look": "untouched",
                                                      "reason": None})
         for found in ({}, {"pin": "", "ota_lock": False}):
@@ -245,6 +248,7 @@ class Deploy(Rollout):
             "a lamp the bundle lacks": dict(key="couch"),
             "a file that does not match its sha256": dict(tamper="lamps/moon/presets.json"),
             "a path outside the bundle": dict(outside=True),
+            "a release in the manifest the lamp does not run": dict(bundle=dict(release="ESP32_Ethernet", image_release="ESP32")),
             "credentials without a PIN": dict(credentials={"pin": "0000", "ota_password": OTA_PASSWORD}),
             "a cfg the lamp's build cannot take": dict(bundle=dict(vid=OLD, cfg=({"wledlab": {"info": {"gamma": "x"}}},))),
         }
@@ -257,7 +261,7 @@ class Deploy(Rollout):
                 if case.get("outside"):
                     with open(os.path.join(bundle, "bundle.json")) as f:
                         manifest = json.load(f)
-                    manifest["lamps"]["moon"]["presets"]["path"] = "../a/lamps/moon/presets.json"
+                    manifest["lamps"]["moon"]["presets"]["path"] = "../../a/lamps/moon/presets.json"  # it exists
                     with open(os.path.join(bundle, "bundle.json"), "w") as f:
                         json.dump(manifest, f)
                 credentials = None
@@ -274,6 +278,8 @@ class Deploy(Rollout):
                                    credentials=credentials)
                 self.assertEqual((line["result"], line["stage"]), ("failed", "refusal"), line)
                 self.assertEqual((writes(lamp), unlocks(lamp)), ([], []))
+                if case.get("outside"):
+                    self.assertIn("outside", line["reason"])
 
     def test_a_rollback_after_a_broken_off_rollout_is_not_taken_for_current(self):
         # B replaces a GIF and then breaks off on a file the lamp has no room for: the lamp runs A's build and still
@@ -393,11 +399,96 @@ class Deploy(Rollout):
                 setattr(lamp, fault, False)
                 self.assertEqual(self.deploy(lamp, self.b)["result"], "latched")
 
+    def test_flashed_means_the_image_went_up_and_the_lamp_restarted_on_it(self):
+        lamp = self.moon()
+        lamp.boots_old = True  # same build as before, so the build check fails, but the lamp was flashed
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", True))
+        lamp = self.moon()
+        lamp.run = lambda command, **kwargs: (lamp.arrive("OTA", command[-1]),
+                                              SimpleNamespace(returncode=0, stdout="Update failed!", stderr=""))[1]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", False))
+
+    def test_a_refusal_after_the_image_went_up_is_a_flash_failure(self):
+        lamp = self.moon()
+        lamp.first_boot_mac = "00005e0053ff"
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertTrue(line["reason"].startswith("REFUSED: a different controller answered"))
+        lamp = self.moon()  # an image without what the cfg needs: refused by install once the image runs
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, vid=NEW, cfg=({"wledlab": {"info": {"gamma": "x"}}},)))
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertTrue(line["reason"].startswith("REFUSED"))
+
+    def test_a_failed_upload_leaves_the_lamp_locked_with_one_restore_of_its_ota_lock(self):
+        lamp = self.moon()
+        lamp.run = lambda command, **kwargs: (lamp.arrive("OTA", command[-1]),
+                                              SimpleNamespace(returncode=0, stdout="Update failed!", stderr=""))[1]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertEqual((lamp.ota_lock, lamp.correct_pin, lamp.files["/tyclamps.json"]), (True, False, marker(B, "deploying")))
+        forms = [r[2] for r in lamp.requests if r[0] == "SET" and "OP" in (r[2] or {})]
+        self.assertEqual(["NO" in form for form in forms], [False, True])  # unlocked for the upload, locked again once
+
+    def test_a_lamp_on_a_higher_build_is_flashed_down_to_the_bundles(self):
+        lamp = self.moon(vid=NEW)
+        line = self.deploy(lamp, self.a)
+        self.assertEqual((line["result"], line["flashed"], lamp.vid), ("deployed", True, OLD))
+
+    def test_a_lamp_that_takes_two_minutes_to_come_back_is_waited_for(self):
+        lamp = self.moon()
+        lamp.restart_seconds = 120
+        self.assertEqual(self.deploy(lamp, self.b)["result"], "deployed")
+
+    def test_the_marker_needs_the_build_and_reads_garbage_as_none(self):
+        lamp = self.moon(vid=NEW)  # marker A done, but the lamp runs another build
+        self.assertEqual((self.deploy(lamp, self.a)["result"], lamp.vid), ("deployed", OLD))
+        lamp = self.moon(tag=None)
+        lamp.files["/tyclamps.json"] = b"<html>404</html>"
+        self.assertEqual((self.deploy(lamp, self.a)["result"], lamp.files["/tyclamps.json"]), ("deployed", marker(A, "done")))
+
+    def test_the_cfg_files_merge_in_order_a_later_key_winning(self):
+        for cfg, name, bri in ((({"id": {"name": "First"}, "def": {"bri": 30}}, {"id": {"name": "Second"}}), "Second", 30),
+                               (({"id": {"name": "First"}, "def": {"bri": 30}}, {"id": {"name": "Second"}},
+                                 {"def": {"bri": 40}}), "Second", 40)):
+            with self.subTest(files=len(cfg)):
+                lamp = self.moon()
+                self.assertEqual(self.deploy(lamp, write_bundle(os.path.join(self.dir, f"cfg{len(cfg)}"), B, cfg=cfg))["result"],
+                                 "deployed")
+                self.assertEqual((lamp.cfg["id"]["name"], lamp.cfg["def"]["bri"]), (name, bri))
+
+    def test_a_lamp_found_unlocked_ends_locked_also_when_its_rollout_fails(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        lamp.cfg_drops = {"id"}
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMond"}},)))
+        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", []))
+        self.assertIn("cfg overrides did not land", line["reason"])
+        self.assert_locked(lamp)
+
+    def test_a_lamp_with_a_pin_gets_its_wifi_lock_too(self):
+        lamp = self.moon()
+        lamp.cfg["ota"]["lock-wifi"] = False
+        self.assertEqual(self.deploy(lamp, self.a, "--force")["result"], "deployed")
+        self.assert_locked(lamp)
+
+    def test_lamp_file_names_the_firmware_would_mistake_are_refused(self):
+        # The firmware matches names by substring: "cfg.json" restarts the lamp (handleUpload), "sec" is never served
+        # (handleFileRead), "index." is the start page.
+        for name, refused in (("../x.gif", True), ("a/b.gif", True), (".hidden", True), ("presets.json", True),
+                              ("cfg.json", True), ("old-cfg.json", True), ("tyclamps.json", True), ("wsec.json", True),
+                              ("second.gif", True), ("index.htm", True), ("ledmap.json", False), ("squid-arms.gif", False)):
+            with self.subTest(name=name):
+                self.assertEqual(wledlab.lamp_file_refusal(name) is not None, refused)
+        bundle = write_bundle(os.path.join(self.dir, "names"), B, files=(("second.gif", b"GIF89a"),))
+        line = self.deploy(self.moon(), bundle, "--plan")
+        self.assertEqual((line["result"], line["stage"]), ("failed", "refusal"))
+
     def test_exits_inside_flash_and_install_end_in_the_json_line(self):
         lamp = self.moon()
         lamp.stays_down = True
         line = self.deploy(lamp, self.b)
-        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", None))
+        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", False))
         self.assertIn("did not come back", line["reason"])
         lamp = self.moon()
         lamp.first_boot_cfg = {"id": {"name": "Other"}}

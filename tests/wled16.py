@@ -42,7 +42,9 @@ class Wled16:
     the lamp's on/off), `down`, `stays_down` (no return from a restart),
     `stuck_open` (the settings lock does not lock), `refuses_lock` (the security form does not set the OTA lock),
     `update_open` (the OTA page answers whatever the lock reads), `first_boot_cfg` (cfg values a new image writes on
-    its first boot), `first_boot_release` (the release name a new image reports)."""
+    its first boot), `first_boot_release` and `first_boot_mac` (what the lamp reports after the
+    OTA), `boots_old` (the old image boots again), `restart_seconds` (how long it takes to come back), `cfg_drops`
+    (top-level cfg keys a /json/cfg body does not set)."""
 
     def __init__(self, presets, vid=2611300, release="ESP32", mac="00005e005301", pin=PIN, ota_lock=True,
                  fs_total=240 * BLOCK, files=None, effects=None):
@@ -61,7 +63,8 @@ class Wled16:
         self.preset, self.playlist, self.entries, self.entry, self.queued = 0, -1, [], -1, 0
         self.live_stream, self.down, self.stays_down, self.stuck_open = False, False, False, False
         self.untaken, self.first_boot_cfg, self.refuses_lock, self.update_open = set(), {}, False, False
-        self.first_boot_release = None
+        self.first_boot_release = self.first_boot_mac = None
+        self.boots_old, self.restart_seconds, self.cfg_drops = False, 0, set()
         self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
         self.watchers = []  # called with each request of the tool's as it arrives: a clock that moves with them
 
@@ -88,7 +91,7 @@ class Wled16:
                 raise urllib.error.HTTPError(f"http://{host}{path}", 401, "Unauthorized", {}, None)
             # cfg.cpp deserializeConfig: the paired remotes are cleared before "nw" is read; the rest is kept unless named
             remotes = body.get("nw", {}).get("linked_remote", [])
-            self.cfg = wledlab._merged(self.cfg, {k: v for k, v in body.items() if k != "ota"})
+            self.cfg = wledlab._merged(self.cfg, {k: v for k, v in body.items() if k != "ota" and k not in self.cfg_drops})
             self.cfg["nw"]["linked_remote"] = remotes
             return b'{"success":true}'
         self.deserialize_state(copy.deepcopy(body))
@@ -166,8 +169,10 @@ class Wled16:
         path = next(field for field in command if field.startswith("update=@"))[len("update=@"):]
         with open(path, "rb") as f:
             data = f.read()
-        self.vid = int(re.search(rb"vid=(\d+)", data).group(1))
+        if not self.boots_old:  # an image the bootloader rejects: the old partition boots again
+            self.vid = int(re.search(rb"vid=(\d+)", data).group(1))
         self.release = self.first_boot_release or self.release
+        self.mac = self.first_boot_mac or self.mac
         self.cfg = wledlab._merged(self.cfg, {"vid": self.vid} | self.first_boot_cfg)
         carried = re.search(rb"usermods=([A-Za-z,]*)", data)
         if carried:  # the first boot writes cfg.json anew: a block for each usermod the image carries, no other
@@ -176,7 +181,7 @@ class Wled16:
         return SimpleNamespace(returncode=0, stdout="Update successful!", stderr="")
 
     def wait_for_restart(self, host, started, timeout):
-        return None if self.stays_down else self.info()
+        return None if self.stays_down or timeout < self.restart_seconds else self.info()
 
     def live(self, host, seconds):
         seg = self.active()[0] if self.active() else {}
@@ -203,7 +208,15 @@ class Wled16:
                 "fs": {"u": self.used() // 1000, "t": self.fs_total // 1000}}
 
     def blocks(self, raw):
-        return -(-len(raw) // BLOCK) * BLOCK
+        """The bytes of the blocks a file takes: littlefs's CTZ skip-list keeps ctz(i) + 1 pointers in block i
+        (lfs.c lfs_ctz_index, for the file's last byte)."""
+        if not raw:
+            return 0
+        off, room = len(raw) - 1, BLOCK - 8
+        i = off // room
+        if i:
+            i = (off - 4 * (bin(i - 1).count("1") + 2)) // room
+        return (i + 1) * BLOCK
 
     def used(self):
         return sum(self.blocks(raw) for raw in self.files.values())

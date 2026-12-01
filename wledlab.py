@@ -2001,9 +2001,11 @@ def _cmd_flash(a, access):
         if reset_exoy:
             report += exoy_restore(a, info0, cfg0, expected_cfg)
         sys.exit(report)
+    a.uploaded = True
     t0 = time.time()
     time.sleep(8)
     info1 = wait_for_restart(a.host, t0, a.timeout)
+    a.restarted = info1 is not None
     if info1 is None:
         sys.exit(f"{a.host} did not come back within {a.timeout}s -- stop, do not flash further lamps")
     if info1.get("mac") != info0.get("mac"):
@@ -2123,10 +2125,24 @@ def read_bundle(directory, lamp):
     except (KeyError, TypeError) as error:
         raise DeployEnd("failed", f"bundle.json names no {error} for lamp {lamp!r}", "refusal") from None
     for _, name in part["files"]:
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or \
-                "/" + name in (TYCLAMPS_MARKER, "/presets.json", "/cfg.json"):
-            raise DeployEnd("failed", f"the bundle names a lamp file {name!r} this tool does not write", "refusal")
+        refusal = lamp_file_refusal(name)
+        if refusal:
+            raise DeployEnd("failed", f"the bundle names a lamp file {name!r}: {refusal}", "refusal")
     return part
+
+
+def lamp_file_refusal(name):
+    """Why deploy does not write a lamp file of this name, or None. WLED 16.0.1 tells files apart by substring: an
+    upload whose name holds "cfg.json" restarts the lamp as a restored config (wled_server.cpp handleUpload), a path
+    holding "sec" is never served (file.cpp handleFileRead), "index." is the start page; presets.json and the marker
+    are the tool's own."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        return "not a plain file name"
+    if "cfg.json" in name or "sec" in name or name.startswith("index."):
+        return "the firmware reads a name like it as one of its own files"
+    if "/" + name in (TYCLAMPS_MARKER, "/presets.json"):
+        return "the tool writes that file itself"
+    return None
 
 
 def deploy_refusal(lamp, info, mac):
@@ -2202,7 +2218,7 @@ def whole_playlist_hold(host, lamp, state, flash, overrides):
 def lamp_vid(host):
     try:
         return get(host, "/json/info").get("vid")
-    except Exception:  # a lamp that does not answer after a failed flash: the JSON line says so with null
+    except Exception:  # a lamp that does not answer after its flash fails the build check
         return None
 
 
@@ -2277,14 +2293,16 @@ def _deploy(a, workdir, report, stage, looks):
                 write_marker(a.host, lamp, "deploying", workdir)
                 if flash:
                     stage[0] = "flash"
+                    image = argparse.Namespace(
+                        host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
+                        skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks,
+                        snapshot=os.path.join(workdir, "snapshot"), uploaded=False, restarted=False)
                     try:
-                        _cmd_flash(argparse.Namespace(
-                            host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
-                            skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks,
-                            snapshot=os.path.join(workdir, "snapshot")), access)
+                        _cmd_flash(image, access)
                     finally:
-                        now = lamp_vid(a.host)
-                        report["flashed"] = None if now is None else now != info.get("vid")
+                        # The image went up and the lamp restarted on it; a refusal after that is the image's.
+                        report["flashed"], stage[1] = image.restarted, image.uploaded
+                    now = lamp_vid(a.host)
                     if now != lamp["vid"]:
                         raise DeployEnd("failed", f"the lamp runs build {now} after the flash; the bundle's image is "
                                                   f"{lamp['vid']}", "flash")
@@ -2340,7 +2358,7 @@ def cmd_deploy(a):
     """One lamp onto its part of a release bundle; the last line on standard output is the JSON of contract C3."""
     report = {"lamp": a.lamp, "result": None, "stage": None, "from_vid": None, "to_vid": None, "flashed": False,
               "written": [], "look": "untouched", "reason": None}
-    stage, tempdir, looks = ["refusal"], tempfile.tempdir, []
+    stage, tempdir, looks = ["refusal", False], tempfile.tempdir, []
     workdir = a.workdir or tempfile.mkdtemp(prefix="wledlab-deploy-")
     stopping = signal.signal(signal.SIGTERM, terminate)
     try:
@@ -2353,7 +2371,8 @@ def cmd_deploy(a):
         report.update(result="failed", stage="look", reason=str(stop))
     except SystemExit as stop:
         reason = str(stop.code)
-        report.update(result="failed", stage="refusal" if reason.startswith("REFUSED") else stage[0], reason=reason)
+        refused = "flash" if stage[1] else "refusal"
+        report.update(result="failed", stage=refused if reason.startswith("REFUSED") else stage[0], reason=reason)
     except Exception as error:
         report.update(result="failed", stage=stage[0], reason=f"{type(error).__name__}: {' '.join(str(error).split())}")
     finally:
