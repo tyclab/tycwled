@@ -36,7 +36,7 @@ def segment(**fields):
 
 class Wled16:
     """One controller. `requests` lists what the tool sent, in order: ("GET" | "POST" | "UPLOAD" | "SET" | "OTA", path,
-    body). `writers` are other writers (Home Assistant's rules): each is called with the lamp and the tool's body after
+    body). `writers` are other writers (the house controller's rules): each is called with the lamp and the tool's body after
     every /json/state write of the tool's has been answered. `boot_writers` run once on the first request after a
     restart. Faults: `untaken` (segment fields a request's write does not set, while a recalled preset does; "power" for
     the lamp's on/off), `down`, `stays_down` (no return from a restart),

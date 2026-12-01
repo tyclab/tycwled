@@ -72,9 +72,10 @@ class LampCase(unittest.TestCase):
 
 class LookAfterRollout(LampCase):
     def test_the_couch_ends_the_segments_the_last_preset_checked_left(self):
-        # tycpve job 18495603080: Home Assistant had put its one-segment squid look on the couch (16:19:09); the last
-        # preset checked was the boot layout with three segments (16:20:40), and the look put back on segment 0 left
-        # segments 1 and 2 lit until 16:52, "look restored: MISMATCH".
+        # tycpve job 18495603080: the house controller had put a one-segment look on the couch a minute before; the last
+        # preset checked was the boot layout with three segments, and the look put back on segment 0 left segments 1
+        # and 2 lit until the house controller's next three-segment look about 24 minutes later, "look restored:
+        # MISMATCH".
         strip = {"start": 0, "stop": 300, "startY": 0, "stopY": 1}
         boot = {"n": "Boot layout (off)", "on": False, "seg": [
             segment(id=0, start=0, stop=98, startY=0, stopY=1, fx=159), segment(id=1, start=98, stop=218, startY=0, stopY=1),
@@ -91,9 +92,9 @@ class LookAfterRollout(LampCase):
         self.assertEqual(lamp.state(), look)
 
     def test_the_curtains_cycle_is_not_ended_by_the_preset_check(self):
-        # tycpve job 18496052080: the curtain ran Home Assistant's scene cycle, a playlist sent whole (playlist 0 since
-        # before 15:00); the first recall ended it (16:18:58.7, playlist -1), the look put back could not start it
-        # again, "look restored: MISMATCH", and the curtain stood still until the cycle was started anew at 16:24:22.
+        # tycpve job 18496052080: the curtain ran the house controller's scene cycle, a playlist sent whole (playlist
+        # 0); the first recall ended it (playlist -1), the look put back could not start it again, "look restored:
+        # MISMATCH", and the curtain stood still until the cycle was started anew about five minutes later.
         def gif_look(name, sx):
             return segment(id=0, start=0, stop=68, startY=0, stopY=42, fx=53, sx=sx, ix=0, col=ZEROS, n=name)
         old = {"0": {}, "1": {"n": "Squid Breathing", "on": True, "seg": [gif_look("squid-breathing.gif", 128)]},
@@ -101,7 +102,7 @@ class LookAfterRollout(LampCase):
         lamp = Wled16(old, pin="", ota_lock=False)
         lamp.write({"on": True, "nl": {"on": False}, "playlist": {"ps": [5, 1], "dur": 2400, "transition": 0, "repeat": 0}})
         lamp.loop()
-        self.assertEqual((lamp.state()["pl"], lamp.state()["ps"]), (0, 5))  # at Squid Water, as at 16:16:13
+        self.assertEqual((lamp.state()["pl"], lamp.state()["ps"]), (0, 5))  # at Squid Water, as that run found it
         new = {k: {"n": v["n"], "on": True, "seg": [dict(v["seg"][0], sx=96)]} if v else v for k, v in old.items()}
         printed = self.install(lamp, new)
         self.assertEqual((lamp.state()["pl"], json.loads(lamp.files["/presets.json"])), (0, new))
@@ -121,12 +122,12 @@ class LookAfterRollout(LampCase):
             self.install(lamp, old, files=[path])
 
     def test_the_right_glorb_is_left_as_the_house_controller_set_it_after_the_restart(self):
-        # tycpve job 18496790759: the GLORB showed the squid arms under preset 7 (TycStation) since 16:52:22, as Home
-        # Assistant's squid look changed only the GIF's name, which WLED does not count as a change. The flash
-        # restarted it (17:00:32); its reboot rule wrote {"on": false, "bri": 45} and the same squid look
-        # (17:00:43.5-44.6); the tool's look about 8 s later changed nothing, WLED took no "pd" from it, the lamp
-        # reported preset -1, and the check read "state: DIFFERS". The lamp no longer shows the boot state when the
-        # tool comes to its look: another writer has set it since, and its state stands.
+        # tycpve job 18496790759: for eight minutes the GLORB had shown the squid arms under preset 7 (TycStation), as
+        # the house controller's squid look changed only the GIF's name, which WLED does not count as a change. The
+        # flash restarted it; about three seconds after it was back the house controller's reboot rule wrote
+        # {"on": false, "bri": 45} and the same squid look; the tool's look about 8 s later changed nothing, WLED took
+        # no "pd" from it, the lamp reported preset -1, and the check read "state: DIFFERS". The lamp no longer shows
+        # the boot state when the tool comes to its look: another writer has set it since, and its state stands.
         tycstation = segment(id=0, start=0, stop=20, startY=0, stopY=6, fx=53, sx=96, ix=0, col=ZEROS,
                              n="tycstation-20x6.gif")
         arms = dict(tycstation, n="squid-arms-rechts-20x6.gif")
