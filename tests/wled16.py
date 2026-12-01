@@ -65,6 +65,7 @@ class Wled16:
         self.untaken, self.first_boot_cfg, self.refuses_lock, self.update_open = set(), {}, False, False
         self.first_boot_release = self.first_boot_mac = None
         self.boots_old, self.restart_seconds, self.cfg_drops = False, 0, set()
+        self.gamma = None  # /json/info "gamma": "source-0.14.4" on a GLORB build with the colour gamma on the source
         self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
         self.watchers = []  # called with each request of the tool's as it arrives: a clock that moves with them
 
@@ -204,7 +205,7 @@ class Wled16:
 
     def info(self):
         return {"ver": self.ver, "vid": self.vid, "release": self.release, "mac": self.mac, "uptime": self.uptime,
-                "live": self.live_stream, "leds": {"count": 64}, "cpalcount": 0,
+                "live": self.live_stream, "leds": {"count": 64}, "cpalcount": 0, **({"gamma": self.gamma} if self.gamma else {}),
                 "fs": {"u": self.used() // 1000, "t": self.fs_total // 1000}}
 
     def blocks(self, raw):

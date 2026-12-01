@@ -2100,6 +2100,11 @@ def _cmd_flash(a, access):
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
         report = undo_failed_upload(a, info0, state0, answer)
+        if access and (gamma_before or reset_exoy):
+            try:
+                access.unlock()  # a restart of the undo closed the PIN session the cfg writes below need
+            except Exception as e:  # the cfg writes then say what they met
+                report += f"; the settings did not open again ({type(e).__name__})"
         if gamma_before:
             report += gamma_restore(a, info0, gamma_before)
         if reset_exoy:
@@ -2117,6 +2122,8 @@ def _cmd_flash(a, access):
     if a.cfg_migration and (info1.get("ver") != "16.0.1" or info1.get("release") != info0.get("release")):
         sys.exit("firmware does not match the reviewed 16.0.1 migration; stop")
     time.sleep(5)  # first boot after a flash rewrites cfg.json; read it after that settles
+    if access:
+        access.unlock()  # the restart closed the PIN session; it is open again before anything that needs it
     if gamma_before and info1.get("gamma") == SOURCE_GAMMA:
         post(a.host, "/json/cfg", {"light": {"gc": gamma_before}})
         expected_cfg = _merged(expected_cfg, {"light": {"gc": gamma_before}})
@@ -2126,7 +2133,6 @@ def _cmd_flash(a, access):
         expected_cfg = exoy_set(a, cfg0, expected_cfg, True)
         print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
     if access:
-        access.unlock()  # the restart closed the PIN session; it is open again before anything that needs it
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
     # A dark controller can have its startup playlist loaded, waiting for power. In 16.0.1

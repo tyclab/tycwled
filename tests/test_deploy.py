@@ -404,6 +404,33 @@ class Deploy(Rollout):
         self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", ["squid-eyes.gif"]))
         self.assertEqual(json.loads(lamp.files["/presets.json"]), PRESETS)
 
+    def glorb(self):
+        """A GLORB build with the colour gamma on the source, which the bundle's image does not carry: the flash sets the
+        lamp's gamma to 1 before the upload and puts it back on the old image."""
+        lamp = self.moon()
+        lamp.cfg["light"] = {"gc": {"bri": 1, "col": 2.8, "val": 2.8}}
+        lamp.gamma = "source-0.14.4"
+        return lamp
+
+    def test_the_gamma_goes_back_through_the_pin_after_the_old_image_boots_again(self):
+        lamp = self.glorb()
+        lamp.boots_old = True
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertIn(f"the lamp runs build {OLD} after the flash", line["reason"])
+        self.assertEqual(lamp.cfg["light"]["gc"]["col"], 2.8)
+        self.assert_locked(lamp)
+
+    def test_the_gamma_goes_back_through_the_pin_after_the_undo_restarts_the_lamp(self):
+        lamp = self.glorb()
+        lamp.run = lambda command, **kwargs: (lamp.arrive("OTA", command[-1]),
+                                              SimpleNamespace(returncode=0, stdout="Update failed! The upload was cut", stderr=""))[1]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertIn("its colour gamma is back", line["reason"])
+        self.assertEqual(lamp.cfg["light"]["gc"]["col"], 2.8)
+        self.assert_locked(lamp)
+
     def test_a_lamp_whose_settings_do_not_lock_fails_at_the_end(self):
         lamp = self.moon()
         lamp.stuck_open = True
