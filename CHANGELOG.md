@@ -222,6 +222,16 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
 
 ### Added
 
+- `wledlab.py deploy` (`--bundle`, `--lamp`, `--host`, `--mac`, `--credentials-file`, optional `--plan`,
+  `--force`, `--workdir`) rolls one lamp onto its part of a release bundle (`bundle.json`, schema 1): every file
+  checked against its sha256, another controller, WLED version or release refused, a live stream held. It
+  marks the lamp in `/tyclamps.json` (`deploying` before the first other write, `done` last, `paused` where it
+  stopped itself before a file a playlist sent whole shows), flashes when the build differs and checks the
+  build after, installs without recalling a preset on screen, writes the look back only where its own change
+  disturbed it and nobody else has set the lamp since, locks settings and OTA before `done`, and ends every run
+  with one JSON line (`current`, `deployed`, `pending`, `held`, `unreachable`, `latched`, `failed` with its
+  stage). A lamp that plays a playlist sent whole is held where the rollout would end it.
+
 - `wledlab.py flash --usermods AudioReactive,Syslog`: the usermod settings blocks (`/json/cfg`
   `um`) the image carries. The lamp must then have exactly these after the flash; a block from
   before that is not among them may go with its usermod, and the tool names it. A declared block
@@ -285,6 +295,16 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
   offline `blackhole_model.py`, and the [12/12 gate measurements](glorb/experiments/acceptance.md).
 
 ### Fixed
+
+- `wledlab.py install` and `flash` put a look back as the lamp had it: a segment the last preset or a restart
+  left ends, the preset marker comes back also where the look is already on the lamp, the lamp's own answer to
+  the write decides, and a lamp that plays a playlist sent whole (playlist 0) gets its presets written and not
+  recalled, as nothing could start it again. After a restart or an ended playback the tool's own change goes back
+  field by field where the lamp still shows it, never lighting a lamp another writer keeps dark; what another
+  writer set since stays. A changed file is written over
+  its old copy where both fit, else the old copy
+  goes first; the old copy must read whole by the lamp's file list, and every failure puts it back and reads it
+  back. The PIN session opens again after every restart.
 
 - `wledlab.py flash` exits nonzero when its saved-state readback differs after restoration,
   even if configuration and presets are unchanged. It retains the `state: DIFFERS` diagnostic.

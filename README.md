@@ -113,15 +113,27 @@ for the Image effect; an animated GIF a preset names must then show at least thr
 different liveview frames in three seconds. WLED's Image effect keeps the GIF it plays
 open, and a file replaced under it stops the effect on one frame until the segment is
 reset, so a segment that plays a file about to change gets another effect for the
-upload and its look back afterwards, also on a lamp that is off. A lamp that something
+upload and its look back afterwards, also on a lamp that is off; where something else has set
+the lamp meanwhile, only the fields the tool changed and the lamp still shows go back. A lamp that something
 else switches off during the check (a home automation, a remote) fails it with that
 reason. `--restore` puts back the power,
-brightness and segments the lamp had before the presets were recalled. If that preset moves,
+brightness and segments the lamp had before the presets were recalled, ends a segment the last
+preset left that the look lacks, and judges by the lamp's answer to that write: a look something
+else sets afterwards passes. If that preset moves,
 its marker follows the unchanged look to its new slot; if removed, the marker is cleared.
-An active playlist that changes or disappears is refused before uploading: stop it first. A preset that
+An active playlist that changes or disappears is refused before uploading: stop it first. A playlist
+sent to the lamp whole (playlist 0, Home Assistant's curtain cycle) is not ended: its presets are
+written and not recalled, and it reads each from the file when it comes to it. A preset that
 does not read back as written makes `install` exit non-zero.
 
-A file the lamp already holds byte for byte is not sent again. `presets.json` goes up compact, as
+A file the lamp already holds byte for byte is not sent again. A changed one is written over its old
+copy where both fit side by side, as WLED's file system keeps the old copy until the new one is
+complete; where they do not (the curtain has room for no GIF twice), the old copy is deleted first.
+The old copy must read whole against the lamp's own file list before either, and when the new bytes
+do not read back, after three tries, the old ones go back and are read back, unless the lamp still holds
+them whole. A copy that would not fit even with the old one gone, with one block kept for the marker
+`deploy` writes last, fails before anything is deleted.
+`presets.json` goes up compact, as
 WLED writes it itself; what the lamp reads back decides whether it arrived, not the upload's
 answer, and the upload is repeated until it has. If it never does, the earlier presets go back and
 `install` exits non-zero. Presets are
