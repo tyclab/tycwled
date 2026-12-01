@@ -89,7 +89,8 @@ class Rollout(LampCase):
             wledlab.main()
         self.printed = printed.getvalue()
         line = json.loads(self.printed.splitlines()[-1])
-        self.assertEqual(set(line), {"lamp", "result", "stage", "from_vid", "to_vid", "flashed", "written", "reason"})
+        self.assertEqual(set(line), {"lamp", "result", "stage", "from_vid", "to_vid", "flashed", "written", "look", "reason"})
+        self.assertIn(line["look"], ("untouched", "restored", "left"))
         self.assertEqual(end.exception.code, C3_EXIT[line["result"]], line)
         self.assertEqual(line["stage"] is None, line["result"] != "failed", line)
         return line
@@ -104,7 +105,7 @@ class Deploy(Rollout):
         look = lamp.state()
         line = self.deploy(lamp, self.b)
         self.assertEqual(line, {"lamp": "moon", "result": "deployed", "stage": None, "from_vid": OLD, "to_vid": NEW,
-                                "flashed": True, "written": ["presets.json"], "reason": None})
+                                "flashed": True, "written": ["presets.json"], "look": "restored", "reason": None})
         self.assertEqual((lamp.vid, json.loads(lamp.files["/presets.json"])), (NEW, SLOWER))
         self.assertEqual(lamp.state(), look)
         self.assert_locked(lamp)
@@ -142,13 +143,41 @@ class Deploy(Rollout):
     def test_a_lamp_that_holds_everything_gets_the_marker_and_no_other_write(self):
         lamp = self.moon(tag=None)
         line = self.deploy(lamp, self.a)
-        self.assertEqual((line["result"], line["flashed"], line["written"]), ("deployed", False, []))
+        self.assertEqual((line["result"], line["flashed"], line["written"], line["look"]), ("deployed", False, [], "untouched"))
         self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("UPLOAD", "/tyclamps.json")] * 2)
+
+    def test_a_look_another_writer_set_after_the_restart_is_left(self):
+        # The house controller's reboot rule sets its look a few seconds after the lamp is back; the tool's look,
+        # about eight seconds later, would overwrite it with the older one.
+        lamp = self.moon()
+        newer = {"on": True, "bri": 90, "tt": 0, "seg": [{"id": 0, "fx": 1, "sx": 200}]}
+        lamp.boot_writers = [lambda lamp: lamp.write(newer)]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["look"]), ("deployed", "left"))
+        state = lamp.state()
+        self.assertEqual((state["bri"], state["seg"][0]["fx"], state["seg"][0]["sx"]), (90, 1, 200))
+        self.assertEqual([r for r in lamp.requests if r[0] == "POST" and (r[2] or {}).get("v")], [])
+
+    def test_a_playlist_started_while_a_shown_file_uploads_is_left_running(self):
+        # The lamp showed the GIF as a plain look; its playback ended for the replacement, and the house controller
+        # started its cycle meanwhile: the look from before would end that cycle.
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+
+        def cycle(lamp, method, path, body):
+            if (method, body) == ("UPLOAD", gif("squid-ink.gif")) and lamp.playlist < 0:
+                lamp.write({"on": True, "playlist": {"ps": [2, 1], "dur": 2400, "transition": 0, "repeat": 0}})
+                lamp.loop()
+        lamp.watchers.append(cycle)
+        line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, files=(("squid-eyes.gif", gif("squid-ink.gif")),)))
+        self.assertEqual((line["result"], line["look"], lamp.state()["pl"]), ("deployed", "left", 0))
 
     def test_a_current_lamp_and_a_plan_write_and_unlock_nothing(self):
         lamp = self.moon()
         self.assertEqual(self.deploy(lamp, self.a), {"lamp": "moon", "result": "current", "stage": None, "from_vid": OLD,
-                                                     "to_vid": OLD, "flashed": False, "written": [], "reason": None})
+                                                     "to_vid": OLD, "flashed": False, "written": [], "look": "untouched",
+                                                     "reason": None})
         for found in ({}, {"pin": "", "ota_lock": False}):
             with self.subTest(found=found):
                 lamp = self.moon(**found)

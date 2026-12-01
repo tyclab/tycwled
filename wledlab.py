@@ -1284,13 +1284,44 @@ def look_restored(before, after):
     return same
 
 
-def put_look_back(host, before, missing=()):
-    """Writes the look `before` read back onto the lamp. Returns whether the lamp took it, read from its answer to that
-    write ("v": WLED serves the state as the write left it, before another writer's request is handled; wled_server.cpp),
-    and whether it still shows it 1.5 s later. A saved playlist is recalled asynchronously (presets.cpp applyPreset), so
-    for one the later read decides both. A look that plays a file in `missing` (one the lamp no longer holds whole) is
-    not taken, whatever the lamp answers."""
-    request = look_request(before, get(host, "/json/state"))
+def boot_look(boot, stopped=False):
+    """Whether a state is what a restart leaves, from cfg "def" `boot` (wled.cpp beginStrip, presets.cpp): its power and
+    brightness and only default segments, or with a boot preset that preset or its playlist; after the flash stopped a
+    boot playlist on a dark lamp (`stopped`), that lamp dark without a playlist. A lamp another writer switched off
+    during the upload reads the same as a restart into a dark boot state and cannot be told from it: its look is
+    written back."""
+    ps = boot.get("ps", 0)
+
+    def shows(state):
+        if ps:
+            return state.get("ps") == ps or state.get("pl") == ps or \
+                (stopped and not state.get("on") and state.get("pl", -1) < 0)
+        return (bool(state.get("on")) == bool(boot.get("on")) and state.get("bri") == boot.get("bri")
+                and state.get("ps", -1) <= 0 and state.get("pl", -1) < 0
+                and all(seg.get("fx", 0) == 0 and not seg.get("n") for seg in state.get("seg", [])))
+    return shows
+
+
+def playback_ended(shown, held):
+    """Whether a state is `shown` with the segments `held` on effect 0, as end_image_playback leaves it: the effect write
+    clears the preset marker and ends a playlist (json.cpp)."""
+    ids = {seg.get("id") for seg in held}
+    left = dict(shown, ps=-1, pl=-1, seg=[dict(seg, fx=0) if seg.get("id") in ids else seg for seg in shown.get("seg", [])])
+    return lambda state: look_restored(left, state)
+
+
+def put_look_back(host, before, missing=(), expected=None):
+    """Writes the look `before` read back onto the lamp, after the tool's own change. `expected` says whether a state is
+    what that change left (boot_look, playback_ended): a lamp that reads otherwise right before the write has been set
+    by another writer since, and its state stands ("left"). Otherwise returns "restored" when the lamp took the look,
+    read from its answer to the write ("v": WLED serves the state as the write left it, before another writer's request
+    is handled; wled_server.cpp), None when it did not; and whether it still shows it 1.5 s later. A saved playlist is
+    recalled asynchronously (presets.cpp applyPreset), so for one the later read decides both. A look that plays a file
+    in `missing` (one the lamp no longer holds whole) is not taken, whatever the lamp answers."""
+    shown = get(host, "/json/state")
+    if expected is not None and not expected(shown):
+        return "left", True
+    request = look_request(before, shown)
     answer = post(host, "/json/state", request | {"v": True})
     time.sleep(1.5)  # outlast a preset's own transition and a recalled playlist's first entry
     later = get(host, "/json/state")
@@ -1300,16 +1331,22 @@ def put_look_back(host, before, missing=()):
         reply = None
     took = reply if "seg" in request and isinstance(reply, dict) and "seg" in reply else later
     lost = any(seg.get("fx") == IMAGE_FX and seg.get("n") in missing for seg in before.get("seg", []))
-    return look_restored(before, took) and not lost, look_restored(before, later)
+    return ("restored" if look_restored(before, took) and not lost else None), look_restored(before, later)
 
 
-def restore_look(host, before, missing=()):
-    """Put back power, brightness, segments with their names and the preset marker as read before the presets were
-    recalled; False when the lamp did not take them. A look another writer sets after the lamp took this one passes."""
-    taken, kept = put_look_back(host, before, missing)
-    print("look restored:", ("OK" + ("" if kept else "; something else changed it afterwards")) if taken else
-          "MISMATCH" + ("; it plays a file the lamp does not hold whole" if missing else ""))
-    return taken
+def restore_look(host, before, missing=(), expected=None, looks=None):
+    """Put back power, brightness, segments with their names and the preset marker as read before the tool's change
+    (put_look_back); None when the lamp did not take them, "left" when another writer had set it since. A look another
+    writer sets after the lamp took this one passes. The outcome is added to `looks`."""
+    outcome, kept = put_look_back(host, before, missing, expected)
+    if outcome == "left":
+        print("look left: another writer set the lamp after the tool's own change; its state stands")
+    else:
+        print("look restored:", ("OK" + ("" if kept else "; something else changed it afterwards")) if outcome else
+              "MISMATCH" + ("; it plays a file the lamp does not hold whole" if missing else ""))
+    if outcome and looks is not None:
+        looks.append(outcome)
+    return outcome
 
 
 def _cmd_install(a, access=None):
@@ -1329,7 +1366,8 @@ def _cmd_install(a, access=None):
     look = playing if getattr(a, "restore", False) else None
     if look and recall:
         look = remap_restored_look(look, held, json.load(open(a.presets)))
-    animated, changed, restart_look, whole = {}, set(), None, False
+    animated, changed, restart_look, whole, booted = {}, set(), None, False, {}
+    looks = getattr(a, "looks", None)
     written = getattr(a, "written", None)
     wrote = written.append if written is not None else (lambda name: None)
     if a.ledmap:
@@ -1372,7 +1410,7 @@ def _cmd_install(a, access=None):
         raise
     finally:
         missing = {failure.name[1:]} if failure is not None and not failure.whole else set()
-        if stopped and not restore_look(a.host, shown, missing):
+        if stopped and not restore_look(a.host, shown, missing, playback_ended(shown, stopped), looks):
             if failure is not None:
                 raise SystemExit(f"{failure}; the look from before the upload did not come back")
             raise LookFailure("the look from before the upload did not come back")
@@ -1444,7 +1482,7 @@ def _cmd_install(a, access=None):
             connect = connect_only_changes(before, after)
             if connect and not a.reboot:
                 print("cfg:", ", ".join(connect), "changed and take effect only when the lamp connects: rebooting")
-                a.reboot, restart_look = True, shown or get(a.host, "/json/state")
+                a.reboot, restart_look, booted = True, shown or get(a.host, "/json/state"), after.get("def", {})
     if a.reboot:
         post(a.host, "/json/state", {"rb": True})
         for _ in range(30):
@@ -1456,7 +1494,8 @@ def _cmd_install(a, access=None):
         if access is not None:
             access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
-    if restart_look is not None and not recall and not restore_look(a.host, restart_look):
+    if restart_look is not None and not recall and not restore_look(a.host, restart_look, expected=boot_look(booted),
+                                                                    looks=looks):
         raise LookFailure("the look from before the restart did not come back")
     info = get(a.host, "/json/info")
     print("rebooted:" if a.reboot else "live:", info["ver"], "matrix", info["leds"].get("matrix"),
@@ -1837,12 +1876,11 @@ def undo_failed_upload(a, info0, state0, answer):
             if info is None:
                 return "The lamp did not come back from the restart that undoes the upload's segment reset: check it"
         time.sleep(5)
-        post(a.host, "/json/state", look_request(state0))
-        time.sleep(1.5)
-        back = look_restored(state0, get(a.host, "/json/state"))
+        outcome, _ = put_look_back(a.host, state0, expected=boot_look(get(a.host, "/json/cfg").get("def", {})))
         return (f"The lamp {'restarted by itself' if alone else 'was restarted to undo the segment reset of the upload'}, "
-                f"runs vid {info.get('vid')} and " +
-                ("got its look back" if back else "its look does not read back as before the upload: check it"))
+                f"runs vid {info.get('vid')} and " + {
+                    "restored": "got its look back", "left": "shows what another writer set after its restart",
+                    None: "its look does not read back as before the upload: check it"}[outcome])
     except Exception as e:  # whatever the lamp answers on the way, the report ends in a sentence about the lamp
         return f"The lamp could not be put back as it was ({type(e).__name__}: {' '.join(str(e).split())}): check it"
 
@@ -1989,16 +2027,21 @@ def _cmd_flash(a, access):
     # deserializeState sets brightness before it waits for the strip and applies segments.
     # handlePlaylist can queue the first shuffled entry in between. Unloading the playlist
     # in deserializeSegment does not cancel that already queued preset (Exoy boot slot 250).
-    startup = cfg1.get("def", {}).get("ps", 0)
+    startup, stopped = cfg1.get("def", {}).get("ps", 0), False
     if startup and state0.get("on") and state0.get("pl", -1) < 0:
         booted = get(a.host, "/json/state")
         if booted.get("on") is False and booted.get("pl") == startup:
             post(a.host, "/json/state", {"playlist": {"ps": []}})
             if get(a.host, "/json/state").get("pl") != -1:
                 sys.exit("the boot playlist is still active; restore stopped before switching on")
-    same, kept = put_look_back(a.host, state0)
-    print("  state:", ("restored" + ("" if kept else "; something else changed it afterwards")) if same
-          else "DIFFERS from before the flash")
+            stopped = True
+    outcome, kept = put_look_back(a.host, state0, expected=boot_look(cfg1.get("def", {}), stopped))
+    same = outcome is not None
+    if same and getattr(a, "looks", None) is not None:
+        a.looks.append(outcome)
+    print("  state:", "left as another writer set it after the restart" if outcome == "left" else
+          ("restored" + ("" if kept else "; something else changed it afterwards")) if same else
+          "DIFFERS from before the flash")
     print(f"{a.host} after:  {info1['ver']} vid {info1['vid']} rel {info1.get('release')} up {info1['uptime']}s "
           f"usermods {sorted(info1.get('u', {}))}")
     usermods = getattr(a, "usermods", None)
@@ -2163,7 +2206,7 @@ def lamp_vid(host):
         return None
 
 
-def _deploy(a, workdir, report, stage):
+def _deploy(a, workdir, report, stage, looks):
     lamp = read_bundle(a.bundle, a.lamp)
     report["to_vid"] = lamp["vid"]
     try:
@@ -2237,7 +2280,7 @@ def _deploy(a, workdir, report, stage):
                     try:
                         _cmd_flash(argparse.Namespace(
                             host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
-                            skip_validation=False, usermods=lamp["usermods"], timeout=150,
+                            skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks,
                             snapshot=os.path.join(workdir, "snapshot")), access)
                     finally:
                         now = lamp_vid(a.host)
@@ -2254,7 +2297,7 @@ def _deploy(a, workdir, report, stage):
                 stage[0] = "install"
                 _cmd_install(argparse.Namespace(
                     host=a.host, ledmap=None, palette=None, presets=lamp["presets"], effects=None, cfg=cfg,
-                    reboot=False, file=staged, restore=True, recall=False, keep_playlist=True,
+                    reboot=False, file=staged, recall=False, keep_playlist=True, looks=looks,
                     written=report["written"]), access)
             except BaseException as failure:
                 error, failed_stage = failure, stage[0]
@@ -2296,14 +2339,14 @@ def _deploy(a, workdir, report, stage):
 def cmd_deploy(a):
     """One lamp onto its part of a release bundle; the last line on standard output is the JSON of contract C3."""
     report = {"lamp": a.lamp, "result": None, "stage": None, "from_vid": None, "to_vid": None, "flashed": False,
-              "written": [], "reason": None}
-    stage, tempdir = ["refusal"], tempfile.tempdir
+              "written": [], "look": "untouched", "reason": None}
+    stage, tempdir, looks = ["refusal"], tempfile.tempdir, []
     workdir = a.workdir or tempfile.mkdtemp(prefix="wledlab-deploy-")
     stopping = signal.signal(signal.SIGTERM, terminate)
     try:
         os.makedirs(workdir, mode=0o700, exist_ok=True)
         tempfile.tempdir = workdir  # the install's own temporary files go there too
-        report["result"] = _deploy(a, workdir, report, stage)
+        report["result"] = _deploy(a, workdir, report, stage, looks)
     except DeployEnd as end:
         report.update(result=end.result, reason=end.reason, stage=end.stage)
     except LookFailure as stop:
@@ -2318,6 +2361,8 @@ def cmd_deploy(a):
         tempfile.tempdir = tempdir
         if not a.workdir:
             shutil.rmtree(workdir, ignore_errors=True)
+    # Where the tool changed what the lamp shows: "left" when another writer had set it since, else "restored".
+    report["look"] = "left" if "left" in looks else "restored" if looks else "untouched"
     print(json.dumps(report), flush=True)
     sys.exit(DEPLOY_EXIT[report["result"]])
 

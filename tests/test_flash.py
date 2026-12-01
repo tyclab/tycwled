@@ -188,8 +188,9 @@ class DeclaredUsermods(unittest.TestCase):
     def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}", state_after=None, dark_playlist=None):
         """The flash CLI through a successful upload: the lamp comes back with `after_um` as its usermod blocks, `release`
         and `presets`, the rest of its cfg as before. Returns the exit message (None when it passed) and what it printed."""
-        cfg0 = copy.deepcopy(self.BEFORE)
-        cfg1 = copy.deepcopy(self.BEFORE) | {"vid": 2611150, "um": after_um}
+        # A lamp that was dark on its boot state: the restart leaves it as it was.
+        cfg0 = copy.deepcopy(self.BEFORE) | {"def": {"ps": 0, "on": False, "bri": 16}}
+        cfg1 = copy.deepcopy(cfg0) | {"vid": 2611150, "um": after_um}
         state = {"on": False, "bri": 16, "seg": [{"id": 0, "fx": 0}]}
         info = {"ver": "16.0.1", "vid": 2611140, "release": "ESP32_Ethernet", "mac": "00005e005301", "uptime": 5000}
         printed = io.StringIO()
@@ -201,8 +202,10 @@ class DeclaredUsermods(unittest.TestCase):
             state = {"on": True, "bri": 120, "pl": -1, "seg": [{"id": 0, "fx": 53, "n": "squid-arms-30x16.gif"}]}
             cfg0["def"] = cfg1["def"] = {"on": False, "ps": 250}
             boot_reads = [{"on": False, "pl": 250}, {"on": False, "pl": dark_playlist}]
-        # The look's write first reads what the lamp shows (it ends a segment the look lacks), then reads the look back.
-        answers = iter([info, cfg0, state, cfg1, *boot_reads, state, state if state_after is None else state_after])
+        # The look's write first reads what the lamp shows (the boot state, or another writer's; and it ends a segment
+        # the look lacks), then reads the look back.
+        shown = boot_reads[-1] | {"seg": [{"id": 0, "fx": 0}]} if boot_reads else state
+        answers = iter([info, cfg0, state, cfg1, *boot_reads, shown, state if state_after is None else state_after])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -1003,14 +1006,17 @@ class FailedUpload(unittest.TestCase):
                "uploaded='ESP32??'. Enable 'Ignore firmware validation' to proceed anyway. Back\n")
     RESTART = ("lamp", "/json/state", {"rb": True})
     LOOK = ("lamp", "/json/state", {"on": False, "bri": 129, "mainseg": 0, "tt": 0,
-                                    "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}]})
+                                    "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}], "v": True})
+    # The boot state the restart leaves (cfg "def"), which the undo reads before it writes the look.
+    BOOT = {"def": {"ps": 0, "on": False, "bri": 129}}
+    BOOTED = {"on": False, "bri": 129, "ps": -1, "pl": -1, "mainseg": 0, "seg": [{"id": 0, "fx": 0}]}
 
     def flash(self, page, info_after, restarted=None, run=None, info=None, state_after=None):
         """cmd_flash with the lamp answering the upload with `page`, the undo's /json/info with `info_after` (an
         exception is raised) and the state read after the look with `state_after` (the state from before). The clock
         stands at 1000 and moves in the tool's sleeps and by two seconds in every state post (a post that had to be
         tried again). Returns the exit message, stderr (`said`), the state posts and the wait_for_restart mock."""
-        answers = [info or self.INFO, {"ota": {}}, self.STATE, info_after, state_after or self.STATE]
+        answers = [info or self.INFO, {"ota": {}}, self.STATE, info_after, self.BOOT, self.BOOTED, state_after or self.STATE]
         clock, said = [1000.0], io.StringIO()
 
         def get(*args, **kwargs):

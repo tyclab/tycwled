@@ -113,7 +113,8 @@ for the Image effect; an animated GIF a preset names must then show at least thr
 different liveview frames in three seconds. WLED's Image effect keeps the GIF it plays
 open, and a file replaced under it stops the effect on one frame until the segment is
 reset, so a segment that plays a file about to change gets another effect for the
-upload and its look back afterwards, also on a lamp that is off. A lamp that something
+upload and its look back afterwards, also on a lamp that is off; a lamp something else has
+set meanwhile keeps that state. A lamp that something
 else switches off during the check (a home automation, a remote) fails it with that
 reason. `--restore` puts back the power,
 brightness and segments the lamp had before the presets were recalled, ends a segment the last

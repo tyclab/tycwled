@@ -58,12 +58,12 @@ class LampCase(unittest.TestCase):
         lamp.loop()
         return lamp
 
-    def install(self, lamp, presets, files=()):
+    def install(self, lamp, presets, files=(), recall=True):
         path = os.path.join(self.dir, "presets.json")
         with open(path, "w") as f:
             json.dump(presets, f)
         args = SimpleNamespace(host="lamp", ledmap=None, palette=None, presets=path, effects=None, cfg=None, reboot=False,
-                               file=list(files), restore=True)
+                               file=list(files), restore=True, recall=recall)
         lamp.correct_pin = True  # install's own callers open the settings first (settings_access)
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
             wledlab._cmd_install(args)
@@ -120,12 +120,13 @@ class LookAfterRollout(LampCase):
         with self.assertRaisesRegex(wledlab.LookFailure, "the look from before the upload did not come back"):
             self.install(lamp, old, files=[path])
 
-    def test_the_right_glorb_gets_its_preset_marker_back_after_home_assistant_put_its_look_back(self):
+    def test_the_right_glorb_is_left_as_the_house_controller_set_it_after_the_restart(self):
         # tycpve job 18496790759: the GLORB showed the squid arms under preset 7 (TycStation) since 16:52:22, as Home
         # Assistant's squid look changed only the GIF's name, which WLED does not count as a change. The flash
         # restarted it (17:00:32); its reboot rule wrote {"on": false, "bri": 45} and the same squid look
         # (17:00:43.5-44.6); the tool's look about 8 s later changed nothing, WLED took no "pd" from it, the lamp
-        # reported preset -1, and the check read "state: DIFFERS".
+        # reported preset -1, and the check read "state: DIFFERS". The lamp no longer shows the boot state when the
+        # tool comes to its look: another writer has set it since, and its state stands.
         tycstation = segment(id=0, start=0, stop=20, startY=0, stopY=6, fx=53, sx=96, ix=0, col=ZEROS,
                              n="tycstation-20x6.gif")
         arms = dict(tycstation, n="squid-arms-rechts-20x6.gif")
@@ -143,11 +144,59 @@ class LookAfterRollout(LampCase):
         with open(firmware, "wb") as f:
             f.write(image("ESP32-S3_8MB_qspi") + b"vid=2611301")
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
-                               skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)
+                               skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None,
+                               looks=[])
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
             wledlab._cmd_flash(args, None)
-        self.assertIn("  state: restored\n", printed.getvalue())
+        self.assertIn("  state: left as another writer set it after the restart\n", printed.getvalue())
+        self.assertEqual(lamp.state(), dict(before, ps=-1))
+        self.assertEqual(args.looks, ["left"])
+
+    def test_the_preset_marker_comes_back_also_when_the_look_is_already_there(self):
+        # WLED takes "pd" only from a write that changes something (json.cpp deserializeState).
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+        before = lamp.state()
+        lamp.write({"seg": [{"id": 0, "fx": 0}]})
+        lamp.write({"seg": [{"id": 0, "fx": 53}]})
+        self.assertEqual(lamp.state(), dict(before, ps=-1))
+        with wired(lamp):
+            self.assertEqual(wledlab.put_look_back("lamp", before), ("restored", True))
         self.assertEqual(lamp.state(), before)
+
+    def test_a_failed_upload_ends_the_segments_its_restart_left(self):
+        # The couch: its boot preset lays out three segments, the look has one (the review's probe 13).
+        strip = {"start": 0, "stop": 300, "startY": 0, "stopY": 1}
+        boot = {"n": "Boot layout (off)", "on": False, "seg": [
+            segment(id=0, start=0, stop=98, startY=0, stopY=1, fx=159), segment(id=1, start=98, stop=218, startY=0, stopY=1),
+            segment(id=2, start=218, stop=300, startY=0, stopY=1)]}
+        lamp = Wled16({"0": {}, "250": boot}, pin="", ota_lock=False)
+        lamp.cfg["def"] = {"ps": 250, "on": False, "bri": 255}
+        squid = segment(id=0, fx=53, sx=96, ix=0, col=ZEROS, n="squid-arms-300x1.gif", **strip)
+        lamp.write({"on": True, "bri": 45, "tt": 0, "seg": [squid]})
+        look = lamp.state()
+
+        def refused(command, **kwargs):
+            lamp.arrive("OTA", command[-1])
+            return SimpleNamespace(returncode=0, stdout="<h2>Update failed!</h2>The upload was cut", stderr="")
+        lamp.run = refused
+        firmware = os.path.join(self.dir, "moon.bin")
+        with open(firmware, "wb") as f:
+            f.write(image("ESP32") + b"vid=2612010")
+        args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)
+        real_info = lamp.info
+
+        def info():  # the lamp did not restart by itself: the tool restarts it, which lays out the boot preset
+            answer = real_info()
+            return answer | {"uptime": 9000} if lamp.uptime > 60 else answer
+        lamp.info = info
+        lamp.uptime = 6000
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "got its look back"):
+            wledlab._cmd_flash(args, None)
+        self.assertEqual(lamp.state(), look)
 
     def test_a_look_another_writer_sets_after_the_lamp_took_it_back_passes(self):
         lamp = self.moon()
@@ -161,6 +210,24 @@ class LookAfterRollout(LampCase):
         printed = self.install(lamp, SLOWER)
         self.assertIn("look restored: OK; something else changed it afterwards", printed)
         self.assertEqual((lamp.state()["seg"][0]["fx"], len(theme)), (1, 1))
+
+    def test_a_look_another_writer_set_after_the_playback_ended_is_left(self):
+        lamp = self.moon()
+        lamp.write({"ps": 1})  # the arm waves play squid-eyes.gif, which the install replaces
+        lamp.loop()
+        theme = []
+
+        def house(lamp, method, path, body):
+            if method == "UPLOAD" and path == "/squid-eyes.gif" and not theme:
+                theme.append(path)
+                lamp.write({"tt": 0, "seg": [{"id": 0, "fx": 2, "sx": 40, "n": ""}]})
+        lamp.watchers.append(house)
+        path = os.path.join(self.dir, "squid-eyes.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+        printed = self.install(lamp, PRESETS, files=[path], recall=False)  # as deploy: no preset recalled on screen
+        self.assertIn("look left: another writer set the lamp after the tool's own change", printed)
+        self.assertEqual((lamp.state()["seg"][0]["fx"], lamp.state()["seg"][0]["sx"]), (2, 40))
 
     def test_a_look_the_lamp_did_not_take_fails_without_another_writer(self):
         lamp = self.moon()
