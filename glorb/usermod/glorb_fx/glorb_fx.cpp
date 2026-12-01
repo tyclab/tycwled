@@ -503,6 +503,80 @@ static void glorb_mode_swirl(void) {
 }
 static const char _data_FX_MODE_GLORB_SWIRL[] PROGMEM = "Swirl@Speed,Sensitivity,Blur,,,Sound Reactive;!;!;2vg";
 
+// Pulse Wave, Gradient Flow and Fold light the 80 LEDs by their place on the ball: unit-sphere positions and the
+// mapped cells of the 20x6 grid, both as the factory image holds them (0x3c167530, 0x3c1678f0 in the debug build).
+static const float glorb_led_xyz[80][3] = {
+    {0.3f, 0.0f, -0.954f}, {0.093f, 0.286f, -0.954f}, {-0.243f, 0.177f, -0.954f}, {-0.243f, -0.177f, -0.954f},
+    {0.093f, -0.286f, -0.954f}, {0.607f, 0.0f, -0.795f}, {0.706f, 0.295f, -0.644f}, {0.498f, 0.58f, -0.644f},
+    {0.188f, 0.577f, -0.795f}, {-0.062f, 0.763f, -0.644f}, {-0.398f, 0.653f, -0.644f}, {-0.491f, 0.357f, -0.795f},
+    {-0.744f, 0.177f, -0.644f}, {-0.744f, -0.177f, -0.644f}, {-0.491f, -0.357f, -0.795f}, {-0.398f, -0.653f, -0.644f},
+    {-0.062f, -0.763f, -0.644f}, {0.188f, -0.577f, -0.795f}, {0.498f, -0.58f, -0.644f}, {0.706f, -0.295f, -0.644f},
+    {0.982f, 0.0f, -0.188f}, {0.892f, 0.295f, -0.344f}, {0.799f, 0.58f, -0.158f}, {0.556f, 0.757f, -0.344f},
+    {0.304f, 0.934f, -0.188f}, {-0.005f, 0.939f, -0.344f}, {-0.305f, 0.939f, -0.158f}, {-0.548f, 0.763f, -0.344f},
+    {-0.795f, 0.577f, -0.188f}, {-0.895f, 0.286f, -0.344f}, {-0.987f, 0.0f, -0.158f}, {-0.895f, -0.286f, -0.344f},
+    {-0.795f, -0.577f, -0.188f}, {-0.548f, -0.763f, -0.344f}, {-0.305f, -0.939f, -0.158f}, {-0.005f, -0.939f, -0.344f},
+    {0.304f, -0.934f, -0.188f}, {0.556f, -0.757f, -0.344f}, {0.799f, -0.58f, -0.158f}, {0.892f, -0.295f, -0.344f},
+    {0.987f, 0.0f, 0.158f}, {0.895f, 0.286f, 0.344f}, {0.795f, 0.577f, 0.188f}, {0.548f, 0.763f, 0.344f},
+    {0.305f, 0.939f, 0.158f}, {0.005f, 0.939f, 0.344f}, {-0.304f, 0.934f, 0.188f}, {-0.556f, 0.757f, 0.344f},
+    {-0.799f, 0.58f, 0.158f}, {-0.892f, 0.295f, 0.344f}, {-0.982f, 0.0f, 0.188f}, {-0.892f, -0.295f, 0.344f},
+    {-0.799f, -0.58f, 0.158f}, {-0.556f, -0.757f, 0.344f}, {-0.304f, -0.934f, 0.188f}, {0.005f, -0.939f, 0.344f},
+    {0.305f, -0.939f, 0.158f}, {0.548f, -0.763f, 0.344f}, {0.795f, -0.577f, 0.188f}, {0.895f, -0.286f, 0.344f},
+    {0.744f, 0.177f, 0.644f}, {0.491f, 0.357f, 0.795f}, {0.398f, 0.653f, 0.644f}, {0.062f, 0.763f, 0.644f},
+    {-0.188f, 0.577f, 0.795f}, {-0.498f, 0.58f, 0.644f}, {-0.706f, 0.295f, 0.644f}, {-0.607f, 0.0f, 0.795f},
+    {-0.706f, -0.295f, 0.644f}, {-0.498f, -0.58f, 0.644f}, {-0.188f, -0.577f, 0.795f}, {0.062f, -0.763f, 0.644f},
+    {0.398f, -0.653f, 0.644f}, {0.491f, -0.357f, 0.795f}, {0.744f, -0.177f, 0.644f}, {0.243f, 0.177f, 0.954f},
+    {-0.093f, 0.286f, 0.954f}, {-0.3f, 0.0f, 0.954f}, {-0.093f, -0.286f, 0.954f}, {0.243f, -0.177f, 0.954f}};
+static const uint8_t glorb_led_cell[80] = {
+    0, 4, 8, 12, 16, 20, 21, 23, 24, 25, 27, 28, 29, 31, 32, 33, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46,
+    47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+    74, 75, 76, 77, 78, 79, 81, 82, 83, 85, 86, 87, 89, 90, 91, 93, 94, 95, 97, 98, 99, 102, 106, 110, 114, 118};
+
+// WLED 0.14.4 wled_math.cpp cos_t()/sin_t() (MIT), which WLED 16 replaced: a 6-term series in float after a
+// reduction in double (Arduino's PI constants are doubles).
+static constexpr double GLORB_PI = 3.1415926535897932384626433832795;
+static constexpr double GLORB_HALF_PI = 1.5707963267948966192313216916398;
+static constexpr double GLORB_TWO_PI = 6.283185307179586476925286766559;
+static float glorb_cos_t(float phi) {
+  float x = phi - (int)(phi / GLORB_TWO_PI) * GLORB_TWO_PI;
+  if (x < 0) x = -1 * x;
+  int8_t sign = 1;
+  if (x > GLORB_PI) {
+    x -= GLORB_PI;
+    sign = -1;
+  }
+  const float xx = x * x;
+  return sign * (1 - ((xx) / (2)) + ((xx * xx) / (24)) - ((xx * xx * xx) / (720)) + ((xx * xx * xx * xx) / (40320))
+                 - ((xx * xx * xx * xx * xx) / (3628800)) + ((xx * xx * xx * xx * xx * xx) / (479001600)));
+}
+static float glorb_sin_t(float x) {
+  return glorb_cos_t(GLORB_HALF_PI - x);
+}
+
+// ---- Pulse Wave (fork fx 196) — exact lift, 0x42042bf0 ------------------
+// Fork-own: a wave over the ball's surface in t = step/1000, step += (sx>>3)+8 a frame. ix=Hue scale (a pixel's
+// level spans 255/2^(7-(ix>>5)) of the palette, from where sin(2pi t/100) puts the span). check1=Sound Reactive:
+// step += (sx>>4)+8+volumeSmth/4.
+static void glorb_mode_pulsewave(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 4 : 3)) + 8;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) >> 2;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float width = 1 << (7 - (SEGMENT.intensity >> 5));
+  const float start = (255.0f - 255.0f / width) * fmaf(glorb_sin_t(t * 0.01f * GLORB_TWO_PI), 0.5f, 0.5f);
+  const float ax = glorb_sin_t(t * 0.5f), ay = glorb_cos_t(t * 0.33f), az = glorb_sin_t(t * 0.25f);
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const float level = fmaf(glorb_sin_t(fmaf(az, p[2], fmaf(ax, p[0], ay * p[1])) + t), 0.5f, 0.5f) * 255.0f;
+    SEGMENT.setPixelColor(glorb_led_cell[i], glorb_color_from_palette(uint8_t(glorb_utrunc(level / width + start)),
+                                                                      false, PALETTE_SOLID_WRAP, 0, glorb_utrunc(level)));
+  }
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_PULSEWAVE[] PROGMEM = "Pulse Wave@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
 #pragma GCC pop_options
 
 #ifdef GLORB_ICACHE_32KB
@@ -552,6 +626,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_static, _data_FX_MODE_GLORB_STATIC);
     strip.addEffect(255, &glorb_mode_colorloop, _data_FX_MODE_GLORB_COLORLOOP);
     strip.addEffect(255, &glorb_mode_swirl, _data_FX_MODE_GLORB_SWIRL);
+    strip.addEffect(255, &glorb_mode_pulsewave, _data_FX_MODE_GLORB_PULSEWAVE);
   }
   void loop() override {
     ++loops;
