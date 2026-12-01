@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import sys
 import unittest
 from unittest.mock import patch
@@ -173,6 +174,30 @@ class Deploy(Rollout):
         self.assertIn(B, line["reason"])
         line = self.deploy(lamp, self.b, "--force")
         self.assertEqual((line["result"], lamp.vid, lamp.files["/tyclamps.json"]), ("deployed", NEW, marker(B, "done")))
+
+    def test_a_latched_lamp_left_ota_unlocked_is_locked_again_and_says_so(self):
+        # A lamp that stopped answering between the OTA unlock and the relock (the review's sweep of 2026-12-01).
+        lamp = self.moon(tag=B, state="deploying", ota_lock=False)
+        line = self.deploy(lamp, self.b, "--plan")
+        self.assertEqual((line["result"], writes(lamp), lamp.ota_lock), ("latched", [], False))
+        self.assertIn("OTA lock is off", line["reason"])
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], lamp.ota_lock, lamp.correct_pin), ("latched", True, False))
+        self.assertIn("OTA lock was off and is on again", line["reason"])
+        self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("SET", "/settings/sec")])
+        self.assertEqual(self.deploy(lamp, self.b)["reason"],
+                         f"a rollout of {B} broke off on this lamp; --force rolls it out again")
+
+    def test_sigterm_takes_the_failure_path(self):
+        # A cancelled or timed-out job sends SIGTERM: the locks go back and the JSON line is printed.
+        lamp = self.moon()
+        lamp.watchers.append(lambda lamp, method, path, body: os.kill(os.getpid(), signal.SIGTERM) if method == "OTA" else None)
+        handler = signal.getsignal(signal.SIGTERM)
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["stage"]), ("failed", "flash"))
+        self.assertIn("SIGTERM", line["reason"])
+        self.assertEqual((lamp.ota_lock, lamp.correct_pin, lamp.files["/tyclamps.json"]), (True, False, marker(B, "deploying")))
+        self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
 
     def test_force_rolls_out_a_current_lamp_without_flashing_it(self):
         lamp = self.moon()

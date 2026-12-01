@@ -76,6 +76,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -2024,6 +2025,15 @@ TYCLAMPS_MARKER = "/tyclamps.json"
 DEPLOY_EXIT = {"current": 0, "deployed": 0, "pending": 0, "held": 10, "unreachable": 10, "latched": 10, "failed": 1}
 
 
+class Terminated(Exception):
+    """SIGTERM (a cancelled or timed-out job): the rollout ends as on any failure, locks put back, JSON line printed."""
+
+
+def terminate(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the cleanup that follows runs to its end
+    raise Terminated(f"stopped by {signal.Signals(signum).name}")
+
+
 class DeployEnd(Exception):
     """A deploy that ends before its last step, with the result, reason and stage its JSON line reports."""
 
@@ -2178,7 +2188,16 @@ def _deploy(a, workdir, report, stage):
     if same_tag and marker.get("state") == "done" and info.get("vid") == lamp["vid"] and not a.force:
         return "current"
     if same_tag and marker.get("state") == "deploying" and not a.force:
-        raise DeployEnd("latched", f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again")
+        reason = f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again"
+        # A rollout that broke off between the OTA unlock and its relock left the lamp open: this run's one write.
+        ota = get(a.host, "/json/cfg").get("ota", {})
+        if not ota.get("lock") and a.plan:
+            reason += "; its OTA lock is off"
+        elif not ota.get("lock"):
+            with settings_access(a.host, a.credentials_file) as access:
+                access.write_security(ota | {"lock": True, "lock-wifi": True})
+            reason += "; its OTA lock was off and is on again"
+        raise DeployEnd("latched", reason)
     flash = info.get("vid") != lamp["vid"]
     cfg = overrides = None
     if lamp["cfg"]:
@@ -2280,6 +2299,7 @@ def cmd_deploy(a):
               "written": [], "reason": None}
     stage, tempdir = ["refusal"], tempfile.tempdir
     workdir = a.workdir or tempfile.mkdtemp(prefix="wledlab-deploy-")
+    stopping = signal.signal(signal.SIGTERM, terminate)
     try:
         os.makedirs(workdir, mode=0o700, exist_ok=True)
         tempfile.tempdir = workdir  # the install's own temporary files go there too
@@ -2294,6 +2314,7 @@ def cmd_deploy(a):
     except Exception as error:
         report.update(result="failed", stage=stage[0], reason=f"{type(error).__name__}: {' '.join(str(error).split())}")
     finally:
+        signal.signal(signal.SIGTERM, stopping)
         tempfile.tempdir = tempdir
         if not a.workdir:
             shutil.rmtree(workdir, ignore_errors=True)
