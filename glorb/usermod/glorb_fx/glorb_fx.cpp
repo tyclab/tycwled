@@ -605,6 +605,89 @@ static void glorb_mode_gradientflow(void) {
 }
 static const char _data_FX_MODE_GLORB_GRADIENTFLOW[] PROGMEM = "Gradient Flow@Speed,Hue scale,,,,Sound Reactive;!;!;g";
 
+// newlib's expf (fdlibm e_expf.c, (C) 1993 Sun Microsystems: "Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice is preserved."), as the factory compiled it (0x42130900):
+// fused where fmaf() stands. Its wrapper returns this unchanged, _LIB_VERSION being _IEEE_ in the image.
+static float glorb_expf(float x) {
+  static const float halF[2] = {0.5f, -0.5f}, ln2HI[2] = {6.9313812256e-01f, -6.9313812256e-01f},
+                     ln2LO[2] = {9.0580006145e-06f, -9.0580006145e-06f};
+  uint32_t sx;
+  memcpy(&sx, &x, sizeof sx);
+  const uint32_t xsb = sx >> 31, hx = sx & 0x7fffffff;
+  if (hx > 0x7f800000) return x + x;
+  if (hx == 0x7f800000) return xsb ? 0.0f : x;
+  if ((int32_t)sx > 0x42b17217) return INFINITY;
+  if (xsb && hx > 0x42cff1b5) return 0.0f;
+  float hi = 0.0f, lo = 0.0f;
+  int32_t k = 0;
+  if (hx > 0x3eb17218) {
+    if (hx < 0x3F851592) {
+      hi = x - ln2HI[xsb];
+      lo = ln2LO[xsb];
+      k = 1 - xsb - xsb;
+    } else {
+      k = (int32_t)fmaf(x, 1.4426950216e+00f, halF[xsb]);
+      const float t = k;
+      hi = fmaf(-t, ln2HI[0], x);
+      lo = t * ln2LO[0];
+    }
+    x = hi - lo;
+  } else if (hx < 0x31800000) {
+    if (1.0e+30f + x > 1.0f) return 1.0f + x;
+  }
+  const float t = x * x;
+  const float poly = fmaf(fmaf(fmaf(fmaf(t, 4.1381369442e-08f, -1.6533901999e-06f), t, 6.6137559770e-05f), t,
+                               -2.7777778450e-03f), t, 1.6666667163e-01f);
+  const float c = fmaf(-poly, t, x);
+  if (k == 0) return 1.0f - ((x * c) / (c - 2.0f) - x);
+  const float y = 1.0f - ((lo - (x * c) / (2.0f - c)) - hi);
+  uint32_t hy;
+  memcpy(&hy, &y, sizeof hy);
+  float out;
+  if (k >= -125) {
+    hy += (uint32_t)k << 23;
+    memcpy(&out, &hy, sizeof out);
+    return out;
+  }
+  hy += (uint32_t)(k + 100) << 23;
+  memcpy(&out, &hy, sizeof out);
+  return out * 7.8886090522e-31f;
+}
+
+// ---- Fold (fork fx 198) — exact lift, 0x4203e350 ------------------------
+// Fork-own: a plane through the ball's centre tumbles (normal sin(4t)cos t, sin(4t)sin t, cos 4t; t = step/1000,
+// step += (sx>>5)+3 a frame); each LED adds the palette colour of its two Gaussian bands around the plane's poles,
+// then everything fades by 64. ix=Hue scale (band colours (255-ix)/2 apart, drifting with sin(2pi t/20)).
+// check1=Sound Reactive: step += (sx>>6)+3+volumeSmth/12.
+static void glorb_mode_fold(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 6 : 5)) + 3;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) / 12;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float nx = glorb_sin_t(t * 4.0f) * glorb_cos_t(t), ny = glorb_sin_t(t * 4.0f) * glorb_sin_t(t);
+  const float nz = glorb_cos_t(t * 4.0f);
+  const float low = (255 - SEGMENT.intensity) >> 1;
+  const float base = fmaf(fmaf(glorb_sin_t(t * 0.05f * GLORB_TWO_PI), 0.5f, 0.5f), (255.0f - low) - low, low);
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const float d = fmaf(nz, p[2], fmaf(nx, p[0], ny * p[1]));
+    const float up = glorb_expf(-((1.0f - d) * (1.0f - d)) * 4.5f) * 255.0f;
+    const float down = glorb_expf(-((d + 1.0f) * (d + 1.0f)) * 4.5f) * 255.0f;
+    const float level = up + down;
+    const float hue = level > 0.0f ? fmaf(base, up, (255.0f - base) * down) / level : base;
+    const uint8_t pbri = level > 255.0f ? 255 : glorb_utrunc(level);
+    const int cell = glorb_led_cell[i];
+    SEGMENT.setPixelColor(cell, glorb_color_add(SEGMENT.getPixelColor(cell),
+                                                glorb_color_from_palette(uint8_t(glorb_utrunc(hue)), false, PALETTE_SOLID_WRAP, 0, pbri)));
+  }
+  glorb_fadeToBlackBy(64);
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_FOLD[] PROGMEM = "Fold@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
 #pragma GCC pop_options
 
 #ifdef GLORB_ICACHE_32KB
@@ -656,6 +739,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_swirl, _data_FX_MODE_GLORB_SWIRL);
     strip.addEffect(255, &glorb_mode_pulsewave, _data_FX_MODE_GLORB_PULSEWAVE);
     strip.addEffect(255, &glorb_mode_gradientflow, _data_FX_MODE_GLORB_GRADIENTFLOW);
+    strip.addEffect(255, &glorb_mode_fold, _data_FX_MODE_GLORB_FOLD);
   }
   void loop() override {
     ++loops;

@@ -91,6 +91,9 @@ class Routing(unittest.TestCase):
                 body = function(source, "glorb_mode_" + name)
                 self.assertIn("glorb_addPixelColorXY(", body)
                 self.assertNotRegex(body, r"SEGMENT\.addPixelColor")
+        fold = function(source, "glorb_mode_fold")  # adds at the 1D index of each LED's cell
+        self.assertIn("glorb_color_add(", fold)
+        self.assertNotRegex(fold, r"SEGMENT\.addPixelColor")
 
 
 @unittest.skipUnless(shutil.which("c++"), "no C++ compiler on PATH")
