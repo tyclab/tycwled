@@ -1271,8 +1271,8 @@ Palette 0: the original wrapper (`0x42018ed4`) dims the segment colour with Fast
 0 was one step off from frame 0. `glorb_color_from_palette` now does what the original does.
 
 The emulator oracle needed three corrections for these effects. Ghidra 12.0.4's SLEIGH returns `0xffffffff`
-for every `UTRUNC.S` result from 65536 up and `0x80000000` for every negative operand, and its `TRUNC.S`
-multiplies the operand by the raw integer scale bits. The runner now corrects both conversions after the
+for every `UTRUNC.S` result from 65536 up and, setting both of its overflow flags, `0x7fffffff` for every operand
+of -1 or below, and its `TRUNC.S` multiplies the operand by the raw integer scale bits. The runner now corrects both conversions after the
 instruction as QEMU models the ESP32-S3 (`target/xtensa/fpu_helper.c` `ftoui_s`/`ftoi_s`, the values in
 `tests/tcg/xtensa/test_fp0_conv.S`) and refuses the rounding conversions it does not correct; `MADD.S`/`MSUB.S`
 were already corrected to one rounding. Ghidra cannot decode the DFPU division steps (`DIV0.S` … `DIVN.S`) of

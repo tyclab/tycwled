@@ -18,8 +18,9 @@ Method
   UTRUNC.S and TRUNC.S results are corrected after the instruction to the ESP32-S3 conversion as QEMU
   models it (target/xtensa/fpu_helper.c ftoui_s/ftoi_s, tests/tcg/xtensa/test_fp0_conv.S): truncate,
   a negative UTRUNC.S operand converts as a signed integer, saturate. Ghidra 12.0.4's SLEIGH returns
-  0xffffffff for every UTRUNC.S result from 65536 up and 0x80000000 for every negative operand, and its
-  TRUNC.S multiplies the operand by the raw integer scale bits. ROUND/FLOOR/CEIL conversions fail.
+  0xffffffff for every UTRUNC.S result from 65536 up and, setting both of its overflow flags, 0x7fffffff
+  for every operand of -1 or below, and its TRUNC.S multiplies the operand by the raw integer scale
+  bits. ROUND/FLOOR/CEIL conversions fail.
   Candidate: glorb_fx.cpp compiled on the host (-ffp-contract=off) against the boundary that follows
   WLED v16.0.1 for every WLED call the usermod makes (the 2026-11-14 boundary, plus
   Segment::getPixelColor(int), millis() from the frame clock and AudioReactive's volumeRaw slot).
@@ -95,8 +96,8 @@ Controls
   Colorwaves, palette 0, sx/ix 128, sound off, 64 frames: origin/main's glorb_fx.cpp differs from
     frame 0 (px 0 G 43/42); this branch's 64/64 equal (original capture
     6f06fd37070b1e8b07915e77472b2f6f6338a49b8c6170e5ca3ab908cd4e855f).
-  Negative UTRUNC.S operands saturating to 0x80000000 (Ghidra's model): Gradient Flow default differs
-    from frame 0 (px 0 R 68/115).
+  Negative UTRUNC.S operands saturating to 0x80000000: Gradient Flow default differs from frame 0
+    (px 0 R 68/115).
   The C library's sinf/cosf instead of 0.14.4's cos_t/sin_t: Pulse Wave default differs from frame 147,
     other from 109, Gradient Flow default from 327, Fold default from 109.
   Every fmaf() rounded twice: Pulse Wave default and other, Gradient Flow default and other and Fold
