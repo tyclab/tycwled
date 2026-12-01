@@ -152,6 +152,7 @@ static inline uint32_t glorb_nscale8(uint32_t c, uint8_t s) {
 // Frizzles 1.11); blackhole_model.py reproduces it. This covers normal rendering;
 // realtime mode can bypass mapping when realtimeRespectLedMaps is off.
 static bool glorb_cellMapped(int x, int y) {
+  if ((unsigned)x >= (unsigned)SEG_W || (unsigned)y >= (unsigned)SEG_H) return false;  // 0.14.4 drops these too
   const Segment &seg = SEGMENT;
   const unsigned logical = (seg.startY + (unsigned)y) * Segment::maxWidth + seg.start + (unsigned)x;
   return strip.getMappedPixelIndex(logical) < strip.getLengthTotal();
@@ -468,6 +469,40 @@ static void glorb_mode_colorloop(void) {
 }
 static const char _data_FX_MODE_GLORB_COLORLOOP[] PROGMEM = "Colorloop@Speed,Intensity,,,,Sound Reactive;!;!;g";
 
+// ---- Swirl (fork fx 194) — exact lift, 0x420436e0 ------------------------
+// The fork's own Swirl (stock moved to "Swirl - Legacy"): sx=Speed, ix=Sensitivity, c1=Blur ((c1>>1)+32),
+// check1=Sound Reactive. Delta vs stock mode_2DSwirl: X spans [2, 2*(cols-2)] and its mirror 2*(cols-1)-x, both
+// wrapped %cols (Y and its mirror are not, so points past the bottom row drop); without Sound Reactive the volume
+// is 0 and volumeRaw is beatsin8(5,32,64), with it AudioReactive's volumeSmth and volumeRaw as in stock.
+static void glorb_mode_swirl(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) GLORB_FALLBACK;
+  const int cols = SEG_W;
+  const int rows = SEG_H;
+  if (SEGENV.call == 0) SEGMENT.fill(BLACK);
+  glorb_blur2d((SEGMENT.custom1 >> 1) + 32);
+  const uint8_t i = glorb_beatsin8(27 * SEGMENT.speed / 255, 2, 2 * (cols - 2));
+  const uint8_t j = glorb_beatsin8(41 * SEGMENT.speed / 255, 1, rows - 2);
+  const uint8_t ni = 2 * (cols - 1) - i;
+  const uint8_t nj = 2 * (cols - 1) - j;
+  const uint16_t ms = millis();  // millis() as in stock and the fork (0x420842f4), not strip.now
+  float volumeSmth = 0.0f;
+  int16_t volumeRaw = glorb_beatsin8(5, 32, 64);
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    volumeSmth = *(float*)um_data->u_data[0];
+    volumeRaw = *(int16_t*)um_data->u_data[1];
+  }
+  const uint8_t bri = volumeRaw * SEGMENT.intensity / 64;
+  const uint8_t xy[6][2] = {{uint8_t(i % cols), j}, {uint8_t(j % cols), i}, {uint8_t(ni % cols), nj},
+                            {uint8_t(nj % cols), ni}, {uint8_t(i % cols), nj}, {uint8_t(ni % cols), j}};
+  const uint8_t divisor[6] = {11, 13, 17, 29, 37, 41};
+  for (unsigned k = 0; k < 6; k++) {
+    const uint8_t index = glorb_utrunc(fmaf(volumeSmth, 4.0f, (float)(ms / divisor[k])));
+    glorb_addPixelColorXY(xy[k][0], xy[k][1], glorb_palette_color(index, bri, LINEARBLEND));
+  }
+}
+static const char _data_FX_MODE_GLORB_SWIRL[] PROGMEM = "Swirl@Speed,Sensitivity,Blur,,,Sound Reactive;!;!;2vg";
+
 #pragma GCC pop_options
 
 #ifdef GLORB_ICACHE_32KB
@@ -516,6 +551,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_tartan, _data_FX_MODE_GLORB_TARTAN);
     strip.addEffect(255, &glorb_mode_static, _data_FX_MODE_GLORB_STATIC);
     strip.addEffect(255, &glorb_mode_colorloop, _data_FX_MODE_GLORB_COLORLOOP);
+    strip.addEffect(255, &glorb_mode_swirl, _data_FX_MODE_GLORB_SWIRL);
   }
   void loop() override {
     ++loops;

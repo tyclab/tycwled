@@ -86,7 +86,7 @@ class Routing(unittest.TestCase):
         wrapper = function(source, "glorb_addPixelColorXY")
         self.assertIn("glorb_color_add(", wrapper)
         self.assertNotIn("addPixelColorXY(x", wrapper.split("{", 1)[1])
-        for name in ("blackhole", "frizzles", "tartan"):
+        for name in ("blackhole", "frizzles", "tartan", "swirl"):
             with self.subTest(effect=name):
                 body = function(source, "glorb_mode_" + name)
                 self.assertIn("glorb_addPixelColorXY(", body)
