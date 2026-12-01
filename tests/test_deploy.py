@@ -186,6 +186,13 @@ class Deploy(Rollout):
                 line, before, state = self.after_restart(body)
                 self.assertEqual((line["look"], state["on"], state["bri"], state["seg"]), ("left", on, bri, before["seg"]))
 
+    def test_after_a_restart_a_solid_colour_another_writer_set_stays(self):
+        # Effect 0 without a name, as the boot's default segment, but not its orange (FX.h DEFAULT_COLOR 0xFFA000).
+        blue = {"on": True, "bri": 120, "seg": [{"id": 0, "fx": 0, "col": [[0, 0, 255], [0, 0, 0], [0, 0, 0]]}]}
+        line, before, state = self.after_restart(blue)
+        self.assertEqual((line["look"], state["on"], state["bri"], state["seg"][0]["fx"], state["seg"][0]["col"][0]),
+                         ("left", True, 120, 0, [0, 0, 255]))
+
     def test_after_a_restart_the_line_says_what_it_expected_and_read(self):
         line, before, state = self.after_restart({"on": False, "bri": 45})
         self.assertIn("  state: not the boot state the restart leaves (expected on False, bri 255, no preset, default "

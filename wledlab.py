@@ -1321,6 +1321,9 @@ def look_restored(before, after):
     return same
 
 
+BOOT_COLOURS = [[255, 160, 0], [0, 0, 0], [0, 0, 0]]
+
+
 class Change:
     """What the tool's own change of the lamp (a restart, the end of a file's playback) left, field by field: `whole`
     says whether a state is still all of it and nothing else, `undo` gives the request that puts back, from the state
@@ -1360,8 +1363,9 @@ def boot_change(before, boot, presets=None, stopped=False):
                 if seg.get("stop") != 0}
 
     def booted_segments(state):
-        if plain:
-            return all(seg.get("fx", 0) == 0 and not seg.get("n") for seg in state.get("seg", []))
+        if plain:  # a default segment: effect 0, no name, WLED's orange and black (FX.h DEFAULT_COLOR 0xFFA000)
+            return all(seg.get("fx", 0) == 0 and not seg.get("n") and
+                       [list(c[:3]) for c in seg.get("col", BOOT_COLOURS)] == BOOT_COLOURS for seg in state.get("seg", []))
         return known and {seg.get("id"): (seg.get("fx"), seg.get("n", "")) for seg in state.get("seg", [])} == segs
 
     def whole(state):
