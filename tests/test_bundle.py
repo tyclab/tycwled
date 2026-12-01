@@ -276,11 +276,14 @@ class Manifest(unittest.TestCase):
     def test_verify_refuses_a_path_outside_the_bundle_and_a_path_listed_twice(self):
         def escape(doc):
             doc["lamps"]["moon"]["files"][0]["path"] = "../arms.gif"
+            with open(os.path.join(out, "..", "arms.gif"), "wb") as f:
+                f.write(FILES["squid/arms.gif"])
 
         def twice(doc):
             doc["lamps"]["spare"]["cfg"] = doc["lamps"]["moon"]["cfg"]
         for label, change, word in (("outside", escape, "../arms.gif"), ("twice", twice, "lamps/moon/cfg/0-moon.json")):
             out = self.built()
+            self.assertEqual(run("verify", "--bundle", out)[0], 0)
             self.rewrite_manifest(out, change)
             code, _, err = run("verify", "--bundle", out)
             self.assertEqual(code, 1, label)
@@ -338,6 +341,9 @@ class Refusals(unittest.TestCase):
         repo = Repo(self, files={"overlays/moon-presets.json": {"1": {"seg": [{"fx": 250}]}}})
         commit = repo.commit()
         self.assertEqual(repo.build(self, repo.tag("2612010", commit), commit)[0], 0)
+
+    def test_an_effect_map_on_a_wled_version_without_a_table_of_its_own_ids_is_refused(self):
+        self.assert_refused(Repo(self, dict(TABLE, wled="16.0.2")), ["glorb", "16.0.2", "own effect ids"])
 
     def test_an_unmet_wledlab_condition_fails_the_build(self):
         images = dict(IMAGES, img_b=b"\xe9 image b without the gamma string")
@@ -449,6 +455,7 @@ class CarryForward(unittest.TestCase):
         code, out, err = repo.build(self, tag, commit, {}, "--previous", previous)
         self.assertEqual(code, 1)
         self.assertIn("img_b", err)
+        self.assertIn("was not built", err)
         rebuilt = {"img_b": b"\xe9 image b rebuilt source-0.14.4"}
         code, out, err = repo.build(self, tag, commit, rebuilt, "--previous", previous)
         self.assertEqual(code, 0, err)
@@ -552,6 +559,13 @@ class Seed(unittest.TestCase):
         code, _, err = repo.build(self, repo.tag("2612010", commit), commit, {}, "--seed", seed, "--seed-assets", assets)
         self.assertEqual(code, 1)
         self.assertIn("img_a", err)
+
+    def test_an_input_the_seed_commit_lacks_rebuilds_the_image(self):
+        table = copy.deepcopy(TABLE)
+        table["images"]["img_a"]["inputs"].append("usermods/new/**")
+        repo, commit, seed, assets = self.seeded({"usermods/new/fx.cpp": "int x;\n"}, Repo(self, table))
+        code, need, err = repo.needs_build("--tag", repo.tag("2612010", commit), "--commit", commit, "--seed", seed)
+        self.assertEqual((code, need), (0, ["img_a"]), err)
 
     def test_the_first_tag_sits_on_or_after_the_seeds_commit(self):
         # The lamps run the seed's builds: a first tag on an older commit would roll them back to older content.
