@@ -175,6 +175,19 @@ class Deploy(Rollout):
                       "segments; read on False, bri 45, preset -1, effects [0])", self.printed)
         self.assertNotIn("another writer", self.printed)
 
+    def test_a_lamp_another_writer_switched_off_after_the_restart_gets_its_brightness_back_dark(self):
+        # The boot lights the lamp, another writer switches it off: its brightness goes back with the power as that
+        # writer left it, as a bare brightness would switch the lamp on again (json.cpp deserializeState).
+        lamp = self.moon()
+        lamp.cfg["def"] = {"ps": 0, "on": True, "bri": 128}
+        lamp.write({"ps": 1})
+        lamp.loop()
+        before = lamp.state()
+        lamp.boot_writers = [lambda lamp: lamp.write({"on": False})]
+        line = self.deploy(lamp, self.b)
+        state = lamp.state()
+        self.assertEqual((line["look"], state["on"], state["bri"], state["seg"]), ("left", False, 200, before["seg"]))
+
     def test_a_boot_preset_presets_json_lacks_is_not_expected_after_the_restart(self):
         # WLED applies no boot preset its presets.json lacks (presets.cpp: ERR_FS_PLOAD, no preset marker).
         lamp = self.moon()
