@@ -392,6 +392,35 @@ class PlaylistSentWhole(Rollout):
         self.assert_held(write_bundle(os.path.join(self.dir, "c"), B, cfg=({"id": {"name": "TycMoon", "mdns": "tycmond"}},)),
                          1, "id.mdns")
 
+    def test_a_step_onto_a_changed_file_before_its_turn_pauses_the_rollout_and_the_next_run_finishes_it(self):
+        # The curtain's GIFs take 12 to 20 s each to upload and its cycle steps every 4 minutes: the plan reads the
+        # lamp on another look, and by the time the tool comes to a file the cycle may show it.
+        files = (("tycstation.gif", gif("tycstation.gif")), ("squid-eyes.gif", gif("squid-ink.gif")))
+        bundle = write_bundle(os.path.join(self.dir, "c"), B, presets=SLOWER, files=files)
+        lamp = self.cycling(2)
+        lamp.watchers.append(lambda lamp, method, path, body: lamp.step() if (method, body) == (
+            "UPLOAD", gif("tycstation.gif")) else None)
+        line = self.deploy(lamp, bundle)
+        self.assertEqual((line["result"], line["stage"], line["written"]), ("held", None, ["tycstation.gif"]))
+        self.assertIn("squid-eyes.gif", line["reason"])
+        self.assertIn("tycstation.gif", line["reason"])
+        state = lamp.state()
+        self.assertEqual((state["pl"], state["seg"][0]["n"]), (0, "squid-eyes.gif"))
+        self.assertEqual((lamp.files["/squid-eyes.gif"], json.loads(lamp.files["/presets.json"])),
+                         (gif("squid-eyes.gif"), PRESETS))  # untouched, and no preset names a file not there yet
+        self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "paused"))
+        self.assertEqual([r for r in lamp.requests if r[0] == "POST"], [])
+        self.assert_locked(lamp)
+        lamp.watchers.clear()
+        self.assertEqual(self.deploy(lamp, bundle)["result"], "held")  # still on it: the plan holds, nothing written
+        self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "paused"))
+        lamp.step()
+        self.assertEqual(self.deploy(lamp, bundle, "--plan")["result"], "pending")
+        line = self.deploy(lamp, bundle)
+        self.assertEqual((line["result"], line["written"]), ("deployed", ["squid-eyes.gif", "presets.json"]))
+        self.assertEqual((lamp.state()["pl"], lamp.files["/tyclamps.json"]), (0, marker(B, "done")))
+        self.assertEqual((lamp.files["/squid-eyes.gif"], json.loads(lamp.files["/presets.json"])), (gif("squid-ink.gif"), SLOWER))
+
     def test_nothing_but_the_marker_rolls_out(self):
         lamp = self.assert_rolled_out(write_bundle(os.path.join(self.dir, "c"), B), 1, [])
         self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("UPLOAD", "/tyclamps.json")] * 2)

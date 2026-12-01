@@ -61,6 +61,7 @@ class Wled16:
         self.live_stream, self.down, self.stays_down, self.stuck_open = False, False, False, False
         self.untaken, self.first_boot_cfg, self.refuses_lock, self.update_open = set(), {}, False, False
         self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
+        self.watchers = []  # called with each request of the tool's as it arrives: a clock that moves with them
 
     # ------------------------------------------------------------------ what the tool calls
     def get(self, host, path):
@@ -169,6 +170,8 @@ class Wled16:
         if self.down or (self.stays_down and self.uptime < 60):
             raise urllib.error.URLError("no route to host")
         self.requests.append((method, path, copy.deepcopy(body)))
+        for watcher in list(self.watchers):
+            watcher(self, method, path, body)
         if self.pending_boot:
             self.pending_boot = False
             for writer in self.boot_writers:
@@ -301,6 +304,12 @@ class Wled16:
         self.unload_playlist()
         if playlist.get("ps"):
             self.playlist, self.entries, self.entry = preset_id, list(playlist["ps"]), -1
+
+    def step(self):
+        """The playlist's next entry, as its duration runs out (playlist.cpp handlePlaylist: applyPresetFromPlaylist,
+        which does not unload it)."""
+        self.entry = (self.entry + 1) % len(self.entries)
+        self.apply_preset(self.entries[self.entry])
 
     def unload_playlist(self):
         self.playlist, self.entries, self.entry = -1, [], -1

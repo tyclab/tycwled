@@ -1122,6 +1122,14 @@ def gif_frames(raw):
     return frames
 
 
+class PlaylistInTheWay(Exception):
+    """A playlist sent whole now shows a file the install was about to replace; nothing of that file was touched."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
 class LookFailure(SystemExit):
     """The look from before did not come back: an exit like the tool's others, told apart from them by its type."""
 
@@ -1296,10 +1304,15 @@ def _cmd_install(a, access=None):
             continue
         pending.append((path, name, raw, previous))
     # A file the Image effect plays must not change under it: its playback ends first and starts again afterwards.
+    # deploy keeps a playlist sent whole running instead: it looks before each file and stops where one is shown.
     shown = get(a.host, "/json/state") if pending else {}
-    stopped = end_image_playback(a.host, shown, {name[1:] for _, name, _, _ in pending})
+    keep = getattr(a, "keep_playlist", False) and shown.get("pl") == 0
+    stopped = [] if keep else end_image_playback(a.host, shown, {name[1:] for _, name, _, _ in pending})
     try:
         for path, name, raw, previous in pending:
+            if keep and any(seg.get("fx") == IMAGE_FX and seg.get("n") == name[1:]
+                            for seg in get(a.host, "/json/state").get("seg", [])):
+                raise PlaylistInTheWay(name[1:])
             changed.add(name[1:])
             replace_file(a.host, name, path, raw, previous)
             wrote(name[1:])
@@ -2137,6 +2150,7 @@ def _deploy(a, workdir, report, stage):
         staged.append(os.path.join(files, name))
     pin_missing = settings_request(a.host, "/settings/sec") == 200
     error = failed_stage = None
+    paused = False
     try:
         with settings_access(a.host, a.credentials_file) as access:
             try:
@@ -2160,34 +2174,41 @@ def _deploy(a, workdir, report, stage):
                 stage[0] = "install"
                 _cmd_install(argparse.Namespace(
                     host=a.host, ledmap=None, palette=None, presets=lamp["presets"], effects=None, cfg=cfg,
-                    reboot=False, file=staged, restore=True, recall=False, written=report["written"]), access)
+                    reboot=False, file=staged, restore=True, recall=False, keep_playlist=True,
+                    written=report["written"]), access)
             except BaseException as failure:
                 error, failed_stage = failure, stage[0]
+            # A stop of the tool's own at a safe point (PlaylistInTheWay) ends like a finished rollout, marked paused.
+            paused = isinstance(error, PlaylistInTheWay)
             try:
                 stage[0] = "marker"
-                access.restore_ota()  # what a flash opened is closed and read back before anything is marked done
+                access.restore_ota()  # what a flash opened is closed and read back before anything is marked
                 lock_lamp(a.host, access, credentials, pin_missing)
-                if error is None:
+                if error is None or paused:
                     # The firmware's own check of the lock (wled_server.cpp: /update answers 401 while OTA is locked).
                     if settings_request(a.host, "/update") != 401 or not get(a.host, "/json/cfg").get("ota", {}).get("lock"):
                         raise DeployEnd("failed", "the OTA lock does not read back after the rollout", "marker")
-                    write_marker(a.host, lamp, "done", workdir)
+                    write_marker(a.host, lamp, "paused" if paused else "done", workdir)
             except Exception as failure:
-                if error is None:
-                    error, failed_stage = failure, "marker"
+                if error is None or paused:
+                    error, failed_stage, paused = failure, "marker", False
                 else:
                     print(f"the lamp could not be locked after the failure ({type(failure).__name__}: {failure})",
                           file=sys.stderr)
     except Exception as failure:  # the settings did not open with the PIN, or did not relock
-        if error is None:
+        if error is None or paused:
             raise
         print(f"the settings did not relock after the failure ({type(failure).__name__}: {failure})", file=sys.stderr)
-    if error is not None:
+    if error is not None and not paused:
         stage[0] = failed_stage
         raise error
-    # Only the PIN session ends after the done marker; WLED ends a forgotten one itself after 15 minutes (PIN_TIMEOUT).
+    # Only the PIN session ends after the marker; WLED ends a forgotten one itself after 15 minutes (PIN_TIMEOUT).
     if settings_request(a.host, "/settings/sec") != 401:
         raise DeployEnd("failed", "the settings answer without the PIN after the rollout", "marker")
+    if paused:
+        raise DeployEnd("held", f"the lamp plays a playlist sent to it whole and now shows {error.name}, which the "
+                                f"rollout was to replace: stopped before it, marker paused; written before: "
+                                f"{', '.join(report['written']) or 'nothing'}")
     report["reason"] = None
     return "deployed"
 
