@@ -20,7 +20,7 @@ from wled16 import BLOCK, Wled16, segment  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 ZEROS = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
-TOOL_IO = ("get", "post", "upload", "readback", "settings_request", "live", "wait_for_restart")
+TOOL_IO = ("get", "post", "upload", "readback", "read_file", "settings_request", "live", "wait_for_restart")
 
 
 def gif(name):

@@ -23,6 +23,9 @@ Subcommands
   flash            OTA a firmware image, wait for the reboot, prove cfg and
                    presets came through unchanged and the saved state returned
   secure           set and verify the WLED 16.0.1 settings PIN and OTA locks
+  deploy           roll one lamp onto its part of a release bundle (flash when
+                   its build differs, install, look put back, locks), marked on
+                   the lamp in /tyclamps.json; one JSON line ends every run
   remotes          report the paired ESP-NOW remotes and the last one heard;
                    --link replaces the paired list
   verify           acceptance check: every preset on both lamps, current ratio
@@ -66,6 +69,7 @@ import argparse
 import base64
 import colorsys
 import contextlib
+import hashlib
 import http.client
 import json
 import math
@@ -151,6 +155,20 @@ def upload_presets(host, presets, attempts=3):
 
 def readback(ip, name, timeout=10):
     return subprocess.run(["curl", "-s", "-m", str(timeout), f"http://{ip}{name}"], capture_output=True).stdout
+
+
+def read_file(host, name, timeout=10):
+    """A file of the lamp's file system as WLED 16.0.1 serves it without the PIN (file.cpp handleFileRead), or None when
+    the lamp holds none (404)."""
+    def fetch():
+        try:
+            with urllib.request.urlopen(f"http://{host}{name}", timeout=timeout) as answer:
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise
+    return _retry(fetch)
 
 
 def delete_file(host, name):
@@ -1928,6 +1946,247 @@ def _cmd_flash(a, access):
         raise LookFailure("flash changed more than the firmware; restore from the snapshot")
 
 
+# ----------------------------------------------------------------------------- deploy
+TYCLAMPS_MARKER = "/tyclamps.json"
+DEPLOY_EXIT = {"current": 0, "deployed": 0, "pending": 0, "held": 10, "unreachable": 10, "latched": 10, "failed": 1}
+
+
+class DeployEnd(Exception):
+    """A deploy that ends before its last step, with the result, reason and stage its JSON line reports."""
+
+    def __init__(self, result, reason, stage=None):
+        super().__init__(reason)
+        self.result, self.reason, self.stage = result, reason, stage
+
+
+def bundle_file(directory, entry):
+    """The path of a file the bundle's manifest names, once its bytes match the manifest's sha256."""
+    relative = entry.get("path") if isinstance(entry, dict) else None
+    if not isinstance(relative, str) or os.path.isabs(relative) or ".." in relative.split("/"):
+        raise DeployEnd("failed", f"the bundle names a file outside it: {relative!r}", "refusal")
+    try:
+        with open(os.path.join(directory, relative), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        raise DeployEnd("failed", f"the bundle lacks {relative}", "refusal") from None
+    if digest != entry.get("sha256"):
+        raise DeployEnd("failed", f"{relative} does not match its sha256 in bundle.json", "refusal")
+    return os.path.join(directory, relative)
+
+
+def read_bundle(directory, lamp):
+    """The part of a release bundle (bundle.json, schema 1) that lamp `lamp` gets, every file checked."""
+    try:
+        with open(os.path.join(directory, "bundle.json")) as f:
+            manifest = json.load(f)
+    except (OSError, ValueError) as error:
+        raise DeployEnd("failed", f"no readable bundle.json in {directory} ({type(error).__name__})", "refusal") from None
+    schema = manifest.get("schema") if isinstance(manifest, dict) else None
+    if schema != 1:
+        raise DeployEnd("failed", f"bundle schema {schema!r}; this tool reads schema 1", "refusal")
+    try:
+        entry = manifest["lamps"][lamp]
+        image = manifest["images"][entry["image"]]
+        part = {key: manifest[key] for key in ("family", "tag", "commit", "wled")}
+        part |= {"release": image["release"], "vid": image["vid"], "usermods": image.get("usermods"),
+                 "image": bundle_file(directory, image),
+                 "effects": bundle_file(directory, image["effects"]) if image.get("effects") else None,
+                 "cfg": [bundle_file(directory, item) for item in entry.get("cfg") or []],
+                 "presets": bundle_file(directory, entry["presets"]) if entry.get("presets") else None,
+                 "files": [(bundle_file(directory, item), item["name"]) for item in entry.get("files") or []]}
+    except (KeyError, TypeError) as error:
+        raise DeployEnd("failed", f"bundle.json names no {error} for lamp {lamp!r}", "refusal") from None
+    for _, name in part["files"]:
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or \
+                "/" + name in (TYCLAMPS_MARKER, "/presets.json", "/cfg.json"):
+            raise DeployEnd("failed", f"the bundle names a lamp file {name!r} this tool does not write", "refusal")
+    return part
+
+
+def deploy_refusal(lamp, info, mac):
+    """Why the lamp that answered with `info` must not get this part of the bundle, or None."""
+    if info.get("mac", "").lower() != mac.replace(":", "").lower():
+        return f"the controller's MAC is {info.get('mac')!r}, not {mac!r}"
+    if info.get("ver") != lamp["wled"]:
+        return f"the lamp runs WLED {info.get('ver')!r}, the bundle is for {lamp['wled']!r}"
+    norm = (lambda name: name[:-3] if isinstance(name, str) and name.endswith("_V4") else name)
+    if norm(info.get("release")) != norm(lamp["release"]):
+        return f"the lamp runs release {info.get('release')!r}, its image is {lamp['release']!r}"
+    return release_refusal(lamp["image"], info.get("release"))
+
+
+def marker_bytes(lamp, state):
+    return json.dumps({"family": lamp["family"], "tag": lamp["tag"], "commit": lamp["commit"], "state": state},
+                      separators=(",", ":")).encode()
+
+
+def read_marker(host):
+    """What /tyclamps.json on the lamp says, or None when it has none or none that reads as one."""
+    raw = read_file(host, TYCLAMPS_MARKER)
+    try:
+        marker = json.loads(raw) if raw is not None else None
+    except ValueError:
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def write_marker(host, lamp, state, workdir):
+    """Writes the marker (needs the settings PIN, as every upload) and reads it back."""
+    body = marker_bytes(lamp, state)
+    path = os.path.join(workdir, "tyclamps.json")
+    with open(path, "wb") as f:
+        f.write(body)
+    upload(host, TYCLAMPS_MARKER, path)
+    if read_file(host, TYCLAMPS_MARKER) != body:
+        raise DeployEnd("failed", f"the marker {state!r} does not read back as written", "marker")
+    print(f"marker: {lamp['tag']} {state}")
+
+
+def lock_lamp(host, access, credentials, pin_missing):
+    """Sets what is open of the settings PIN and the OTA and Wi-Fi locks, as secure does; a locked lamp gets no write."""
+    ota = get(host, "/json/cfg").get("ota", {})
+    if pin_missing or not ota.get("lock") or not ota.get("lock-wifi"):
+        access.restore = None
+        access.write_security(ota | {"lock": True, "lock-wifi": True}, pin=credentials["pin"] if pin_missing else None)
+        print("locks: settings PIN, OTA and Wi-Fi locked")
+
+
+def lamp_vid(host):
+    try:
+        return get(host, "/json/info").get("vid")
+    except Exception:  # a lamp that does not answer after a failed flash: the JSON line says so with null
+        return None
+
+
+def _deploy(a, workdir, report, stage):
+    lamp = read_bundle(a.bundle, a.lamp)
+    report["to_vid"] = lamp["vid"]
+    try:
+        credentials = load_credentials(a.credentials_file)
+    except (OSError, ValueError) as error:
+        raise DeployEnd("failed", f"credentials: {error}", "refusal") from None
+    try:
+        info = get(a.host, "/json/info")
+    except (OSError, http.client.HTTPException) as error:
+        raise DeployEnd("unreachable", f"{a.host} does not answer ({type(error).__name__})") from None
+    except ValueError:
+        raise DeployEnd("failed", f"{a.host} answers without a WLED /json/info", "refusal") from None
+    report["from_vid"] = info.get("vid")
+    refusal = deploy_refusal(lamp, info, a.mac)
+    if refusal:
+        raise DeployEnd("failed", refusal, "refusal")
+    if info.get("live"):
+        raise DeployEnd("held", "the lamp plays a live stream")
+    stage[0] = "marker"
+    marker = read_marker(a.host)
+    same_tag = marker is not None and marker.get("tag") == lamp["tag"]
+    if same_tag and marker.get("state") == "done" and info.get("vid") == lamp["vid"] and not a.force:
+        return "current"
+    if same_tag and marker.get("state") == "deploying" and not a.force:
+        raise DeployEnd("latched", f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again")
+    flash = info.get("vid") != lamp["vid"]
+    cfg = None
+    if lamp["cfg"]:
+        merged = {}
+        for path in lamp["cfg"]:
+            with open(path) as f:
+                merged = _merged(merged, json.load(f))  # a later file's key wins, as the bundle's order says
+        cfg = os.path.join(workdir, "cfg.json")
+        with open(cfg, "w") as f:
+            json.dump(merged, f)
+        needs = cfg_requirements(merged)[0]
+        unmet = [f"{k} {info.get(k)!r}, wanted {v!r}" for k, v in needs.items() if info.get(k) != v]
+        if unmet and not flash:
+            raise DeployEnd("failed", f"the lamp's cfg needs /json/info {needs}; it reads {'; '.join(unmet)}", "refusal")
+    report["reason"] = (f"flash {info.get('vid')} to {lamp['vid']}, then install" if flash else "install") + \
+        ("" if marker is None else f"; marker {marker.get('tag')} {marker.get('state')}")
+    if a.plan:
+        return "pending"
+    files = os.path.join(workdir, "files")
+    os.makedirs(files, exist_ok=True)
+    staged = []
+    for path, name in lamp["files"]:
+        shutil.copyfile(path, os.path.join(files, name))  # the install names a file on the lamp by its own name
+        staged.append(os.path.join(files, name))
+    pin_missing = settings_request(a.host, "/settings/sec") == 200
+    error = failed_stage = None
+    try:
+        with settings_access(a.host, a.credentials_file) as access:
+            try:
+                write_marker(a.host, lamp, "deploying", workdir)
+                if flash:
+                    stage[0] = "flash"
+                    try:
+                        _cmd_flash(argparse.Namespace(
+                            host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
+                            skip_validation=False, usermods=lamp["usermods"], timeout=150,
+                            snapshot=os.path.join(workdir, "snapshot")), access)
+                    finally:
+                        now = lamp_vid(a.host)
+                        report["flashed"] = None if now is None else now != info.get("vid")
+                if lamp["effects"]:
+                    stage[0] = "flash"
+                    wrong = effect_id_mismatches(a.host, lamp["effects"])
+                    if wrong:
+                        raise DeployEnd("failed", "effect IDs on the lamp differ from the image's map: " +
+                                        "; ".join(wrong), "flash")
+                stage[0] = "install"
+                _cmd_install(argparse.Namespace(
+                    host=a.host, ledmap=None, palette=None, presets=lamp["presets"], effects=None, cfg=cfg,
+                    reboot=False, file=staged, restore=True, written=report["written"]), access)
+            except BaseException as failure:
+                error, failed_stage = failure, stage[0]
+            try:
+                stage[0] = "marker"
+                lock_lamp(a.host, access, credentials, pin_missing)
+                if error is None:
+                    write_marker(a.host, lamp, "done", workdir)
+            except Exception as failure:
+                if error is None:
+                    error, failed_stage = failure, "marker"
+                else:
+                    print(f"the lamp could not be locked after the failure ({type(failure).__name__}: {failure})",
+                          file=sys.stderr)
+    except Exception as failure:  # the settings did not open with the PIN, or did not relock
+        if error is None:
+            raise
+        print(f"the settings did not relock after the failure ({type(failure).__name__}: {failure})", file=sys.stderr)
+    if error is not None:
+        stage[0] = failed_stage
+        raise error
+    if settings_request(a.host, "/settings/sec") != 401 or settings_request(a.host, "/update") != 401:
+        raise DeployEnd("failed", "settings or OTA answer without the PIN after the rollout", "marker")
+    report["reason"] = None
+    return "deployed"
+
+
+def cmd_deploy(a):
+    """One lamp onto its part of a release bundle; the last line on standard output is the JSON of contract C3."""
+    report = {"lamp": a.lamp, "result": None, "stage": None, "from_vid": None, "to_vid": None, "flashed": False,
+              "written": [], "reason": None}
+    stage, tempdir = ["refusal"], tempfile.tempdir
+    workdir = a.workdir or tempfile.mkdtemp(prefix="wledlab-deploy-")
+    try:
+        os.makedirs(workdir, mode=0o700, exist_ok=True)
+        tempfile.tempdir = workdir  # the install's own temporary files go there too
+        report["result"] = _deploy(a, workdir, report, stage)
+    except DeployEnd as end:
+        report.update(result=end.result, reason=end.reason, stage=end.stage)
+    except LookFailure as stop:
+        report.update(result="failed", stage="look", reason=str(stop))
+    except SystemExit as stop:
+        reason = str(stop.code)
+        report.update(result="failed", stage="refusal" if reason.startswith("REFUSED") else stage[0], reason=reason)
+    except Exception as error:
+        report.update(result="failed", stage=stage[0], reason=f"{type(error).__name__}: {' '.join(str(error).split())}")
+    finally:
+        tempfile.tempdir = tempdir
+        if not a.workdir:
+            shutil.rmtree(workdir, ignore_errors=True)
+    print(json.dumps(report), flush=True)
+    sys.exit(DEPLOY_EXIT[report["result"]])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--width", type=int, default=W, help="raster width the lamp reports (GLORB 20)")
@@ -1996,6 +2255,17 @@ def main():
     s.add_argument("--credentials-file", required=True, help="private JSON containing pin and ota_password")
     s.add_argument("--link", nargs="*", help="the complete list of remote addresses to pair (replaces the lamp's list)")
     s.set_defaults(fn=cmd_remotes)
+    s = sub.add_parser("deploy", help="roll one lamp onto its part of a release bundle; ends with one JSON line "
+                                      "(result current, deployed, pending, held, unreachable, latched or failed)")
+    s.add_argument("--bundle", required=True, help="directory of the unpacked bundle (bundle.json, schema 1)")
+    s.add_argument("--lamp", required=True, help="the lamp's key in bundle.json")
+    s.add_argument("--host", required=True); s.add_argument("--mac", required=True)
+    s.add_argument("--credentials-file", required=True, help="private JSON containing pin and ota_password")
+    s.add_argument("--plan", action="store_true", help="say what the lamp would get; write and unlock nothing")
+    s.add_argument("--force", action="store_true", help="roll out also a lamp that is current or latched")
+    s.add_argument("--workdir", help="where snapshots and temporary files go (default: a new temporary directory, "
+                                     "removed at the end)")
+    s.set_defaults(fn=cmd_deploy)
     a = p.parse_args(); a.fn(a)
 
 
