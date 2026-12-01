@@ -577,6 +577,34 @@ static void glorb_mode_pulsewave(void) {
 }
 static const char _data_FX_MODE_GLORB_PULSEWAVE[] PROGMEM = "Pulse Wave@Speed,Hue scale,,,,Sound Reactive;!;!;g";
 
+// ---- Gradient Flow (fork fx 197) — exact lift, 0x4203e130 ---------------
+// Fork-own: each LED's palette index is the mean of three sin16 waves of its position, drifting with t = step/1000
+// (step += (sx>>4)+5 a frame). ix=Hue scale (position weight ix/100). check1=Sound Reactive: step +=
+// (sx>>5)+5+volumeSmth/5. The phases leave the 16-bit range and wrap, negative ones as UTRUNC.S converts them.
+static void glorb_mode_gradientflow(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 5 : 4)) + 5;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) / 5;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float scale = (float)SEGMENT.intensity * 0.01f;
+  const float ax = glorb_cos_t(t), ay = glorb_sin_t(t), az = glorb_sin_t(t * 0.7f);
+  const float by = -(t * 0.7f), bz = t * 1.1f;
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const int16_t wx = glorb_sin16(glorb_utrunc((fmaf(scale, p[0], ax) + t) * 10430.378f));
+    const int16_t wy = glorb_sin16(glorb_utrunc(fmaf(fmaf(scale, p[1], ay), 1.3f, by) * 10430.378f));
+    const int16_t wz = glorb_sin16(glorb_utrunc(fmaf(fmaf(scale, p[2], az), 0.7f, bz) * 10430.378f));
+    const float mean = fmaf(wz, 0x1p-15f, fmaf(wx, 0x1p-15f, wy * 0x1p-15f)) * 0.333333f;
+    SEGMENT.setPixelColor(glorb_led_cell[i], glorb_color_from_palette(uint8_t(glorb_utrunc(fmaf(mean, 0.5f, 0.5f) * 255.0f)),
+                                                                      false, PALETTE_SOLID_WRAP, 0));
+  }
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_GRADIENTFLOW[] PROGMEM = "Gradient Flow@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
 #pragma GCC pop_options
 
 #ifdef GLORB_ICACHE_32KB
@@ -627,6 +655,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_colorloop, _data_FX_MODE_GLORB_COLORLOOP);
     strip.addEffect(255, &glorb_mode_swirl, _data_FX_MODE_GLORB_SWIRL);
     strip.addEffect(255, &glorb_mode_pulsewave, _data_FX_MODE_GLORB_PULSEWAVE);
+    strip.addEffect(255, &glorb_mode_gradientflow, _data_FX_MODE_GLORB_GRADIENTFLOW);
   }
   void loop() override {
     ++loops;

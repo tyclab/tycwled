@@ -625,6 +625,7 @@ PORT_EFFECTS = (
     (188, "Colorloop@Speed,Intensity,,,,Sound Reactive;!;!;g"),
     (194, "Swirl@Speed,Sensitivity,Blur,,,Sound Reactive;!;!;2vg"),
     (196, "Pulse Wave@Speed,Hue scale,,,,Sound Reactive;!;!;g"),
+    (197, "Gradient Flow@Speed,Hue scale,,,,Sound Reactive;!;!;g"),
 )
 
 
