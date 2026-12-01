@@ -275,20 +275,45 @@ lamps: it decodes their crash lines. `WLED_VID=<vid>` rebuilds a given stamp.
 
 ## Release
 
-The lamps run released builds. A tag `fleet-YYYYMMDD-<short sha>` on a commit of main makes
-[`fleet-release.yml`](../.github/workflows/fleet-release.yml) build all three envs with `build.sh`
-and publish `fleet_esp32`, `fleet_gledopto` and `fleet_glorb` as `.bin` and `.elf` with a
-`SHA256SUMS` as that tag's release. The build stamp (`vid`) is the tag's date and the count of that day's earlier releases, `YYMMDDn`,
-so every release has its own stamp.
-The workflow refuses a tag whose short sha is not the tagged commit or whose commit is not on main.
-Pull requests and main pushes that change the build only build it. A build takes about 2.5 minutes
-from a cold cache and about 1 minute warm. Two builds of the same source are not byte-identical, so
-the release's `SHA256SUMS` name the bytes that are flashed.
+A release of the fleet family is one bundle: `bundle.json` names each image, the tool `wledlab.py` and each lamp's
+cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
+and every file it names. [`bundle-fleet.json`](bundle-fleet.json) is the family's table: per image its release name,
+usermods, effect map, inputs and `epoch`, per lamp its image and content. Every lamp's cfg ends with
+[`remotes.json`](remotes.json): the three remotes tycpve's `wled:remotes` pairs, Wi-Fi sleep off as it sets it, and
+ESP-NOW on, which that job left as each lamp had it (on 2026-12-01 every reachable lamp had it on). A lamp file's
+name is a plain file name, not `tyclamps.json` or `presets.json`, without `cfg.json` or `sec` in it and not starting
+with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never serves one that holds `sec`, and takes
+`index.*` for its own page. [`bundle.py`](bundle.py) assembles and checks the bundle from the files tracked at the
+tagged commit.
+
+A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
+[`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
+whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
+family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
+release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off
+main never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds
+only the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An
+image's source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the
+checks its build runs; not the release workflow), its effect map, its table entry and the WLED version. A built image
+carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
+`built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
+the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a
+listed file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map,
+or when the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release
+is created as a draft, gets its assets, and is then published.
+
+The first bundle adopts the images named in [`bundle-seed.json`](bundle-seed.json), the builds the lamps ran before it,
+where the source at the seed's commit equals the source at the tag. Its tag sits on the commit of every image it adopts
+or a later one, with a stamp above their `vid`s.
 
 ```sh
-tag=fleet-$(date +%Y%m%d)-$(git rev-parse --short=7 origin/main)
+tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)   # a later release that day: 1, 2, ...
 git tag "$tag" origin/main && git push origin "$tag"
 ```
+
+Pull requests and main pushes that change the build build all three images without publishing. A build takes about
+2.5 minutes from a cold cache and about 1 minute warm. Two builds of the same source are not byte-identical, so the
+manifest's sha256 names the bytes that are flashed.
 
 ## Flash
 

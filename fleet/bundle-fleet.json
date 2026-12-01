@@ -1,0 +1,127 @@
+{
+  "family": "fleet",
+  "wled": "16.0.1",
+  "inputs": [
+    "fleet/build.sh",
+    "fleet/platformio_override.ini",
+    "fleet/patches/**",
+    "usermods/**",
+    "glorb/usermod/glorb_fx/platformio_override.ini"
+  ],
+  "images": {
+    "fleet_esp32": {
+      "release": "ESP32",
+      "usermods": ["AudioReactive", "Syslog"],
+      "effects": null,
+      "inputs": ["fleet/check_image_heap.py", "fleet/image_heap/**"],
+      "epoch": 0
+    },
+    "fleet_gledopto": {
+      "release": "ESP32_Ethernet",
+      "usermods": ["AudioReactive", "Syslog"],
+      "effects": null,
+      "inputs": [],
+      "epoch": 0
+    },
+    "fleet_glorb": {
+      "release": "ESP32-S3_8MB_qspi",
+      "usermods": ["AudioReactive", "Syslog"],
+      "effects": "glorb/wled16-port/effects.json",
+      "inputs": [
+        "glorb/usermod/**",
+        "fleet/check_glorb_engine.py",
+        "fleet/check_glorb_envelope.py",
+        "fleet/check_glorb_icache.py",
+        "fleet/check_glorb_mic_filter.py"
+      ],
+      "epoch": 0
+    }
+  },
+  "lamps": {
+    "curtain": {
+      "image": "fleet_gledopto",
+      "cfg": ["curtain/h70b5-gledopto.json", "fleet/remotes.json"],
+      "presets": "curtain/presets.json",
+      "files": [
+        "curtain/squid-breathing.gif",
+        "curtain/squid-ink.gif",
+        "curtain/squid-deepsea.gif",
+        "curtain/squid-eyes.gif",
+        "curtain/squid-skin.gif",
+        "curtain/squid-skin-water.gif",
+        "curtain/tycstation.gif"
+      ]
+    },
+    "couch": {
+      "image": "fleet_esp32",
+      "cfg": ["fleet/overlays/couch-domraem.json", "fleet/remotes.json"],
+      "presets": "fleet/overlays/couch-presets.json",
+      "files": ["fleet/squid/squid-arms-300x1.gif"]
+    },
+    "moon": {
+      "image": "fleet_esp32",
+      "cfg": ["fleet/overlays/moon.json", "fleet/remotes.json"],
+      "presets": "fleet/overlays/moon-presets.json",
+      "files": [
+        "fleet/squid/squid-arms-8x8.gif",
+        "fleet/squid/tycstation-8x8.gif"
+      ]
+    },
+    "glorb_left": {
+      "image": "fleet_glorb",
+      "cfg": [
+        "fleet/overlays/glorb-links.json",
+        "glorb/wled16-port/cfg-overrides.json",
+        "fleet/remotes.json"
+      ],
+      "presets": "fleet/overlays/glorb-links-presets.json",
+      "files": [
+        "fleet/squid/squid-arms-links-20x6.gif",
+        "fleet/squid/tycstation-20x6.gif",
+        "glorb/wled16-port/palette0.json",
+        "glorb/wled16-port/palette1.json",
+        "glorb/wled16-port/palette2.json",
+        "glorb/wled16-port/palette3.json",
+        "glorb/wled16-port/palette4.json",
+        "glorb/wled16-port/palette5.json"
+      ]
+    },
+    "glorb_right": {
+      "image": "fleet_glorb",
+      "cfg": [
+        "fleet/overlays/glorb-rechts.json",
+        "glorb/wled16-port/cfg-overrides.json",
+        "fleet/remotes.json"
+      ],
+      "presets": "fleet/overlays/glorb-rechts-presets.json",
+      "files": [
+        "fleet/squid/squid-arms-rechts-20x6.gif",
+        "fleet/squid/tycstation-20x6.gif",
+        "glorb/wled16-port/palette0.json",
+        "glorb/wled16-port/palette1.json",
+        "glorb/wled16-port/palette2.json",
+        "glorb/wled16-port/palette3.json",
+        "glorb/wled16-port/palette4.json",
+        "glorb/wled16-port/palette5.json"
+      ]
+    },
+    "dodeca": {
+      "image": "fleet_gledopto",
+      "cfg": ["fleet/overlays/spare4-gledopto.json", "fleet/remotes.json"],
+      "presets": null,
+      "files": []
+    },
+    "dodeca_left": {
+      "image": "fleet_esp32",
+      "cfg": ["fleet/overlays/spare5-domraem.json", "fleet/remotes.json"],
+      "presets": null,
+      "files": []
+    },
+    "dodeca_right": {
+      "image": "fleet_esp32",
+      "cfg": ["fleet/overlays/spare6-domraem.json", "fleet/remotes.json"],
+      "presets": null,
+      "files": []
+    }
+  }
+}

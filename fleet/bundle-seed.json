@@ -1,0 +1,25 @@
+{
+  "images": {
+    "fleet_esp32": {
+      "tag": "fleet-20261130-5b76b6d",
+      "asset": "fleet_esp32.bin",
+      "sha256": "f352f922bd05cfa99fa96d5ea718a6be8973d29534aca1d9ed3c85b4c3215987",
+      "vid": 2611300,
+      "commit": "5b76b6ddee04957ab12e0198e8b845d73221a6be"
+    },
+    "fleet_gledopto": {
+      "tag": "fleet-20261130-5b76b6d",
+      "asset": "fleet_gledopto.bin",
+      "sha256": "1ba61cf5bec26a925b50efece05e1bfeab70b3898b14b0a1ef167bbffcdc3db0",
+      "vid": 2611300,
+      "commit": "5b76b6ddee04957ab12e0198e8b845d73221a6be"
+    },
+    "fleet_glorb": {
+      "tag": "fleet-20261130-50fb217",
+      "asset": "fleet_glorb.bin",
+      "sha256": "e38bfcf22ba0e6ac7a962d470e2f5ba94e704a09ffed868ad24fda48f75d277d",
+      "vid": 2611301,
+      "commit": "50fb217164392e7a801c6f9b850b8553f4781933"
+    }
+  }
+}
