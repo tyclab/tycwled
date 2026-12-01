@@ -8,7 +8,9 @@ Runs the configured firmware code (fleet_glorb's compile database: patched, with
 - gamma: once, at the source, as gc.col/gc.val say (0.14.4 colors.cpp:362-381, FX_fcn.cpp:238-251,1189,
   json.cpp:292, udp.cpp:599-604; custom palettes and gamma8 take the raw table, fcn_declare.h:64), none on the
   output and no inverse table anywhere;
-- beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer().
+- beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer();
+- glorb_fx registers the effect strings PORT_EFFECTS lists, string for string and in that order (the fork's slider
+  strings, Hiphotic with the port's Pace), and the effects the presets use get the ids effects.json pins.
 """
 
 import argparse
@@ -610,6 +612,50 @@ def only_writer(database, fx_source, bus_source):
         raise ValueError("applyBriLimit() repaints the 0.14.4 stage's bus")
 
 
+# The strings glorb_fx registers, in its order: the fork's, as ba2decaa's mode table (0x4203d9d8) holds them, with
+# the sliders the port adds (Hiphotic's Pace, #209).
+PORT_EFFECTS = (
+    (189, "Colorwaves@Speed,Intensity,,,,Sound Reactive;!;!;2vg"),
+    (190, "Running@Speed,Wave width,,,,Sound Reactive;!;!;g"),
+    (191, "Frizzles@X scale,Y scale,Blur,Intensity;!;!;2g"),
+    (192, "Black Hole@X scale,Y scale,Intensity,Fade rate;!;!;2g"),
+    (193, "Hiphotic@Speed,Hue variation,X scale,Y scale,Pace;!;!;2g"),
+    (195, "Tartan@X scale,Y scale,Sharpness,Speed;!;!;2g"),
+    (187, "Static@;!;;g"),
+)
+
+
+def effect_ids(fx, glorb):
+    """The ids WLED gives glorb_fx's effects: addEffect(255, ...) fills the table's reserved gaps first, then appends."""
+    count = int(re.search(r"_modeCount\(\s*(\d+)\s*\)", fx).group(1))
+    taken = {int(i) for i in re.findall(r"\baddEffect\(\s*(\d+)\s*,", function(fx, "WS2812FX::setupEffectData"))}
+    free = [i for i in range(1, count) if i not in taken]
+    strings = dict(re.findall(r"(_data_FX_MODE_GLORB_\w+)\[\][^=;]*=\s*\"([^\"]*)\"", glorb))
+    ids, size = [], count
+    for data in re.findall(r"\baddEffect\(\s*255\s*,\s*&\w+\s*,\s*(_data_FX_MODE_GLORB_\w+)\s*\)", glorb):
+        if free:
+            ids.append((free.pop(0), strings[data]))
+        else:
+            ids.append((size, strings[data]))
+            size += 1
+    return ids
+
+
+def check_effects(fx, glorb, pinned):
+    """glorb_fx registers PORT_EFFECTS' strings in their order; the ids the presets use stay where effects.json pins."""
+    ids = effect_ids(fx, glorb)
+    got, want = [data for _, data in ids], [data for _, data in PORT_EFFECTS]
+    for number, (registered, listed) in enumerate(zip(got, want), 1):
+        if registered != listed:
+            raise ValueError(f"glorb_fx's effect {number} registers the string {registered!r}, PORT_EFFECTS has {listed!r}")
+    if len(got) != len(want):
+        raise ValueError(f"glorb_fx registers {len(got)} effect strings, PORT_EFFECTS has {len(want)}")
+    got = {str(i): data.split("@")[0] for i, data in ids}
+    if any(got.get(i) != name for i, name in pinned.items()):
+        raise ValueError(f"WLED assigns glorb_fx's effects {got}, effects.json pins {pinned}")
+    return ids
+
+
 def verify(database):
     fx = preprocess(database, "FX_fcn.cpp")
     bus = preprocess(database, "bus_manager.cpp")
@@ -637,6 +683,10 @@ def verify(database):
         raise ValueError(f"/json/info does not report gamma {wledlab.SOURCE_GAMMA!r}, which wledlab install and flash read")
     print(f"/json/info reports gamma {wledlab.SOURCE_GAMMA!r}, the string wledlab install and flash look for", flush=True)
     compile_and_run(COLOUR + BEAT_PRELUDE + function(preprocess(database, "util.cpp"), "beat88") + BEAT_DRIVER)
+    pinned = json.loads((Path(__file__).resolve().parents[1] / "glorb/wled16-port/effects.json").read_text())
+    ids = check_effects(preprocess(database, "FX.cpp"), preprocess(database, "glorb_fx.cpp"), pinned)
+    print(f"glorb_fx registers the {len(ids)} strings PORT_EFFECTS lists, string for string; the presets' effects are "
+          "at the ids effects.json pins: " + ", ".join(f"{i} {data.split('@')[0]}" for i, data in ids), flush=True)
 
 
 if __name__ == "__main__":

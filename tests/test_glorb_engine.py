@@ -52,6 +52,25 @@ class Helpers(unittest.TestCase):
         engine.compile_and_run(engine.COLOUR + engine.BEAT_PRELUDE + source + engine.BEAT_DRIVER)
 
 
+class Effects(unittest.TestCase):
+    # WLED 16.0.1's mode table as the fleet builds configure it: MODE_COUNT 220, ids 142 and 169-171 left reserved
+    TABLE = "_modeCount(220)\nvoid WS2812FX::setupEffectData() {\n" + "".join(
+        f"  addEffect({i}, &mode, data);\n" for i in range(1, 220) if i not in (142, 169, 170, 171)) + "}\n"
+    PINNED = json.loads((ROOT / "glorb/wled16-port/effects.json").read_text())
+
+    def test_glorb_fx_registers_the_fork_effects_at_the_pinned_ids(self):
+        source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
+        ids = engine.check_effects(self.TABLE, source, self.PINNED)
+        self.assertEqual([i for i, _ in ids][:6], [142, 169, 170, 171, 220, 221])
+
+    def test_a_changed_slider_string_or_id_is_refused(self):
+        source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
+        with self.assertRaisesRegex(ValueError, "registers the string 'Tartan@Y scale.*PORT_EFFECTS has"):
+            engine.check_effects(self.TABLE, source.replace('"Tartan@X scale', '"Tartan@Y scale'), self.PINNED)
+        with self.assertRaisesRegex(ValueError, "effects.json pins"):
+            engine.check_effects(self.TABLE.replace("addEffect(1,", "addEffect(142,"), source, self.PINNED)
+
+
 class Configuration(unittest.TestCase):
     def test_only_the_glorb_build_runs_the_0_14_4_engine(self):
         flags = glorb_flags()

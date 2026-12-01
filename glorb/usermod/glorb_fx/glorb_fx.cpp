@@ -9,10 +9,14 @@
 
 #define PALETTE_SOLID_WRAP (paletteBlend == 1 || paletteBlend == 3)
 
-static void glorb_mode_static_fallback(void) {
+// ---- Static (fork fx 187) and the fallback of the 2D effects -------------
+// The fork registers 0.14.4's mode_static() itself (0x4203df64): SEGCOLOR(0), which fleet_glorb gammas at the
+// source as 0.14.4 does. 0.14.4 calls it again after 350 ms, not every frame; the pixels are the same.
+static void glorb_mode_static(void) {
   SEGMENT.fill(SEGCOLOR(0));
 }
-#define GLORB_FALLBACK { glorb_mode_static_fallback(); return; }
+static const char _data_FX_MODE_GLORB_STATIC[] PROGMEM = "Static@;!;;g";
+#define GLORB_FALLBACK { glorb_mode_static(); return; }
 
 static um_data_t* glorb_getAudioData() {
   um_data_t *um_data;
@@ -462,6 +466,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_blackhole, _data_FX_MODE_GLORB_BLACKHOLE);
     strip.addEffect(255, &glorb_mode_hiphotic, _data_FX_MODE_GLORB_HIPHOTIC);
     strip.addEffect(255, &glorb_mode_tartan, _data_FX_MODE_GLORB_TARTAN);
+    strip.addEffect(255, &glorb_mode_static, _data_FX_MODE_GLORB_STATIC);
   }
   void loop() override {
     ++loops;
