@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -24,7 +25,8 @@ class Lamp:
     it unless "pd" names it, and "transition" stays as the lamp's setting while "tt" applies once. A preset that holds
     a playlist starts it: the lamp reports its id as "pl" and shows the playlist's first entry. Recalling a preset or
     writing a segment with an effect ends a running playlist. A segment write sets the fields it names on the segment
-    with its id.
+    with its id; one with "stop": 0 ends that segment, and one for a segment the lamp lacks makes it only with a "stop"
+    above 0 (json.cpp deserializeSegment, FX_fcn.cpp setGeometry). The editor deletes a file (wled_server.cpp /edit).
 
     The Image effect as WLED 16.0.1 runs it (wled.cpp, FX_fcn.cpp, image_loader.cpp, AnimatedGIF 1.4.7 on littlefs):
     the lamp draws while it is on, or once after a write that changed the state; a new effect resets the segment and
@@ -74,6 +76,11 @@ class Lamp:
         return self.files.get(name, b"")
 
     def settings_request(self, host, path, fields=None):
+        if path.startswith("/edit?"):
+            # This lamp's file system takes writes without the PIN, as its uploads do.
+            name = urllib.parse.parse_qs(path.split("?", 1)[1])["path"][0]
+            self.calls.append(("delete", name))
+            return 200 if self.files.pop(name, None) is not None else 404
         # set.cpp handleSettingsSet, security page: the PIN opens the settings; the four OTA switches are taken
         # with the OTA password, each on when its field is sent.
         self.calls.append(("sec", sorted(fields or {})))
@@ -145,7 +152,10 @@ class Lamp:
             for n, write in enumerate(body["seg"]):
                 old = next((seg for seg in segs if seg.get("id") == write.get("id", n)), None)
                 if old is None:
-                    segs.append(copy.deepcopy(write))
+                    if write.get("stop", -1) > 0:
+                        segs.append(copy.deepcopy(write))
+                elif write.get("stop") == 0:
+                    segs.remove(old)
                 else:
                     name = old.get("n", "")
                     old.update(copy.deepcopy(write))
@@ -482,7 +492,7 @@ class Install(unittest.TestCase):
         self.lamp.files["/presets.json"] = json.dumps(presets | {"9": {"n": "Older", "seg": [segment(1)]}}).encode()
         self.lamp.state.update(pl=20, ps=4, seg=copy.deepcopy(presets["4"]["seg"]))
         wledlab._cmd_install(self.args)
-        self.assertEqual(self.lamp.calls[-1][1], {"on": True, "bri": 100, "tt": 0, "ps": 20})
+        self.assertEqual(self.lamp.calls[-1][1], {"on": True, "bri": 100, "tt": 0, "ps": 20, "v": True})
         self.assertEqual((self.lamp.state["pl"], self.lamp.state["on"], self.lamp.state["bri"]), (20, True, 100))
 
     def test_a_file_that_reads_back_differently_stops_before_the_presets(self):
@@ -517,15 +527,18 @@ class Install(unittest.TestCase):
         self.assertEqual(self.lamp.calls[-1][1]["seg"][0]["n"], "")
         self.assertEqual(wledlab.get("lamp", "/json/state")["seg"], before["seg"])
 
-    def test_a_look_left_with_a_segment_of_a_recalled_preset_fails(self):
-        # The last preset checked makes a second segment; the look put back has one, and a write of it leaves the other.
+    def test_a_segment_the_last_recalled_preset_left_ends_when_the_look_comes_back(self):
+        # 2026-11-30 16:20 (tycpve job 18495603080): the couch showed Home Assistant's one-segment squid look, the last
+        # preset checked was its boot layout with three segments, and the look put back on segment 0 left segments 1
+        # and 2 lit until 16:52. The look's write ends what it does not have.
         pair = {"n": "Pair", "seg": [segment(1), dict(segment(2), id=1, start=34)]}
         presets = json.load(open(self.presets)) | {"5": pair}
         with open(self.presets, "w") as f:
             json.dump(presets, f)
-        with self.assertRaisesRegex(SystemExit, "the look from before the install did not come back"):
-            wledlab._cmd_install(self.args)
-        self.assertEqual([seg["id"] for seg in self.lamp.state["seg"]], [0, 1])
+        before = copy.deepcopy(self.lamp.state)
+        wledlab._cmd_install(self.args)
+        self.assertEqual(self.lamp.state, before)
+        self.assertEqual(self.lamp.calls[-1][1]["seg"][-1], {"id": 1, "stop": 0})
 
     def playing_an_older_squid_eyes(self, on):
         # The lamp plays an earlier squid-eyes.gif of another length, the first preset walked shows the same file, and

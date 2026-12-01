@@ -201,7 +201,8 @@ class DeclaredUsermods(unittest.TestCase):
             state = {"on": True, "bri": 120, "pl": -1, "seg": [{"id": 0, "fx": 53, "n": "squid-arms-30x16.gif"}]}
             cfg0["def"] = cfg1["def"] = {"on": False, "ps": 250}
             boot_reads = [{"on": False, "pl": 250}, {"on": False, "pl": dark_playlist}]
-        answers = iter([info, cfg0, state, cfg1, *boot_reads, state if state_after is None else state_after])
+        # The look's write first reads what the lamp shows (it ends a segment the look lacks), then reads the look back.
+        answers = iter([info, cfg0, state, cfg1, *boot_reads, state, state if state_after is None else state_after])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -243,9 +244,9 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertIn("  state: restored\n", printed)
         self.assertEqual(self.flash_requests, [
             ("get", "lamp", "/json/info"), ("get", "lamp", "/json/cfg"), ("get", "lamp", "/json/state"),
-            ("get", "lamp", "/json/cfg"),
+            ("get", "lamp", "/json/cfg"), ("get", "lamp", "/json/state"),
             ("post", "lamp", "/json/state", {"on": False, "bri": 16, "tt": 0,
-                                             "seg": [{"id": 0, "fx": 0, "n": ""}]}),
+                                             "seg": [{"id": 0, "fx": 0, "n": ""}], "v": True}),
             ("get", "lamp", "/json/state"),
         ])
 
@@ -319,7 +320,8 @@ class BootingLamp:
     the entry. A segment write sets the fields it names on the segment with its id, clears "ps" unless "pd" names it,
     and ends a running playlist when it names an effect. /json/state leaves out the name of a segment without one.
 
-    A write to a segment the lamp does not have makes it, up to `max_segments` (WLED's getMaxSegments).
+    A write to a segment the lamp does not have makes it, up to `max_segments` (WLED's getMaxSegments), and only with a
+    "stop" above 0; one with "stop": 0 ends the segment (json.cpp deserializeSegment, FX_fcn.cpp setGeometry).
 
     Faults: `untaken` names segment fields a write does not set (each keeps what the boot gave it); `house_rule` is a
     preset a home automation recalls right after a recall of the tool's."""
@@ -364,6 +366,10 @@ class BootingLamp:
                 self.state["pl"] = -1
             for write in body["seg"]:
                 seg = next((seg for seg in self.state["seg"] if seg["id"] == write["id"]), None)
+                if write.get("stop") == 0:
+                    if seg is not None:
+                        self.state["seg"].remove(seg)
+                    continue
                 if seg is None and len(self.state["seg"]) < self.max_segments:
                     seg = {}
                     self.state["seg"].append(seg)
@@ -437,7 +443,7 @@ class LookAfterFlash(unittest.TestCase):
         # Cycle played its second entry, Eyes; started again it shows its first, Edge Lake, at another brightness.
         lamp = self.playing(20, 1)
         self.assert_restored(lamp)
-        self.assertEqual(lamp.posts[-1], {"on": True, "bri": 120, "tt": 0, "ps": 20})
+        self.assertEqual(lamp.posts[-1], {"on": True, "bri": 120, "tt": 0, "ps": 20, "v": True})
         self.assertEqual((lamp.state["pl"], lamp.state["ps"], lamp.state["bri"]), (20, 3, 200))
 
     def test_a_playlist_that_does_not_play_again_differs(self):
@@ -472,13 +478,14 @@ class LookAfterFlash(unittest.TestCase):
         self.assert_differs(lamp)
         self.assertIs(lamp.state["seg"][0]["on"], True)
 
-    def test_a_segment_more_or_fewer_than_before_differs(self):
-        # The boot preset Pair leaves a second segment the look does not have; a lamp at its segment limit does not make
-        # the look's second one.
+    def test_a_segment_the_boot_left_ends_and_one_the_lamp_cannot_make_differs(self):
+        # The boot preset Pair leaves a second segment the look does not have: the look's write ends it. A lamp at its
+        # segment limit does not make the look's second one.
         with self.subTest("more"):
             lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [segment(9)]}, self.PRESETS, boot=4)
-            self.assert_differs(lamp)
-            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0, 1])
+            self.assert_restored(lamp)
+            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0])
+            self.assertEqual(lamp.posts[-1]["seg"][-1], {"id": 1, "stop": 0})
         with self.subTest("fewer"):
             two = [segment(9, stop=34), segment(53, "squid-eyes.gif", id=1, start=34)]
             lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": two}, self.PRESETS)

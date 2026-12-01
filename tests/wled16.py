@@ -1,0 +1,326 @@
+"""A WLED 16.0.1 controller as its source answers the requests wledlab sends, for tests of whole rollouts.
+
+Each rule names where WLED v16.0.1 has it (wled00/). Only what the tool reads or writes is modelled: /json/info,
+/json/cfg, /json/state and /json/eff, the file system (upload, read, the editor's delete), the settings PIN and the
+security form, the OTA upload and the restart after it.
+"""
+import copy
+import json
+import re
+import urllib.error
+import urllib.parse
+from types import SimpleNamespace
+
+import wledlab
+
+PIN, OTA_PASSWORD = "4872", "0123456789abcdef0123456789abcdef"
+# What a GET of a file the lamp lacks serves (wled_server.cpp onNotFound: PAGE_404); curl -s prints it all the same.
+NOT_FOUND = b"<!DOCTYPE html><html><head><title>Not found</title></head><body><h2>404 Not found</h2></body></html>"
+DENIED = "<html><body> <h2>Access Denied</h2>Please unlock OTA in security settings!</body> </html>"
+BLOCK = 4096  # a littlefs block: a file takes whole blocks
+
+# The segment fields json.cpp's differs() compares (SegmentCopy): a write that changes none of them, and no brightness,
+# power or "nl", is no change (stateChanged stays false). The name, cct, blend mode and selection are not among them.
+DIFFERS = ("col", "start", "stop", "startY", "stopY", "of", "grp", "spc", "on", "frz", "rev", "mi", "rY", "mY", "tp",
+           "set", "si", "m12", "fx", "pal", "bri", "sx", "ix", "c1", "c2", "c3", "o1", "o2", "o3")
+
+
+def segment(**fields):
+    """A segment as json.cpp serializeSegment reports it, on an 8x8 matrix; the default one a restart makes."""
+    return {"start": 0, "stop": 8, "startY": 0, "stopY": 8, "grp": 1, "spc": 0, "of": 0, "on": True, "frz": False,
+            "bri": 255, "cct": 127, "set": 0, "col": [[255, 160, 0], [0, 0, 0], [0, 0, 0]], "fx": 0, "sx": 128,
+            "ix": 128, "pal": 0, "c1": 128, "c2": 128, "c3": 16, "sel": True, "rev": False, "mi": False, "rY": False,
+            "mY": False, "tp": False, "o1": False, "o2": False, "o3": False, "si": 0, "m12": 0, "bm": 0} | fields
+
+
+class Wled16:
+    """One controller. `requests` lists what the tool sent, in order: ("GET" | "POST" | "UPLOAD" | "SET" | "OTA", path,
+    body). `writers` are other writers (Home Assistant's rules): each is called with the lamp and the tool's body after
+    every /json/state write of the tool's has been answered. `boot_writers` run once on the first request after a
+    restart. Faults: `untaken` (segment fields a request's write does not set, while a recalled preset does; "power" for
+    the lamp's on/off), `down`, `stays_down` (no return from a restart),
+    `stuck_open` (the settings lock does not lock), `first_boot_cfg` (cfg values a new image writes on its first boot)."""
+
+    def __init__(self, presets, vid=2611300, release="ESP32", mac="00005e005301", pin=PIN, ota_lock=True,
+                 fs_total=240 * BLOCK, files=None, effects=None):
+        self.ver, self.vid, self.release, self.mac, self.uptime = "16.0.1", vid, release, mac, 5000
+        self.pin, self.ota_lock, self.ota_password = pin, ota_lock, OTA_PASSWORD
+        self.correct_pin = not pin  # wled.h: correctPIN is true when no PIN is set
+        self.fs_total = fs_total
+        self.files = {"/presets.json": json.dumps(presets, separators=(",", ":")).encode()} | (files or {})
+        self.cfg = {"vid": vid, "id": {"name": "TycMoon"}, "nw": {"espnow": True, "linked_remote": []},
+                    "def": {"ps": 0, "on": False, "bri": 255},
+                    "ota": {"lock": ota_lock, "lock-wifi": ota_lock, "aota": False, "same-subnet": True},
+                    "um": {"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}}
+        self.eff = effects or ["Solid", "Blink", "Breathe"]
+        self.bri, self.bri_last, self.transition = 200, 200, 7
+        self.segs = [segment()]
+        self.preset, self.playlist, self.entries, self.entry, self.queued = 0, -1, [], -1, 0
+        self.live_stream, self.down, self.stays_down, self.stuck_open = False, False, False, False
+        self.untaken, self.first_boot_cfg = set(), {}
+        self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
+
+    # ------------------------------------------------------------------ what the tool calls
+    def get(self, host, path):
+        self.arrive("GET", path)
+        if path == "/json/info":
+            return self.info()
+        if path == "/json/cfg":
+            return copy.deepcopy(self.cfg)
+        if path == "/json/eff":
+            return list(self.eff)
+        return self.state()
+
+    def post(self, host, path, body):
+        self.arrive("POST", path, body)
+        if path == "/json/cfg":
+            if self.pin and not self.correct_pin:  # wled_server.cpp: a cfg body needs the PIN
+                raise urllib.error.HTTPError(f"http://{host}{path}", 401, "Unauthorized", {}, None)
+            # cfg.cpp deserializeConfig: the paired remotes are cleared before "nw" is read; the rest is kept unless named
+            remotes = body.get("nw", {}).get("linked_remote", [])
+            self.cfg = wledlab._merged(self.cfg, {k: v for k, v in body.items() if k != "ota"})
+            self.cfg["nw"]["linked_remote"] = remotes
+            return b'{"success":true}'
+        self.deserialize_state(copy.deepcopy(body))
+        answer = json.dumps(self.state()).encode() if body.get("v") else b'{"success":true}'
+        for writer in list(self.writers):
+            writer(self, body)
+        return answer
+
+    def upload(self, host, name, path, timeout=30):
+        with open(path, "rb") as f:
+            raw = f.read()
+        self.arrive("UPLOAD", name, raw)
+        if self.pin and not self.correct_pin:  # wled_server.cpp handleUpload writes nothing without the PIN
+            return "Access Denied"
+        # handleUpload opens the name with "w": littlefs keeps the old copy's blocks until the new copy is committed at
+        # close, and a write that ran out of blocks is never committed (lfs_file_sync of an errored file), so the
+        # new bytes need their own room beside the old ones, or the old copy stays.
+        if self.blocks(raw) > self.fs_total - self.used():
+            return "File Uploaded!"
+        self.files[name] = raw
+        return "File Uploaded!"
+
+    def readback(self, host, name, timeout=10):
+        self.arrive("GET", name)
+        return self.files.get(name, NOT_FOUND)
+
+    def read_file(self, host, name, timeout=10):
+        self.arrive("GET", name)
+        return self.files.get(name)
+
+    def settings_request(self, host, path, fields=None):
+        self.arrive("SET", path, fields)
+        if path == "/settings/lock":  # wled_server.cpp SUBPAGE_LOCK
+            self.correct_pin = not self.pin or self.stuck_open
+            return 200
+        if path == "/update":  # wled_server.cpp: 401 while OTA is locked, else the PIN decides
+            return 401 if self.ota_lock or (self.pin and not self.correct_pin) else 200
+        if path.startswith("/edit?"):  # wled_server.cpp createEditHandler, func=delete
+            if self.pin and not self.correct_pin:
+                return 401
+            name = urllib.parse.parse_qs(path.split("?", 1)[1])["path"][0]
+            return 200 if self.files.pop(name, None) is not None else 404
+        assert path == "/settings/sec", path
+        if fields is None:
+            return 401 if self.pin and not self.correct_pin else 200
+        if self.pin and not self.correct_pin:  # the PIN page (SUBPAGE_PINREQ, util.cpp checkSettingsPIN)
+            self.correct_pin = fields.get("PIN") == self.pin
+            return 200 if self.correct_pin else 401
+        # set.cpp handleSettingsSet, SUBPAGE_SEC
+        pin = fields.get("PIN")
+        if pin is not None and (len(pin) == 4 and pin != "0000" or pin == ""):
+            self.pin = pin
+        allowed = not self.ota_lock
+        if "OP" in fields:
+            allowed |= self.ota_lock and fields["OP"] == self.ota_password
+            if not self.ota_lock and fields["OP"]:
+                self.ota_password = fields["OP"]
+        if allowed:
+            self.ota_lock = "NO" in fields
+            self.cfg["ota"] |= {key: field in fields for key, field in wledlab.OTA_SWITCHES.items()}
+        return 200
+
+    def run(self, command, **kwargs):
+        """curl's OTA upload (wled_server.cpp /update POST, ota_update.cpp): the image, then a restart into it."""
+        self.arrive("OTA", command[-1])
+        if self.ota_lock:
+            return SimpleNamespace(returncode=0, stdout=DENIED, stderr="")
+        path = next(field for field in command if field.startswith("update=@"))[len("update=@"):]
+        with open(path, "rb") as f:
+            self.vid = int(re.search(rb"vid=(\d+)", f.read()).group(1))
+        self.cfg = wledlab._merged(self.cfg, {"vid": self.vid} | self.first_boot_cfg)
+        self.restart()
+        return SimpleNamespace(returncode=0, stdout="Update successful!", stderr="")
+
+    def wait_for_restart(self, host, started, timeout):
+        return None if self.stays_down else self.info()
+
+    def live(self, host, seconds):
+        seg = self.active()[0] if self.active() else {}
+        raw = self.files.get("/" + seg.get("n", ""), b"")
+        moving = self.bri and seg.get("fx") == wledlab.IMAGE_FX and wledlab.gif_frames(raw) > 1
+        return [(i / 10, [f"{i if moving else 0:06x}"]) for i in range(10)]
+
+    # ------------------------------------------------------------------ the controller
+    def arrive(self, method, path, body=None):
+        if self.down or (self.stays_down and self.uptime < 60):
+            raise urllib.error.URLError("no route to host")
+        self.requests.append((method, path, copy.deepcopy(body)))
+        if self.pending_boot:
+            self.pending_boot = False
+            for writer in self.boot_writers:
+                writer(self)
+        self.loop()
+
+    def info(self):
+        return {"ver": self.ver, "vid": self.vid, "release": self.release, "mac": self.mac, "uptime": self.uptime,
+                "live": self.live_stream, "leds": {"count": 64}, "cpalcount": 0,
+                "fs": {"u": self.used() // 1000, "t": self.fs_total // 1000}}
+
+    def blocks(self, raw):
+        return -(-len(raw) // BLOCK) * BLOCK
+
+    def used(self):
+        return sum(self.blocks(raw) for raw in self.files.values())
+
+    def active(self):
+        return [seg | {"id": n} for n, seg in enumerate(self.segs) if seg["stop"] > seg["start"]]
+
+    def state(self):
+        """json.cpp serializeState: "on" is bri > 0, "bri" the last brightness; a segment without a name has no "n"."""
+        segs = [{"id": seg["id"]} | {k: v for k, v in seg.items() if k != "id" and (k != "n" or v)}
+                for seg in self.active()]
+        return copy.deepcopy({"on": self.bri > 0, "bri": self.bri_last, "transition": self.transition,
+                              "ps": self.preset if self.preset > 0 else -1, "pl": self.playlist, "ledmap": 0,
+                              "nl": {"on": False, "dur": 60, "mode": 1, "tbri": 0, "rem": -1}, "mainseg": 0,
+                              "seg": segs})
+
+    def write(self, body):
+        """Another writer's /json/state request (not the tool's)."""
+        self.deserialize_state(copy.deepcopy(body))
+
+    def toggle(self):  # led.cpp toggleOnOff
+        if self.bri == 0:
+            self.bri = self.bri_last
+        else:
+            self.bri_last, self.bri = self.bri, 0
+
+    def deserialize_state(self, body, preset_id=0):
+        """json.cpp deserializeState."""
+        bri = self.bri
+        if isinstance(body.get("bri"), int) and body["bri"] >= 0:
+            self.bri = body["bri"]
+        changed = self.bri != bri
+        if (not body.get("on", self.bri > 0)) != (not self.bri) and ("power" not in self.untaken or preset_id):
+            self.toggle()
+            changed = True
+        if "transition" in body and (not preset_id or self.playlist < 0):
+            self.transition = body["transition"]
+        changed |= "nl" in body
+        for it, elem in enumerate(body.get("seg", [])):
+            changed |= self.deserialize_segment(elem, it, preset_id)
+        if body.get("rb"):
+            self.restart()
+            return
+        keep = 0
+        if body.get("pd") is not None and changed:
+            self.preset = keep = body["pd"]
+        elif "ps" in body:
+            ps = body["ps"]
+            if isinstance(ps, int) and 0 < ps < 251 and ps != self.preset:
+                self.unload_playlist()  # presets.cpp applyPreset: loaded later, in the loop
+                self.queued = ps
+                return
+        if "playlist" in body:
+            self.load_playlist(body["playlist"], preset_id)
+        if changed:  # led.cpp stateUpdated
+            self.preset = 0
+            if self.bri:
+                self.bri_last = self.bri
+        if keep:
+            self.preset = keep
+
+    def deserialize_segment(self, elem, it, preset_id):
+        """json.cpp deserializeSegment; returns whether the segment differs afterwards (or ended)."""
+        sid, stop = elem.get("id", it), elem.get("stop", -1)
+        if sid >= 32:
+            return False
+        if sid >= len(self.segs):
+            if stop <= 0:
+                return False
+            self.segs.append(segment())
+            sid = len(self.segs) - 1
+        seg, untaken = self.segs[sid], set() if preset_id else self.untaken
+        before = {key: copy.deepcopy(seg.get(key)) for key in DIFFERS}
+        start = elem.get("start", seg["start"])
+        if stop < 0:
+            stop = start + elem["len"] if elem.get("len", 0) > 0 else seg["stop"]
+        if "n" in elem and "n" not in untaken:
+            seg["n"] = elem["n"]
+        elif (start, stop) != (seg["start"], seg["stop"]):
+            seg.pop("n", None)
+        bounds = (start, stop, elem.get("startY", seg["startY"]), elem.get("stopY", seg["stopY"]))
+        if bounds != (seg["start"], seg["stop"], seg["startY"], seg["stopY"]):
+            if stop <= start:  # FX_fcn.cpp setGeometry disables the segment; GET lists it no more
+                seg["stop"] = 0
+                return True
+            seg.update(start=bounds[0], stop=bounds[1], startY=bounds[2], stopY=bounds[3])
+        for key in ("grp", "spc", "of", "si", "m12", "set", "cct", "bm", "sx", "ix", "pal", "c1", "c2",
+                    "sel", "rev", "mi", "rY", "mY", "tp", "o1", "o2", "o3", "frz", "on", "col"):
+            if key in elem and key not in untaken:
+                seg[key] = copy.deepcopy(elem[key])
+        if "c3" in elem:
+            seg["c3"] = max(0, min(31, elem["c3"]))
+        if "bri" in elem and "bri" not in untaken:
+            if elem["bri"] > 0:
+                seg["bri"] = elem["bri"]
+            if "on" not in elem:
+                seg["on"] = elem["bri"] > 0
+        if "fx" in elem and "fx" not in untaken:
+            if not preset_id and self.playlist >= 0:
+                self.unload_playlist()
+            seg["fx"] = elem["fx"]
+        return any(seg.get(key) != before[key] for key in DIFFERS)
+
+    def apply_preset(self, ps):
+        """presets.cpp handlePresets: the preset applied as a state body of its own, then reported as current."""
+        preset = json.loads(self.files["/presets.json"]).get(str(ps))
+        if preset is None:
+            return
+        preset = copy.deepcopy(preset)
+        counts = any(key in preset for key in ("seg", "on", "bri", "nl", "ps", "playlist"))
+        preset.pop("ps", None)
+        self.deserialize_state(preset, preset_id=ps)
+        if counts:
+            self.preset = ps
+
+    def load_playlist(self, playlist, preset_id):  # playlist.cpp loadPlaylist: a playlist sent whole is playlist 0
+        self.unload_playlist()
+        if playlist.get("ps"):
+            self.playlist, self.entries, self.entry = preset_id, list(playlist["ps"]), -1
+
+    def unload_playlist(self):
+        self.playlist, self.entries, self.entry = -1, [], -1
+
+    def loop(self):
+        """wled.cpp loop: a queued preset is applied, and a playlist starts its first entry while the lamp is lit."""
+        while True:
+            if self.queued:
+                ps, self.queued = self.queued, 0
+                self.apply_preset(ps)
+            elif self.playlist >= 0 and self.entry < 0 and self.bri:
+                self.entry = 0
+                self.apply_preset(self.entries[0])  # playlist.cpp handlePlaylist: an entry does not end the playlist
+            else:
+                return
+
+    def restart(self):
+        """wled.cpp: the boot state from cfg "def", the default segment, no preset, the PIN asked again."""
+        boot = self.cfg["def"]
+        self.uptime, self.correct_pin = 5, not self.pin
+        self.bri, self.bri_last = (boot["bri"], boot["bri"]) if boot["on"] else (0, boot["bri"])
+        self.segs, self.preset = [segment()], 0
+        self.unload_playlist()
+        self.queued = boot["ps"]
+        self.pending_boot = True

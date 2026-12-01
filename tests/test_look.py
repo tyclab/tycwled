@@ -1,0 +1,194 @@
+"""The look a rollout puts back, against a WLED 16.0.1 controller built from its source (tests/wled16.py): the three red
+runs of 2026-11-30 and the rule the check follows since, red when the rollout left the lamp wrong, green when another
+writer changed the look after the lamp took it back; and the file the lamp has no room for twice."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import wledlab  # noqa: E402
+from test_flash import image  # noqa: E402
+from wled16 import BLOCK, Wled16, segment  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+ZEROS = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
+TOOL_IO = ("get", "post", "upload", "readback", "settings_request", "live", "wait_for_restart")
+
+
+def gif(name):
+    with open(os.path.join(ROOT, "curtain", name), "rb") as f:
+        return f.read()
+
+
+WAVES = segment(id=0, fx=53, sx=96, ix=0, col=ZEROS, n="squid-eyes.gif")
+CALM = segment(id=0, fx=2, sx=0, ix=8)
+PRESETS = {"0": {}, "1": {"n": "Waves", "on": True, "seg": [WAVES]}, "2": {"n": "Calm", "on": True, "seg": [CALM]}}
+SLOWER = PRESETS | {"1": {"n": "Waves", "on": True, "seg": [dict(WAVES, sx=77)]}}
+
+
+@contextlib.contextmanager
+def wired(lamp):
+    """The tool's requests go to `lamp`; nothing waits."""
+    with contextlib.ExitStack() as stack:
+        for name in TOOL_IO:
+            stack.enter_context(patch.object(wledlab, name, getattr(lamp, name)))
+        stack.enter_context(patch.object(wledlab.subprocess, "run", lamp.run))
+        stack.enter_context(patch.object(wledlab.time, "sleep"))
+        yield
+
+
+class LampCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
+
+    def moon(self, files=None, **kwargs):
+        """The Moon with its looks and its GIF, showing its calm look (preset 2)."""
+        lamp = Wled16(PRESETS, files={"/squid-eyes.gif": gif("squid-eyes.gif")} | (files or {}), **kwargs)
+        lamp.write({"ps": 2})
+        lamp.loop()
+        return lamp
+
+
+class LookAfterRollout(LampCase):
+    def install(self, lamp, presets, files=()):
+        path = os.path.join(self.dir, "presets.json")
+        with open(path, "w") as f:
+            json.dump(presets, f)
+        args = SimpleNamespace(host="lamp", ledmap=None, palette=None, presets=path, effects=None, cfg=None, reboot=False,
+                               file=list(files), restore=True)
+        lamp.correct_pin = True  # install's own callers open the settings first (settings_access)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
+            wledlab._cmd_install(args)
+        return printed.getvalue()
+
+    def test_the_couch_ends_the_segments_the_last_preset_checked_left(self):
+        # tycpve job 18495603080: Home Assistant had put its one-segment squid look on the couch (16:19:09); the last
+        # preset checked was the boot layout with three segments (16:20:40), and the look put back on segment 0 left
+        # segments 1 and 2 lit until 16:52, "look restored: MISMATCH".
+        strip = {"start": 0, "stop": 300, "startY": 0, "stopY": 1}
+        boot = {"n": "Boot layout (off)", "on": False, "seg": [
+            segment(id=0, start=0, stop=98, startY=0, stopY=1, fx=159), segment(id=1, start=98, stop=218, startY=0, stopY=1),
+            segment(id=2, start=218, stop=300, startY=0, stopY=1)]}
+        old = {"0": {}, "6": {"n": "DJ Light", "on": True, "seg": [segment(id=0, fx=9, **strip)]}, "250": boot}
+        lamp = Wled16(old, pin="", ota_lock=False)
+        lamp.write({"ps": 250})
+        lamp.loop()
+        squid = segment(id=0, fx=53, sx=96, ix=0, col=ZEROS, n="squid-arms-300x1.gif", **strip)
+        lamp.write({"on": True, "bri": 45, "tt": 0, "seg": [squid] + [{"id": n, "stop": 0} for n in (1, 2, 3)]})
+        look = lamp.state()
+        self.assertEqual([seg["id"] for seg in look["seg"]], [0])
+        self.install(lamp, old | {"6": {"n": "DJ Light", "on": True, "seg": [segment(id=0, fx=9, sx=102, **strip)]}})
+        self.assertEqual(lamp.state(), look)
+
+    def test_the_curtains_cycle_is_not_ended_by_the_preset_check(self):
+        # tycpve job 18496052080: the curtain ran Home Assistant's scene cycle, a playlist sent whole (playlist 0 since
+        # before 15:00); the first recall ended it (16:18:58.7, playlist -1), the look put back could not start it
+        # again, "look restored: MISMATCH", and the curtain stood still until the cycle was started anew at 16:24:22.
+        def gif_look(name, sx):
+            return segment(id=0, start=0, stop=68, startY=0, stopY=42, fx=53, sx=sx, ix=0, col=ZEROS, n=name)
+        old = {"0": {}, "1": {"n": "Squid Breathing", "on": True, "seg": [gif_look("squid-breathing.gif", 128)]},
+               "5": {"n": "Squid Water", "on": True, "seg": [gif_look("squid-skin-water.gif", 128)]}}
+        lamp = Wled16(old, pin="", ota_lock=False)
+        lamp.write({"on": True, "nl": {"on": False}, "playlist": {"ps": [5, 1], "dur": 2400, "transition": 0, "repeat": 0}})
+        lamp.loop()
+        self.assertEqual((lamp.state()["pl"], lamp.state()["ps"]), (0, 5))  # at Squid Water, as at 16:16:13
+        new = {k: {"n": v["n"], "on": True, "seg": [dict(v["seg"][0], sx=96)]} if v else v for k, v in old.items()}
+        printed = self.install(lamp, new)
+        self.assertEqual((lamp.state()["pl"], json.loads(lamp.files["/presets.json"])), (0, new))
+        self.assertNotIn("ps", json.dumps([r[2] for r in lamp.requests if r[0] == "POST"]))
+        self.assertIn("presets: not recalled: the lamp plays a playlist sent to it whole", printed)
+
+    def test_a_changed_gif_the_cycle_shows_still_fails(self):
+        # Ending the playback of a GIF that is replaced ends a playlist sent whole too; nothing can start it again.
+        old = {"0": {}, "1": {"n": "Eyes", "on": True, "seg": [dict(WAVES, n="squid-eyes.gif")]}}
+        lamp = Wled16(old, pin="", ota_lock=False, files={"/squid-eyes.gif": gif("squid-ink.gif")})
+        lamp.write({"on": True, "playlist": {"ps": [1], "dur": 2400, "repeat": 0}})
+        lamp.loop()
+        path = os.path.join(self.dir, "squid-eyes.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-eyes.gif"))
+        with self.assertRaisesRegex(wledlab.LookFailure, "the look from before the upload did not come back"):
+            self.install(lamp, old, files=[path])
+
+    def test_the_right_glorb_gets_its_preset_marker_back_after_home_assistant_put_its_look_back(self):
+        # tycpve job 18496790759: the GLORB showed the squid arms under preset 7 (TycStation) since 16:52:22, as Home
+        # Assistant's squid look changed only the GIF's name, which WLED does not count as a change. The flash
+        # restarted it (17:00:32); its reboot rule wrote {"on": false, "bri": 45} and the same squid look
+        # (17:00:43.5-44.6); the tool's look about 8 s later changed nothing, WLED took no "pd" from it, the lamp
+        # reported preset -1, and the check read "state: DIFFERS".
+        tycstation = segment(id=0, start=0, stop=20, startY=0, stopY=6, fx=53, sx=96, ix=0, col=ZEROS,
+                             n="tycstation-20x6.gif")
+        arms = dict(tycstation, n="squid-arms-rechts-20x6.gif")
+        lamp = Wled16({"0": {}, "7": {"n": "TycStation", "on": True, "seg": [tycstation]}}, release="ESP32-S3_8MB_qspi",
+                      pin="", ota_lock=False)
+        lamp.write({"on": True, "bri": 45})
+        lamp.write({"ps": 7})
+        lamp.loop()
+        squid = {"on": True, "tt": 0, "seg": [arms] + [{"id": n, "stop": 0} for n in (1, 2, 3)]}
+        lamp.write(squid)
+        before = lamp.state()
+        self.assertEqual((before["ps"], before["seg"][0]["n"]), (7, "squid-arms-rechts-20x6.gif"))
+        lamp.boot_writers = [lambda lamp: (lamp.write({"on": False, "bri": 45}), lamp.write(squid))]
+        firmware = os.path.join(self.dir, "glorb.bin")
+        with open(firmware, "wb") as f:
+            f.write(image("ESP32-S3_8MB_qspi") + b"vid=2611301")
+        args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
+            wledlab._cmd_flash(args, None)
+        self.assertIn("  state: restored\n", printed.getvalue())
+        self.assertEqual(lamp.state(), before)
+
+    def test_a_look_another_writer_sets_after_the_lamp_took_it_back_passes(self):
+        lamp = self.moon()
+        theme = []
+
+        def home_assistant(lamp, body):
+            if not theme and any("n" in seg for seg in body.get("seg", [])):  # the tool's look write names its segments
+                theme.append(body)
+                lamp.write({"tt": 0, "seg": [{"id": 0, "fx": 1, "sx": 200}]})
+        lamp.writers.append(home_assistant)
+        printed = self.install(lamp, SLOWER)
+        self.assertIn("look restored: OK; something else changed it afterwards", printed)
+        self.assertEqual((lamp.state()["seg"][0]["fx"], len(theme)), (1, 1))
+
+    def test_a_look_the_lamp_did_not_take_fails_without_another_writer(self):
+        lamp = self.moon()
+        lamp.write({"tt": 0, "seg": [dict(WAVES, n="tycstation.gif")]})
+        lamp.untaken = {"n"}  # a build that keeps each segment's GIF
+        with self.assertRaisesRegex(wledlab.LookFailure, "the look from before the install did not come back"):
+            self.install(lamp, SLOWER)
+        self.assertEqual(lamp.writers, [])
+
+    def test_a_file_that_does_not_fit_beside_its_old_copy_lands_by_install(self):
+        lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin.gif")})
+        lamp.fs_total = lamp.used() + 26 * BLOCK
+        path = os.path.join(self.dir, "squid-skin-water.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-skin-water.gif"))
+        self.install(lamp, PRESETS, files=[path])
+        self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin-water.gif"))
+
+    def test_a_file_that_does_not_land_puts_the_old_copy_back(self):
+        lamp = self.moon(files={"/squid-skin-water.gif": gif("squid-skin.gif")})
+        lamp.fs_total = lamp.used() + 26 * BLOCK
+        path = os.path.join(self.dir, "squid-skin-water.gif")
+        with open(path, "wb") as f:
+            f.write(b"G" * lamp.fs_total)
+        with self.assertRaisesRegex(SystemExit, "does not read back the uploaded bytes"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual(lamp.files["/squid-skin-water.gif"], gif("squid-skin.gif"))
+
+
+if __name__ == "__main__":
+    unittest.main()
