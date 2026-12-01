@@ -622,6 +622,7 @@ PORT_EFFECTS = (
     (193, "Hiphotic@Speed,Hue variation,X scale,Y scale,Pace;!;!;2g"),
     (195, "Tartan@X scale,Y scale,Sharpness,Speed;!;!;2g"),
     (187, "Static@;!;;g"),
+    (188, "Colorloop@Speed,Intensity,,,,Sound Reactive;!;!;g"),
 )
 
 

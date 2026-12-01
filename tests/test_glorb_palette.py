@@ -87,9 +87,9 @@ int main() {
 
 
 class Routing(unittest.TestCase):
-    def test_all_six_effects_use_the_legacy_helper(self):
+    def test_every_palette_effect_uses_the_legacy_helper(self):
         source = SOURCE.read_text()
-        for name in ("hiphotic", "blackhole", "frizzles", "colorwaves", "running", "tartan"):
+        for name in ("hiphotic", "blackhole", "frizzles", "colorwaves", "running", "tartan", "colorloop"):
             with self.subTest(effect=name):
                 body = function(source, "glorb_mode_" + name)
                 self.assertRegex(body, r"glorb_(?:palette_color|color_from_palette)\(")

@@ -90,9 +90,13 @@ static uint32_t glorb_palette_color(uint8_t index, uint8_t brightness, TBlendTyp
 
 // The original Segment wrapper (0x42018ed4) uses scale8(index,240) before
 // linear lookup: its nonwrap factor is241, unlike ColorFromPalette's240.
+// Palette 0 dims the segment colour with FastLED's scale8_video (0x4214ff60); WLED 16's color_fade rounds otherwise.
 static uint32_t glorb_color_from_palette(uint16_t index, bool mapping, bool wrap, uint8_t mcol, uint8_t brightness = 255) {
   if ((SEGMENT.palette == 0 && mcol < 3) || !SEGMENT.hasRGB()) {
-    return SEGMENT.color_from_palette(index, mapping, wrap, mcol, brightness);
+    const uint32_t c = SEGCOLOR(mcol < 3 ? mcol : 0);
+    if (brightness == 255) return c;
+    const auto video = [brightness](uint8_t v) { return uint8_t(((v * brightness) >> 8) + (v && brightness ? 1 : 0)); };
+    return RGBW32(video(R(c)), video(G(c)), video(B(c)), video(W(c)));
   }
   if (mapping && SEGLEN > 1) index = (uint32_t(index) * 255) / (SEGLEN - 1);
   uint8_t slot = index;
@@ -422,6 +426,50 @@ static void glorb_mode_tartan(void) {
 }
 static const char _data_FX_MODE_GLORB_TARTAN[] PROGMEM = "Tartan@X scale,Y scale,Sharpness,Speed;!;!;2g";
 
+// The float effects below must round as the factory build did: its compiler fused a*b+c into MADD.S (one rounding),
+// which fmaf() states here; every other product rounds on its own, on the ESP32 as on a host.
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+
+// UTRUNC.S, the factory's float-to-unsigned conversion: truncation, a negative value converts as a signed integer.
+// The host branch is QEMU's model of it (target/xtensa ftoui_s, tests/tcg/xtensa/test_fp0_conv.S).
+static inline uint32_t glorb_utrunc(float f) {
+#ifdef __XTENSA__
+  return (uint32_t)f;
+#else
+  if (!(f < 4294967296.0f)) return UINT32_MAX;
+  if (!(f > -2147483648.0f)) return 0x80000000u;
+  return f >= 0.0f ? (uint32_t)f : (uint32_t)(int32_t)f;
+#endif
+}
+
+// ---- Colorloop (fork fx 188) — exact lift, 0x4203df90 ------------------
+// One palette colour for the whole segment, triangle(step) >> 8, each pixel eased 32/256 toward it. sx=Speed (step
+// (sx>>1)+10 per frame), ix=Intensity (below 128 the colour goes 32-(ix>>2) of 256 toward white), check1=Sound
+// Reactive: above volumeSmth 64, ix*vol/128 adds up to 128 steps and darkens by up to 192. Stock Colorloop
+// (mode_rainbow) shares only the name.
+static void glorb_mode_colorloop(void) {
+  uint16_t counter = (SEGMENT.speed >> 1) + 10;
+  uint8_t pbri = 255;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    const float vol = *(float*)um_data->u_data[0];  // volumeSmth
+    if (vol > 64.0f) {
+      const float level = (float)SEGMENT.intensity * vol * 0.0078125f;
+      counter += level < 0.0f ? 0 : level > 128.0f ? 128 : glorb_utrunc(level);
+      pbri = 255 - (level < 0.0f ? 0 : level > 192.0f ? 192 : glorb_utrunc(level));
+    }
+  }
+  counter += SEGENV.step;
+  uint32_t color = glorb_color_from_palette(glorb_triwave16(counter) >> 8, false, PALETTE_SOLID_WRAP, 0, pbri);
+  if (SEGMENT.intensity < 128 && !SEGMENT.check1) color = glorb_color_blend(color, 0xFFFFFF, 32 - (SEGMENT.intensity >> 2));
+  for (int i = 0; i < (int)SEGLEN; i++) SEGMENT.setPixelColor(i, glorb_color_blend(SEGMENT.getPixelColor(i), color, 32));
+  SEGENV.step = counter;
+}
+static const char _data_FX_MODE_GLORB_COLORLOOP[] PROGMEM = "Colorloop@Speed,Intensity,,,,Sound Reactive;!;!;g";
+
+#pragma GCC pop_options
+
 #ifdef GLORB_ICACHE_32KB
 // With the SDK's 16 KB instruction cache the main loop runs about five times slower than with 32 KB
 // (fleet_glorb on an ESP32-S3, 2026-11-21: 629-663 loops/s against 3,010-3,055). icache_32kb.py links RAM
@@ -467,6 +515,7 @@ class GlorbFxUsermod : public Usermod {
     strip.addEffect(255, &glorb_mode_hiphotic, _data_FX_MODE_GLORB_HIPHOTIC);
     strip.addEffect(255, &glorb_mode_tartan, _data_FX_MODE_GLORB_TARTAN);
     strip.addEffect(255, &glorb_mode_static, _data_FX_MODE_GLORB_STATIC);
+    strip.addEffect(255, &glorb_mode_colorloop, _data_FX_MODE_GLORB_COLORLOOP);
   }
   void loop() override {
     ++loops;
