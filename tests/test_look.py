@@ -390,13 +390,50 @@ class FileReplacement(LampCase):
         self.assertEqual((lamp.files["/squid-skin.gif"], self.deletes(lamp)), (gif("squid-skin.gif"), []))
         self.assertEqual(len([r for r in lamp.requests if r[:2] == ("UPLOAD", "/squid-skin.gif")]), 3)
 
+    def short_reads(self, lamp, name, from_read, count):
+        """The lamp's reads of `name` come short (5000 bytes, as curl -s prints what arrived) from read `from_read` on,
+        `count` times."""
+        real, reads = lamp.readback, [0]
+
+        def readback(host, target, timeout=10):
+            raw = real(host, target, timeout)
+            if target != name:
+                return raw
+            reads[0] += 1
+            return raw[:5000] if from_read <= reads[0] < from_read + count else raw
+        lamp.readback = readback
+
+    def failing_replacement(self):
+        """216 KB on the lamp, 74 KB new, 123 KB free: written over, and no upload of it gets an answer."""
+        lamp = self.moon(files={"/squid-skin.gif": gif("squid-skin.gif")})
+        lamp.fs_total = lamp.used() + 30 * BLOCK
+        path = os.path.join(self.dir, "squid-skin.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+        self.cut(lamp, "/squid-skin.gif")
+        return lamp, path
+
+    def test_a_short_read_before_the_put_back_is_read_again_and_the_whole_copy_kept(self):
+        lamp, path = self.failing_replacement()
+        self.short_reads(lamp, "/squid-skin.gif", 5, 1)  # 1: is it there, 2-4: after each try, 5: before the put-back
+        with self.assertRaisesRegex(SystemExit, "its previous copy is back"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/squid-skin.gif"], self.deletes(lamp)), (gif("squid-skin.gif"), []))
+
+    def test_a_copy_listed_at_the_old_length_that_never_reads_whole_is_left_alone(self):
+        lamp, path = self.failing_replacement()
+        self.short_reads(lamp, "/squid-skin.gif", 5, 99)
+        with self.assertRaisesRegex(SystemExit, "listed at its old length but never read back whole; left as it is"):
+            self.install(lamp, PRESETS, files=[path])
+        self.assertEqual((lamp.files["/squid-skin.gif"], self.deletes(lamp)), (gif("squid-skin.gif"), []))
+
     def test_a_copy_that_does_not_fit_even_without_the_old_one_is_refused_before_anything(self):
         lamp = self.moon(files={"/plain.bin": b"o" * 4096})
         lamp.fs_total = lamp.used() + 10 * BLOCK
         path = os.path.join(self.dir, "plain.bin")
         with open(path, "wb") as f:
             f.write(b"n" * (20 * BLOCK))
-        with self.assertRaisesRegex(SystemExit, "^REFUSED: /plain.bin needs 21 blocks"):
+        with self.assertRaisesRegex(SystemExit, "^/plain.bin does not fit: it needs 21 blocks"):
             self.install(lamp, PRESETS, files=[path])
         self.assertEqual((lamp.files["/plain.bin"], self.deletes(lamp)), (b"o" * 4096, []))
         self.assertNotIn("/plain.bin", [r[1] for r in lamp.requests if r[0] == "UPLOAD"])

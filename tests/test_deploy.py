@@ -392,7 +392,7 @@ class Deploy(Rollout):
         broken = write_bundle(os.path.join(self.dir, "broken"), B, files=huge)
         line = self.deploy(lamp, broken)
         # The second file is refused before anything of it is deleted or written, after the first one went up.
-        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "refusal", ["squid-eyes.gif"]))
+        self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", ["squid-eyes.gif"]))
         self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "deploying"))
         self.assert_locked(lamp)
         self.assertEqual(self.deploy(lamp, broken)["result"], "latched")
@@ -596,6 +596,16 @@ class Deploy(Rollout):
         self.assertEqual((line["result"], line["stage"], line["written"]), ("failed", "install", []))
         self.assertIn("cfg overrides did not land", line["reason"])
         self.assert_locked(lamp)
+
+    def test_a_file_that_cannot_fit_fails_the_install_also_after_a_flash(self):
+        # Not a refusal before the first write and not the image's fault: the lamps that share the image go on.
+        for vid, flashed in ((OLD, False), (NEW, True)):
+            with self.subTest(flashed=flashed):
+                lamp = self.moon()
+                bundle = write_bundle(os.path.join(self.dir, f"big-{vid}"), B, vid=vid, files=(("huge.gif", b"G" * (lamp.fs_total + 1)),))
+                line = self.deploy(lamp, bundle)
+                self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "install", flashed))
+                self.assertIn("huge.gif does not fit", line["reason"])
 
     def test_a_lamp_with_a_pin_gets_its_wifi_lock_too(self):
         lamp = self.moon()

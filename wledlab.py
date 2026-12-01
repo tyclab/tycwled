@@ -1234,6 +1234,22 @@ def file_sizes(host):
     return {"/" + entry["name"].lstrip("/"): entry["size"] for entry in get(host, "/edit?func=list")}
 
 
+def still_whole(host, name, previous, attempts=3):
+    """Whether the lamp still holds `previous` as `name`: True when listed at its length and read back whole, False
+    when listed otherwise or read whole as other bytes, None when listed at its length but every read came short (curl
+    -s prints what arrived): then nothing is sure, and the copy is left as it is."""
+    if file_sizes(host).get(name) != len(previous):
+        return False
+    for attempt in range(attempts):
+        raw = readback(host, name, timeout=60)
+        if raw == previous:
+            return True
+        if len(raw) == len(previous):
+            return False
+        time.sleep(5)
+    return None
+
+
 class FileFailure(SystemExit):
     """A file that did not land. `whole` says whether the lamp holds a whole copy (the old one) under its name."""
 
@@ -1264,8 +1280,8 @@ def replace_file(host, name, raw, previous):
     # Refused where it cannot fit even with the old copy gone: before the delete, not after three tries and a put-back.
     room = free_bytes(host, most=True) + (littlefs_blocks(sizes[name]) * LFS_BLOCK if name in sizes else 0)
     if littlefs_blocks(len(raw)) * LFS_BLOCK > room:
-        raise FileFailure(name, f"REFUSED: {name} needs {littlefs_blocks(len(raw))} blocks; the lamp has room for "
-                                f"{max(room, 0) // LFS_BLOCK} even without its old copy, and nothing of it was deleted or "
+        raise FileFailure(name, f"{name} does not fit: it needs {littlefs_blocks(len(raw))} blocks, the lamp has room for "
+                                f"{max(room, 0) // LFS_BLOCK} even without its old copy; nothing of it was deleted or "
                                 "written", True)
     if not make_room(host, name, len(raw), sizes):
         raise FileFailure(name, f"{name}: the lamp did not delete its old copy; nothing of the new one was written", True)
@@ -1276,8 +1292,11 @@ def replace_file(host, name, raw, previous):
         delete_file(host, name)  # no cut-off copy stays under a name a preset may show
         raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; it holds no copy of it", False)
     # A copy that is still whole (no upload got through) is left as it is: putting it back would delete it first.
-    back = readback(host, name, timeout=60) == previous or (
-        make_room(host, name, len(previous), file_sizes(host)) and put_file(host, name, previous))
+    whole = still_whole(host, name, previous)
+    if whole is None:
+        raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; its copy is listed at its old "
+                                "length but never read back whole; left as it is", True)
+    back = whole or (make_room(host, name, len(previous), file_sizes(host)) and put_file(host, name, previous))
     print(f"previous {name} put back:", "OK" if back else "FAILED")
     raise FileFailure(name, f"{name}: the lamp does not read back the uploaded bytes; " + (
         "its previous copy is back" if back else "its previous copy could not be put back"), back)
