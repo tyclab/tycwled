@@ -285,8 +285,9 @@ tagged commit.
 
 A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
-whose short sha is not the tagged commit, whose commit is not on main, or whose stamp is not above the stamp of every
-family tag on that commit and its ancestors. It builds only the images whose source differs from the previous bundle's
+whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
+family tag, or when a family tag sits on a commit that is neither the tagged one nor its ancestor: a release tags the
+top of the family's history, and a rollback is a hold where the lamps' pins live. It builds only the images whose source differs from the previous bundle's
 (the newest earlier release with a `bundle.json`). An image's source is the hash of the tracked files its inputs name
 (build script, overrides, patches, usermods and the checks its build runs; not the release workflow), its table entry
 and the WLED version. A built image carries the stamp as its `vid` and is a release asset with its `.elf`; the others

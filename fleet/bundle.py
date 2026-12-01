@@ -126,8 +126,8 @@ def source(table, name, blobs, strict=True):
 
 
 def check_tag(repo, family, tag, commit, main):
-    """The stamp of a tag `<family>-<YYMMDDN>-<short sha>` on `commit`, which is on main and above every stamp of the
-    family's tags on its ancestors (C1)."""
+    """The stamp of a tag `<family>-<YYMMDDN>-<short sha>` on `commit`, which is on main, above every stamp of the
+    family's tags and the commit or a descendant of every one of them."""
     m = TAG.fullmatch(tag)
     if not m or m["family"] != family:
         raise BundleError(f"tag {tag!r} is not {family}-<YYMMDDN>-<7 hex of the tagged commit>")
@@ -146,12 +146,14 @@ def check_tag(repo, family, tag, commit, main):
     stamp = int(m["stamp"])
     for other in git(repo, "tag", "--list", f"{family}-*").decode().split():
         o = TAG.fullmatch(other)
-        if other == tag or not o or o["family"] != family or int(o["stamp"]) < stamp:
+        if other == tag or not o or o["family"] != family:
             continue
+        if int(o["stamp"]) >= stamp:
+            raise BundleError(f"{other} has stamp {o['stamp']}: {tag}'s stamp must be above every {family} tag's")
         at = resolve(repo, other)
-        if is_ancestor(repo, at, commit):
-            raise BundleError(f"{other} tags {at[:7]}, an ancestor of {commit[:7]}: {tag}'s stamp must be above "
-                              f"{o['stamp']}")
+        if not is_ancestor(repo, at, commit):
+            raise BundleError(f"{other} tags {at[:7]}, which is not {commit[:7]} or an ancestor of it: a release "
+                              "tags the top of the family's history (a rollback is a hold in tyclamps)")
     return stamp
 
 

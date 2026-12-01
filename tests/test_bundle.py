@@ -431,7 +431,7 @@ class TagRule(unittest.TestCase):
         side = repo.commit({"CHANGELOG.md": "side\n"}, on_main=False)
         self.refused(repo, f"fleet-2612010-{side[:7]}", side, ["main"])
 
-    def test_a_stamp_not_above_every_tag_of_an_ancestor_is_refused(self):
+    def test_a_stamp_not_above_every_tag_of_the_family_is_refused(self):
         repo = Repo(self)
         first = repo.commit()
         older = repo.tag("2612011", first)
@@ -442,9 +442,22 @@ class TagRule(unittest.TestCase):
         self.refused(repo, f"fleet-2612010-{second[:7]}", second, [older])
         self.refused(repo, f"fleet-2612010-{first[:7]}", first, [older])
         self.assertEqual(repo.needs_build("--tag", f"fleet-2612012-{second[:7]}", "--commit", second)[0], 0)
-        # A tag of a later commit says nothing about this one.
-        repo.tag("2612020", second)
         self.assertEqual(repo.needs_build("--tag", f"fleet-2612012-{first[:7]}", "--commit", first)[0], 0)
+
+    def test_a_tag_below_the_newest_tagged_commit_is_refused(self):
+        # A rollback is a pin hold in tyclamps; a tag on an older commit would roll every lamp back by itself.
+        repo = Repo(self)
+        first = repo.commit()
+        second = repo.commit({"CHANGELOG.md": "x\n"})
+        newer = repo.tag("2612010", second)
+        self.refused(repo, f"fleet-2612012-{first[:7]}", first, [newer])
+        side = repo.commit({"CHANGELOG.md": "side\n"}, on_main=False)
+        repo.git("reset", "-q", "--hard", second)
+        third = repo.commit({"CHANGELOG.md": "y\n"})
+        off_line = repo.tag("2612011", side)
+        self.refused(repo, f"fleet-2612012-{third[:7]}", third, [off_line])
+        repo.git("tag", "-d", off_line)
+        self.assertEqual(repo.needs_build("--tag", f"fleet-2612012-{third[:7]}", "--commit", third)[0], 0)
 
     def test_the_previous_release_is_the_newest_earlier_one_of_the_family(self):
         tags = "fleet-2612010-aaaaaaa\nfleet-2612011-bbbbbbb\nfleet-20261130-50fb217\nexoy-2612019-ccccccc\n" \
