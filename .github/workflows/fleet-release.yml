@@ -1,8 +1,9 @@
 ---
 name: Fleet release
 
-# A tag fleet-YYYYMMDD-<short sha> on a commit of main publishes that commit's fleet images as its release.
-# Pull requests and main pushes that change the build build it without publishing; main's runs fill the cache tags read.
+# A tag fleet-<YYMMDDN>-<short sha> on a commit of main publishes the fleet family's bundle as its release: the images
+# whose sources changed since the previous bundle are built with vid YYMMDDN, the others carried (fleet/README.md, Release).
+# Pull requests and main pushes that change the build build every image without publishing; main's runs fill the cache.
 on:
   push:
     branches: [main]
@@ -42,38 +43,58 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  TABLE: fleet/bundle-fleet.json
+  SEED: fleet/bundle-seed.json
+
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        env: [fleet_esp32, fleet_gledopto, fleet_glorb]
     outputs:
-      wled: ${{ steps.wled.outputs.tag }} (${{ steps.wled.outputs.commit }})
-      vid: ${{ steps.build.outputs.vid }}
+      images: ${{ steps.plan.outputs.images }}
+      vid: ${{ steps.plan.outputs.vid }}
+      previous: ${{ steps.plan.outputs.previous }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
-      - name: Check the tag and stamp the build with its date
-        if: github.ref_type == 'tag'
+      - name: Check the tag and list the images whose sources changed since the previous bundle
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [[ $GITHUB_REF_NAME =~ ^fleet-([0-9]{8})-([0-9a-f]{7,40})$ ]] || { echo "::error::tag must be fleet-YYYYMMDD-<short sha>"; exit 1; }
-          day=${BASH_REMATCH[1]} short=${BASH_REMATCH[2]} commit=$(git rev-parse HEAD)
-          [[ $commit == "$short"* ]] || { echo "::error::$GITHUB_REF_NAME names $short but tags $commit"; exit 1; }
-          git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$commit is not on main"; exit 1; }
-          [[ $(date -u -d "$day" +%Y%m%d) == "$day" ]] || { echo "::error::$day is not a date"; exit 1; }
-          # The stamp's last digit counts the day's earlier releases, so two releases never share a stamp:
-          # wled:flash proves the image by the stamp the lamp reports.
-          earlier=0
-          for other in $(git tag -l "fleet-$day-*"); do
-            at=$(git rev-parse "$other^{commit}")
-            if [[ $at != "$commit" ]] && git merge-base --is-ancestor "$at" "$commit"; then earlier=$((earlier + 1)); fi
-          done
-          ((earlier <= 9)) || { echo "::error::ten releases already carry $day"; exit 1; }
-          echo "WLED_VID=$(date -u -d "$day" +%y%m%d)$earlier" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [[ $GITHUB_REF_TYPE != tag ]]; then
+            echo "images=$(python3 fleet/bundle.py needs-build --table "$TABLE")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          family=$(jq -r .family "$TABLE")
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "bundle.json")) | .tag_name' |
+            python3 fleet/bundle.py previous --family "$family" --tag "$GITHUB_REF_NAME")
+          if [[ -n $previous ]]; then
+            gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern bundle.json --dir previous
+            from=(--previous previous)
+          else
+            from=(--seed "$SEED")
+          fi
+          images=$(python3 fleet/bundle.py needs-build --table "$TABLE" --tag "$GITHUB_REF_NAME" \
+            --commit "$(git rev-parse HEAD)" "${from[@]}")
+          echo "${previous:-the seed} is the previous bundle; built: $images"
+          { echo "images=$images"; echo "previous=$previous"; echo "vid=$(cut -d- -f2 <<< "$GITHUB_REF_NAME")"; } \
+            >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        env: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check out WLED
         id: wled
         run: |
@@ -94,13 +115,15 @@ jobs:
           key: pio-${{ matrix.env }}-${{ steps.wled.outputs.commit }}-${{ hashFiles('fleet/platformio_override.ini', 'glorb/usermod/glorb_fx/platformio_override.ini') }}
           restore-keys: pio-${{ matrix.env }}-${{ steps.wled.outputs.commit }}-
       - name: Build
-        id: build
         env:
           FLEET_ENV: ${{ matrix.env }}
+          # A release's images carry its stamp, which the lamps report as /json/info "vid"; other builds the day's.
+          WLED_VID: ${{ needs.plan.outputs.vid }}
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
-          echo "vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)" >> "$GITHUB_OUTPUT"
+          vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
+          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
       - name: Check GLORB microphone filter, envelope, engine and memory layout
         if: matrix.env == 'fleet_glorb'
@@ -125,34 +148,75 @@ jobs:
           python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [plan, build]
+    # A release that builds nothing (only lamp content changed) skips the build job and still publishes.
+    if: github.ref_type == 'tag' && !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.result == 'success'
         with:
           path: out
           merge-multiple: true
-      - name: Publish the images, their ELFs and SHA256SUMS as the tag's release
-        working-directory: out
+      - name: Fetch the previous bundle, or the images the seed adopts
         env:
           GH_TOKEN: ${{ github.token }}
-          WLED: ${{ needs.build.outputs.wled }}
-          VID: ${{ needs.build.outputs.vid }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
-          files=(fleet_esp32.bin fleet_esp32.elf fleet_gledopto.bin fleet_gledopto.elf fleet_glorb.bin fleet_glorb.elf)
-          sha256sum "${files[@]}" > SHA256SUMS
-          cat SHA256SUMS
-          notes="fleet/build.sh at $GITHUB_SHA on WLED $WLED, build stamp (vid) $VID.
+          set -euo pipefail
+          mkdir -p out
+          if [[ -n $PREVIOUS ]]; then
+            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
+            mkdir previous
+            tar -xzf download/bundle.tar.gz -C previous
+            python3 fleet/bundle.py verify --bundle previous
+          else
+            jq -r '.images[] | "\(.tag) \(.asset)"' "$SEED" | sort -u | while read -r tag asset; do
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "seed/$tag"
+            done
+          fi
+      - name: Assemble the bundle
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          set -euo pipefail
+          if [[ -n $PREVIOUS ]]; then from=(--previous previous); else from=(--seed "$SEED" --seed-assets seed); fi
+          python3 fleet/bundle.py build --table "$TABLE" --images out --tag "$GITHUB_REF_NAME" \
+            --commit "$(git rev-parse HEAD)" --out bundle "${from[@]}"
+          python3 fleet/bundle.py verify --bundle bundle
+      # A draft gets every asset, then is published: with release immutability on, nothing changes after that.
+      - name: Publish the bundle and the images built here with their ELFs as the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ needs.plan.outputs.images }}
+        run: |
+          set -euo pipefail
+          assets=(bundle/bundle.json bundle/bundle.tar.gz)
+          for env in $(jq -r '.[]' <<< "$IMAGES"); do assets+=("out/$env.bin" "out/$env.elf"); done
+          notes="The fleet family's bundle at $GITHUB_SHA on WLED $(jq -r .wled bundle/bundle.json): bundle.json names every
+          image, cfg, presets and file of each lamp with its sha256, bundle.tar.gz holds them (fleet/README.md, Release).
 
-          | Image | Release name | Lamps |
-          | --- | --- | --- |
-          | fleet_esp32.bin | ESP32 | couch, Moon |
-          | fleet_gledopto.bin | ESP32_Ethernet | curtain, Exoy |
-          | fleet_glorb.bin | ESP32-S3_8MB_qspi | both GLORBs |
+          | Image | Release name | vid | Built by |
+          | --- | --- | --- | --- |
+          $(jq -r '.images | to_entries[] | "| \(.key) | \(.value.release) | \(.value.vid) | \(.value.built_by) |"' bundle/bundle.json)
 
-          Each .elf decodes its image's crash lines. tycpve's wled:flash flashes these images (fleet/README.md, Flash)."
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes "$notes" "${files[@]}" SHA256SUMS
+          Each image built by this release is an asset with its .elf, which decodes its crash lines; a carried image's
+          .elf is an asset of the release that built it."
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ -z $draft ]]; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes "$notes"
+          elif [[ $draft == true ]]; then
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+          else
+            echo "::error::$GITHUB_REF_NAME is already published"
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
