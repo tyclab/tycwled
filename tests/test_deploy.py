@@ -112,7 +112,7 @@ class Deploy(Rollout):
         self.assertEqual((done[0][:2], done[0][2]), (("UPLOAD", "/tyclamps.json"), marker(B, "deploying")))
         self.assertEqual((done[-1][:2], done[-1][2]), (("UPLOAD", "/tyclamps.json"), marker(B, "done")))
         self.assertLess(lamp.requests.index(unlocks(lamp)[0]), lamp.requests.index(done[0]))
-        self.assertEqual(lamp.requests[-3:-2], [("SET", "/settings/lock", None)])
+        self.assertEqual(lamp.requests[-2:], [("SET", "/settings/lock", None), ("SET", "/settings/sec", None)])
 
     def test_snapshots_and_temporary_files_stay_in_the_workdir_and_a_default_one_goes(self):
         workdir = os.path.join(self.dir, "work")
@@ -250,6 +250,28 @@ class Deploy(Rollout):
         lamp.stuck_open = True
         line = self.deploy(lamp, self.b)
         self.assertEqual((line["result"], line["stage"]), ("failed", "marker"))
+
+    def test_the_ota_lock_reads_back_before_done_and_only_the_pin_session_ends_after_it(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        self.assertEqual(self.deploy(lamp, self.b)["result"], "deployed")
+        done = lamp.requests.index(("UPLOAD", "/tyclamps.json", marker(B, "done")))
+        form = max(n for n, r in enumerate(lamp.requests) if r[0] == "SET" and "OP" in (r[2] or {}))
+        self.assertLess(form, lamp.requests.index(("SET", "/update", None)))
+        self.assertLess(lamp.requests.index(("SET", "/update", None)), done)
+        # After it: the marker's read-back, the PIN session's end and its check.
+        self.assertEqual(lamp.requests[done + 1:], [("GET", "/tyclamps.json", None), ("SET", "/settings/lock", None),
+                                                    ("SET", "/settings/sec", None)])
+
+    def test_a_lamp_whose_ota_lock_does_not_come_back_stays_deploying(self):
+        for fault in ("update_open", "refuses_lock"):
+            with self.subTest(fault):
+                lamp = self.moon()
+                setattr(lamp, fault, True)
+                line = self.deploy(lamp, self.b)
+                self.assertEqual((line["result"], line["stage"]), ("failed", "flash" if fault == "refuses_lock" else "marker"))
+                self.assertEqual(lamp.files["/tyclamps.json"], marker(B, "deploying"))
+                setattr(lamp, fault, False)
+                self.assertEqual(self.deploy(lamp, self.b)["result"], "latched")
 
     def test_exits_inside_flash_and_install_end_in_the_json_line(self):
         lamp = self.moon()

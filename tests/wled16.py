@@ -39,7 +39,9 @@ class Wled16:
     every /json/state write of the tool's has been answered. `boot_writers` run once on the first request after a
     restart. Faults: `untaken` (segment fields a request's write does not set, while a recalled preset does; "power" for
     the lamp's on/off), `down`, `stays_down` (no return from a restart),
-    `stuck_open` (the settings lock does not lock), `first_boot_cfg` (cfg values a new image writes on its first boot)."""
+    `stuck_open` (the settings lock does not lock), `refuses_lock` (the security form does not set the OTA lock),
+    `update_open` (the OTA page answers whatever the lock reads), `first_boot_cfg` (cfg values a new image writes on
+    its first boot)."""
 
     def __init__(self, presets, vid=2611300, release="ESP32", mac="00005e005301", pin=PIN, ota_lock=True,
                  fs_total=240 * BLOCK, files=None, effects=None):
@@ -57,7 +59,7 @@ class Wled16:
         self.segs = [segment()]
         self.preset, self.playlist, self.entries, self.entry, self.queued = 0, -1, [], -1, 0
         self.live_stream, self.down, self.stays_down, self.stuck_open = False, False, False, False
-        self.untaken, self.first_boot_cfg = set(), {}
+        self.untaken, self.first_boot_cfg, self.refuses_lock, self.update_open = set(), {}, False, False
         self.requests, self.writers, self.boot_writers, self.pending_boot = [], [], [], False
 
     # ------------------------------------------------------------------ what the tool calls
@@ -115,7 +117,7 @@ class Wled16:
             self.correct_pin = not self.pin or self.stuck_open
             return 200
         if path == "/update":  # wled_server.cpp: 401 while OTA is locked, else the PIN decides
-            return 401 if self.ota_lock or (self.pin and not self.correct_pin) else 200
+            return 401 if not self.update_open and (self.ota_lock or (self.pin and not self.correct_pin)) else 200
         if path.startswith("/edit?"):  # wled_server.cpp createEditHandler, func=delete
             if self.pin and not self.correct_pin:
                 return 401
@@ -136,7 +138,7 @@ class Wled16:
             allowed |= self.ota_lock and fields["OP"] == self.ota_password
             if not self.ota_lock and fields["OP"]:
                 self.ota_password = fields["OP"]
-        if allowed:
+        if allowed and not ("NO" in fields and self.refuses_lock):
             self.ota_lock = "NO" in fields
             self.cfg["ota"] |= {key: field in fields for key, field in wledlab.OTA_SWITCHES.items()}
         return 200

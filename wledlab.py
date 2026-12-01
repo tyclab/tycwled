@@ -2046,7 +2046,6 @@ def lock_lamp(host, access, credentials, pin_missing):
     """Sets what is open of the settings PIN and the OTA and Wi-Fi locks, as secure does; a locked lamp gets no write."""
     ota = get(host, "/json/cfg").get("ota", {})
     if pin_missing or not ota.get("lock") or not ota.get("lock-wifi"):
-        access.restore = None
         access.write_security(ota | {"lock": True, "lock-wifi": True}, pin=credentials["pin"] if pin_missing else None)
         print("locks: settings PIN, OTA and Wi-Fi locked")
 
@@ -2138,8 +2137,12 @@ def _deploy(a, workdir, report, stage):
                 error, failed_stage = failure, stage[0]
             try:
                 stage[0] = "marker"
+                access.restore_ota()  # what a flash opened is closed and read back before anything is marked done
                 lock_lamp(a.host, access, credentials, pin_missing)
                 if error is None:
+                    # The firmware's own check of the lock (wled_server.cpp: /update answers 401 while OTA is locked).
+                    if settings_request(a.host, "/update") != 401 or not get(a.host, "/json/cfg").get("ota", {}).get("lock"):
+                        raise DeployEnd("failed", "the OTA lock does not read back after the rollout", "marker")
                     write_marker(a.host, lamp, "done", workdir)
             except Exception as failure:
                 if error is None:
@@ -2154,8 +2157,9 @@ def _deploy(a, workdir, report, stage):
     if error is not None:
         stage[0] = failed_stage
         raise error
-    if settings_request(a.host, "/settings/sec") != 401 or settings_request(a.host, "/update") != 401:
-        raise DeployEnd("failed", "settings or OTA answer without the PIN after the rollout", "marker")
+    # Only the PIN session ends after the done marker; WLED ends a forgotten one itself after 15 minutes (PIN_TIMEOUT).
+    if settings_request(a.host, "/settings/sec") != 401:
+        raise DeployEnd("failed", "the settings answer without the PIN after the rollout", "marker")
     report["reason"] = None
     return "deployed"
 
