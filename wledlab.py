@@ -1293,43 +1293,134 @@ def look_restored(before, after):
     return same
 
 
-def boot_look(boot, stopped=False):
-    """Whether a state is what a restart leaves, from cfg "def" `boot` (wled.cpp beginStrip, presets.cpp): its power and
-    brightness and only default segments, or with a boot preset that preset or its playlist; after the flash stopped a
-    boot playlist on a dark lamp (`stopped`), that lamp dark without a playlist. A lamp another writer switched off
-    during the upload reads the same as a restart into a dark boot state and cannot be told from it: its look is
-    written back."""
-    ps = boot.get("ps", 0)
+class Change:
+    """What the tool's own change of the lamp (a restart, the end of a file's playback) left, field by field: `whole`
+    says whether a state is still all of it and nothing else, `undo` gives the request that puts back, from the state
+    before, each field the change left that the lamp still shows as it left it (fields another writer has set since
+    stay as that writer set them), and `told` says how a state differs from it."""
 
-    def shows(state):
+    def __init__(self, whole, undo, told):
+        self.whole, self.undo, self.told = whole, undo, told
+
+
+def presets_of(raw):
+    """A presets.json read from the lamp, or None when it does not read as one."""
+    try:
+        presets = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return presets if isinstance(presets, dict) else None
+
+
+def boot_change(before, boot, presets=None, stopped=False):
+    """What a restart leaves, from cfg "def" `boot` (wled.cpp beginStrip, presets.cpp): its power and brightness and
+    default segments, or with a boot preset that preset (its power, brightness and segments) or its playlist. A boot
+    preset `presets` lacks is not applied (presets.cpp: ERR_FS_PLOAD), so that lamp boots plain. After the flash
+    stopped a boot playlist on a dark lamp (`stopped`), it is that lamp dark without a playlist. A lamp another writer
+    switched off during the upload reads the same as a restart into a dark boot state and cannot be told from it: its
+    look is written back."""
+    ps = boot.get("ps", 0)
+    preset = (presets or {}).get(str(ps)) if ps else None
+    if ps and presets is not None and not isinstance(preset, dict):
+        ps = 0
+    plain = not ps
+    known = plain or (isinstance(preset, dict) and "playlist" not in preset)
+    on = boot.get("on") if plain or not known else preset.get("on", boot.get("on"))
+    bri = boot.get("bri") if plain or not known else preset.get("bri", boot.get("bri"))
+    if known and not plain:
+        segs = {seg.get("id", n): (seg.get("fx", 0), seg.get("n", "")) for n, seg in enumerate(preset.get("seg", []))
+                if seg.get("stop") != 0}
+
+    def booted_segments(state):
+        if plain:
+            return all(seg.get("fx", 0) == 0 and not seg.get("n") for seg in state.get("seg", []))
+        return known and {seg.get("id"): (seg.get("fx"), seg.get("n", "")) for seg in state.get("seg", [])} == segs
+
+    def whole(state):
         if ps:
             return state.get("ps") == ps or state.get("pl") == ps or \
                 (stopped and not state.get("on") and state.get("pl", -1) < 0)
-        return (bool(state.get("on")) == bool(boot.get("on")) and state.get("bri") == boot.get("bri")
-                and state.get("ps", -1) <= 0 and state.get("pl", -1) < 0
-                and all(seg.get("fx", 0) == 0 and not seg.get("n") for seg in state.get("seg", [])))
-    return shows
+        return (bool(state.get("on")) == bool(on) and state.get("bri") == bri and state.get("ps", -1) <= 0
+                and state.get("pl", -1) < 0 and booted_segments(state))
+
+    def undo(state):
+        request = {}
+        if known and bool(state.get("on")) == bool(on):
+            request["on"] = before.get("on")
+        if known and state.get("bri") == bri:
+            request |= {"bri": before.get("bri"), "on": request.get("on", state.get("on"))}  # a bare bri switches on
+        if known and booted_segments(state) and "seg" in look_request(before, state):
+            request["seg"] = look_request(before, state)["seg"]
+        return request
+
+    def told(state):
+        boots = "no preset, default segments" if plain else f"preset {ps}" if known else f"preset or playlist {ps}"
+        return (f"not the boot state the restart leaves (expected on {bool(on)}, bri {bri}, {boots}; read on "
+                f"{bool(state.get('on'))}, bri {state.get('bri')}, preset {state.get('ps', -1)}, effects "
+                f"{[seg.get('fx') for seg in state.get('seg', [])]})")
+    return Change(whole, undo, told)
 
 
-def playback_ended(shown, held):
-    """Whether a state is `shown` with the segments `held` on effect 0, as end_image_playback leaves it: the effect write
-    clears the preset marker and ends a playlist (json.cpp)."""
+def playback_change(shown, held):
+    """What end_image_playback leaves: `shown` with the segments `held` on effect 0 (thawed), the preset marker cleared
+    and no playlist (json.cpp). Undone per segment: an effect still 0 gets its own back."""
     ids = {seg.get("id") for seg in held}
     left = dict(shown, ps=-1, pl=-1, seg=[dict(seg, fx=0) if seg.get("id") in ids else seg for seg in shown.get("seg", [])])
-    return lambda state: look_restored(left, state)
+
+    def undo(state):
+        now = {seg.get("id"): seg for seg in state.get("seg", [])}
+        writes = [{"id": seg.get("id"), "fx": seg.get("fx")} | ({"frz": True} if seg.get("frz") else {})
+                  for seg in held if now.get(seg.get("id"), {}).get("fx") == 0]
+        return {"seg": writes} if writes else {}
+
+    def told(state):
+        return (f"not the state the end of a file's playback leaves (expected effect 0 on segments {sorted(ids)}; read "
+                f"on {bool(state.get('on'))}, bri {state.get('bri')}, effects {[seg.get('fx') for seg in state.get('seg', [])]})")
+    return Change(lambda state: look_restored(left, state), undo, told)
 
 
-def put_look_back(host, before, missing=(), expected=None):
-    """Writes the look `before` read back onto the lamp, after the tool's own change. `expected` says whether a state is
-    what that change left (boot_look, playback_ended): a lamp that reads otherwise right before the write has been set
-    by another writer since, and its state stands ("left"). Otherwise returns "restored" when the lamp took the look,
-    read from its answer to the write ("v": WLED serves the state as the write left it, before another writer's request
-    is handled; wled_server.cpp), None when it did not; and whether it still shows it 1.5 s later. A saved playlist is
-    recalled asynchronously (presets.cpp applyPreset), so for one the later read decides both. A look that plays a file
-    in `missing` (one the lamp no longer holds whole) is not taken, whatever the lamp answers."""
+def took_fields(request, state):
+    """Whether `state` shows every field `request` wrote: power, brightness and each segment's fields, an ended one
+    gone."""
+    if any(key in request and bool(state.get(key)) != bool(request[key]) if key == "on" else
+           key in request and state.get(key) != request[key] for key in ("on", "bri")):
+        return False
+    now = {seg.get("id"): seg for seg in state.get("seg", [])}
+    for write in request.get("seg", []):
+        if write.get("stop") == 0:
+            if write.get("id") in now:
+                return False
+        elif any(now.get(write.get("id"), {}).get(key, "" if key == "n" else None) != value
+                 for key, value in write.items() if key in SEGMENT_KEYS + ("on", "n", "frz")):
+            return False
+    return True
+
+
+def put_look_back(host, before, missing=(), change=None):
+    """Writes the look `before` read back onto the lamp, after the tool's own `change` (a Change). A lamp that still
+    shows all of that change and nothing else gets the whole look back: "restored" when it took it, read from its answer
+    to the write ("v": WLED serves the state as the write left it, before another writer's request is handled;
+    wled_server.cpp), None when it did not, and whether it still shows it 1.5 s later; a saved playlist is recalled
+    asynchronously (presets.cpp applyPreset), so for one the later read decides both. A lamp another writer has set
+    since gets back only the change's fields it still shows as the change left them, and its other fields stand: "left"
+    when it took those (or none were left), None when not. A look that plays a file in `missing` (one the lamp no longer
+    holds whole) is not taken, whatever the lamp answers. Returns the outcome, whether it was kept, and how the state
+    differed from the change (None when it did not)."""
     shown = get(host, "/json/state")
-    if expected is not None and not expected(shown):
-        return "left", True
+    lost = any(seg.get("fx") == IMAGE_FX and seg.get("n") in missing for seg in before.get("seg", []))
+    if change is not None and not change.whole(shown):
+        request = change.undo(shown)
+        if not request:
+            return "left", True, change.told(shown)
+        answer = post(host, "/json/state", {"tt": 0} | request | {"v": True})
+        try:
+            reply = json.loads(answer)
+        except (TypeError, ValueError):
+            reply = None
+        took = reply if isinstance(reply, dict) and "seg" in reply else get(host, "/json/state")
+        named = {write.get("n", seg.get("n")) for write in request.get("seg", [])
+                 for seg in before.get("seg", []) if seg.get("id") == write.get("id")}
+        return ("left" if took_fields(request, took) and not named & set(missing) else None), True, change.told(shown)
     request = look_request(before, shown)
     answer = post(host, "/json/state", request | {"v": True})
     time.sleep(1.5)  # outlast a preset's own transition and a recalled playlist's first entry
@@ -1339,17 +1430,19 @@ def put_look_back(host, before, missing=(), expected=None):
     except (TypeError, ValueError):
         reply = None
     took = reply if "seg" in request and isinstance(reply, dict) and "seg" in reply else later
-    lost = any(seg.get("fx") == IMAGE_FX and seg.get("n") in missing for seg in before.get("seg", []))
-    return ("restored" if look_restored(before, took) and not lost else None), look_restored(before, later)
+    return ("restored" if look_restored(before, took) and not lost else None), look_restored(before, later), None
 
 
-def restore_look(host, before, missing=(), expected=None, looks=None):
+def restore_look(host, before, missing=(), change=None, looks=None):
     """Put back power, brightness, segments with their names and the preset marker as read before the tool's change
-    (put_look_back); None when the lamp did not take them, "left" when another writer had set it since. A look another
-    writer sets after the lamp took this one passes. The outcome is added to `looks`."""
-    outcome, kept = put_look_back(host, before, missing, expected)
+    (put_look_back); None when the lamp did not take them, "left" when another writer had set it since and only the
+    change's own fields went back. A look another writer sets after the lamp took this one passes. The outcome is added
+    to `looks`."""
+    outcome, kept, note = put_look_back(host, before, missing, change)
     if outcome == "left":
-        print("look left: another writer set the lamp after the tool's own change; its state stands")
+        print(f"look left: the tool's own change went back where the lamp still showed it, the rest stands ({note})")
+    elif note:
+        print(f"look MISMATCH: the tool's own change did not go back ({note})")
     else:
         print("look restored:", ("OK" + ("" if kept else "; something else changed it afterwards")) if outcome else
               "MISMATCH" + ("; it plays a file the lamp does not hold whole" if missing else ""))
@@ -1419,7 +1512,7 @@ def _cmd_install(a, access=None):
         raise
     finally:
         missing = {failure.name[1:]} if failure is not None and not failure.whole else set()
-        if stopped and not restore_look(a.host, shown, missing, playback_ended(shown, stopped), looks):
+        if stopped and not restore_look(a.host, shown, missing, playback_change(shown, stopped), looks):
             if failure is not None:
                 raise SystemExit(f"{failure}; the look from before the upload did not come back")
             raise LookFailure("the look from before the upload did not come back")
@@ -1503,8 +1596,9 @@ def _cmd_install(a, access=None):
         if access is not None:
             access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
-    if restart_look is not None and not recall and not restore_look(a.host, restart_look, expected=boot_look(booted),
-                                                                    looks=looks):
+    if restart_look is not None and not recall and not restore_look(
+            a.host, restart_look, change=boot_change(restart_look, booted, presets_of(readback(a.host, "/presets.json"))),
+            looks=looks):
         raise LookFailure("the look from before the restart did not come back")
     info = get(a.host, "/json/info")
     print("rebooted:" if a.reboot else "live:", info["ver"], "matrix", info["leds"].get("matrix"),
@@ -1885,10 +1979,11 @@ def undo_failed_upload(a, info0, state0, answer):
             if info is None:
                 return "The lamp did not come back from the restart that undoes the upload's segment reset: check it"
         time.sleep(5)
-        outcome, _ = put_look_back(a.host, state0, expected=boot_look(get(a.host, "/json/cfg").get("def", {})))
+        outcome, _, _ = put_look_back(a.host, state0, change=boot_change(
+            state0, get(a.host, "/json/cfg").get("def", {}), presets_of(readback(a.host, "/presets.json"))))
         return (f"The lamp {'restarted by itself' if alone else 'was restarted to undo the segment reset of the upload'}, "
                 f"runs vid {info.get('vid')} and " + {
-                    "restored": "got its look back", "left": "shows what another writer set after its restart",
+                    "restored": "got its look back", "left": "got back the fields its restart had set, the rest stands",
                     None: "its look does not read back as before the upload: check it"}[outcome])
     except Exception as e:  # whatever the lamp answers on the way, the report ends in a sentence about the lamp
         return f"The lamp could not be put back as it was ({type(e).__name__}: {' '.join(str(e).split())}): check it"
@@ -2046,13 +2141,14 @@ def _cmd_flash(a, access):
             if get(a.host, "/json/state").get("pl") != -1:
                 sys.exit("the boot playlist is still active; restore stopped before switching on")
             stopped = True
-    outcome, kept = put_look_back(a.host, state0, expected=boot_look(cfg1.get("def", {}), stopped))
+    outcome, kept, note = put_look_back(a.host, state0, change=boot_change(state0, cfg1.get("def", {}), presets_of(pre0),
+                                                                           stopped))
     same = outcome is not None
     if same and getattr(a, "looks", None) is not None:
         a.looks.append(outcome)
-    print("  state:", "left as another writer set it after the restart" if outcome == "left" else
-          ("restored" + ("" if kept else "; something else changed it afterwards")) if same else
-          "DIFFERS from before the flash")
+    print("  state:", f"{note}: the restart's own fields went back where the lamp still showed them, the rest stands"
+          if outcome == "left" else ("restored" + ("" if kept else "; something else changed it afterwards")) if same
+          else f"DIFFERS from before the flash{f' ({note})' if note else ''}")
     print(f"{a.host} after:  {info1['ver']} vid {info1['vid']} rel {info1.get('release')} up {info1['uptime']}s "
           f"usermods {sorted(info1.get('u', {}))}")
     usermods = getattr(a, "usermods", None)
@@ -2389,8 +2485,10 @@ def cmd_deploy(a):
         tempfile.tempdir = tempdir
         if not a.workdir:
             shutil.rmtree(workdir, ignore_errors=True)
-    # Where the tool changed what the lamp shows: "left" when another writer had set it since, else "restored".
-    report["look"] = "left" if "left" in looks else "restored" if looks else "untouched"
+    # Where the tool changed what the lamp shows: "left" when another writer had set it since, else "restored"; a
+    # restart the tool did not follow with its look leaves the restart's state.
+    report["look"] = "left" if "left" in looks or (report["flashed"] and not looks) else "restored" if looks else \
+        "untouched"
     print(json.dumps(report), flush=True)
     sys.exit(DEPLOY_EXIT[report["result"]])
 

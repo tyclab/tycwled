@@ -149,7 +149,9 @@ class LookAfterRollout(LampCase):
                                looks=[])
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
             wledlab._cmd_flash(args, None)
-        self.assertIn("  state: left as another writer set it after the restart\n", printed.getvalue())
+        self.assertIn("  state: not the boot state the restart leaves (expected on False, bri 255, no preset, default "
+                      "segments; read on True, bri 45, preset -1, effects [53]): the restart's own fields went back where "
+                      "the lamp still showed them, the rest stands\n", printed.getvalue())
         self.assertEqual(lamp.state(), dict(before, ps=-1))
         self.assertEqual(args.looks, ["left"])
 
@@ -163,7 +165,7 @@ class LookAfterRollout(LampCase):
         lamp.write({"seg": [{"id": 0, "fx": 53}]})
         self.assertEqual(lamp.state(), dict(before, ps=-1))
         with wired(lamp):
-            self.assertEqual(wledlab.put_look_back("lamp", before), ("restored", True))
+            self.assertEqual(wledlab.put_look_back("lamp", before), ("restored", True, None))
         self.assertEqual(lamp.state(), before)
 
     def test_a_failed_upload_ends_the_segments_its_restart_left(self):
@@ -227,8 +229,38 @@ class LookAfterRollout(LampCase):
         with open(path, "wb") as f:
             f.write(gif("squid-ink.gif"))
         printed = self.install(lamp, PRESETS, files=[path], recall=False)  # as deploy: no preset recalled on screen
-        self.assertIn("look left: another writer set the lamp after the tool's own change", printed)
+        self.assertIn("look left: the tool's own change went back where the lamp still showed it, the rest stands", printed)
         self.assertEqual((lamp.state()["seg"][0]["fx"], lamp.state()["seg"][0]["sx"]), (2, 40))
+
+    def replace_shown_gif(self, writer):
+        """The arm waves play squid-eyes.gif, which the install replaces; `writer` writes during its upload."""
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+        done = []
+
+        def during(lamp, method, path, body):
+            if method == "UPLOAD" and path == "/squid-eyes.gif" and not done:
+                done.append(path)
+                lamp.write(writer)
+        lamp.watchers.append(during)
+        path = os.path.join(self.dir, "squid-eyes.gif")
+        with open(path, "wb") as f:
+            f.write(gif("squid-ink.gif"))
+        return lamp, self.install(lamp, PRESETS, files=[path], recall=False)
+
+    def test_the_tools_own_effect_change_goes_back_when_another_writer_changed_only_the_brightness(self):
+        # The review's case: a remote dims the lamp while the GIF uploads. The effect the tool switched off for the
+        # upload comes back; the brightness stays as the remote set it.
+        lamp, printed = self.replace_shown_gif({"bri": 90})
+        seg = lamp.state()["seg"][0]
+        self.assertEqual((lamp.state()["on"], lamp.state()["bri"], seg["fx"], seg["n"]), (True, 90, 53, "squid-eyes.gif"))
+        self.assertIn("look left: the tool's own change went back", printed)
+
+    def test_an_effect_another_writer_set_during_the_upload_stays(self):
+        lamp, printed = self.replace_shown_gif({"seg": [{"id": 0, "fx": 9}]})
+        self.assertEqual(lamp.state()["seg"][0]["fx"], 9)
+        self.assertIn("look left", printed)
 
     def test_a_look_the_lamp_did_not_take_fails_without_another_writer(self):
         lamp = self.moon()

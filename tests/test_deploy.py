@@ -159,6 +159,38 @@ class Deploy(Rollout):
         self.assertEqual((state["bri"], state["seg"][0]["fx"], state["seg"][0]["sx"]), (90, 1, 200))
         self.assertEqual([r for r in lamp.requests if r[0] == "POST" and (r[2] or {}).get("v")], [])
 
+    def test_after_a_restart_the_restarts_own_fields_go_back_and_another_writers_stay(self):
+        # The review's case: after the flash's restart a brightness rule writes {"on": false, "bri": 45} and nothing
+        # else. The power reads as the boot left it and the segments are the boot's: both go back; the brightness stays.
+        lamp = self.moon()
+        lamp.write({"ps": 1})
+        lamp.loop()
+        before = lamp.state()
+        lamp.boot_writers = [lambda lamp: lamp.write({"on": False, "bri": 45})]
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["look"]), ("deployed", "left"))
+        state = lamp.state()
+        self.assertEqual((state["on"], state["bri"], state["seg"]), (True, 45, before["seg"]))
+        self.assertIn("  state: not the boot state the restart leaves (expected on False, bri 255, no preset, default "
+                      "segments; read on False, bri 45, preset -1, effects [0])", self.printed)
+        self.assertNotIn("another writer", self.printed)
+
+    def test_a_boot_preset_presets_json_lacks_is_not_expected_after_the_restart(self):
+        # WLED applies no boot preset its presets.json lacks (presets.cpp: ERR_FS_PLOAD, no preset marker).
+        lamp = self.moon()
+        lamp.cfg["def"] = {"ps": 250, "on": False, "bri": 30}
+        lamp.write({"ps": 1})
+        lamp.loop()
+        before = lamp.state()
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["look"], lamp.state()), ("deployed", "restored", before))
+
+    def test_a_restart_the_tool_did_not_follow_with_its_look_is_reported_left(self):
+        lamp = self.moon()
+        lamp.first_boot_mac = "00005e0053ff"
+        line = self.deploy(lamp, self.b)
+        self.assertEqual((line["result"], line["flashed"], line["look"]), ("failed", True, "left"))
+
     def test_a_playlist_started_while_a_shown_file_uploads_is_left_running(self):
         # The lamp showed the GIF as a plain look; its playback ended for the replacement, and the house controller
         # started its cycle meanwhile: the look from before would end that cycle.
