@@ -19,6 +19,7 @@ on:
       - fleet/patches/**
       - fleet/check_image_heap.py
       - fleet/image_heap/**
+      - glorb/patches/**
       - glorb/usermod/**
       - usermods/**
   pull_request:
@@ -33,6 +34,7 @@ on:
       - fleet/patches/**
       - fleet/check_image_heap.py
       - fleet/image_heap/**
+      - glorb/patches/**
       - glorb/usermod/**
       - usermods/**
 

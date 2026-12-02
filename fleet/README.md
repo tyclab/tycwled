@@ -24,9 +24,11 @@ The overlays below rely on #5885's partial-config fix (`patches/5885-partial-con
 fleet build since 2610050), so apply them only to such a build. Lamps are not updated by rebuilding
 here: a release and a flash are (see Release and Flash).
 
-Rebuilding applies every `patches/*.patch` in name order to the pinned v16.0.1 source; a repeated
-build accepts a patch already applied, and a mismatch stops the build. Remove a patch only when
-the fleet's pinned release includes its fix.
+Rebuilding applies every `patches/*.patch` in name order to the pinned v16.0.1 source, then
+[`../glorb/patches/`](../glorb/patches/) to a checkout that builds a GLORB env and
+[`bench/`](bench/) to one that builds `fleet_glorb_telemetry` (below); a repeated build accepts a
+patch already applied, and a mismatch stops the build. Remove a patch only when the fleet's pinned
+release includes its fix.
 
 [`patches/5885-partial-config.patch`](patches/5885-partial-config.patch) is the pending
 [WLED #5885](https://github.com/wled/WLED/pull/5885) fix at
@@ -115,11 +117,15 @@ stock effects such as Colorwaves, and two controllers on one preset differed by 
 sync the phase now restarts when the lamp is switched on from off (WLED resets `strip.now` then, as 0.14
 did), and every call in one frame reads that frame's time. The Exoy and cube images apply it too.
 
-The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
-(`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
-[`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
+The GLORB patches, [`../glorb/patches/`](../glorb/patches/) (0.14.4 engine, microphone), act only under
+defines that `glorb_port` sets (`glorb/usermod/glorb_fx/platformio_override.ini`), and only `fleet_glorb`'s source
+names them: the release builds each image alone in its own checkout, so `fleet_esp32` and
+`fleet_gledopto` are built without them. A local build of both kinds in one checkout (build.sh's
+default, `fleet_esp32 fleet_glorb`) applies them once for both; the other env compiles them to nothing.
+[`bench/telemetry-frames.patch`](bench/telemetry-frames.patch) writes one LFT1 record per frame
 (render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
-serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
+serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds; only that
+env's build applies it, and it is no image's input.
 
 - `fleet_esp32` is the stock `ESP32` release env (`esp32dev` with
   `audioreactive`) with the same release name. The Couch strip and the Moon

@@ -28,6 +28,7 @@
       "usermods": ["AudioReactive", "Syslog"],
       "effects": "glorb/wled16-port/effects.json",
       "inputs": [
+        "glorb/patches/**",
         "glorb/usermod/**",
         "fleet/check_glorb_engine.py",
         "fleet/check_glorb_envelope.py",

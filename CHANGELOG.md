@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ## [Unreleased]
 
+- Each fleet image takes only the patches that act in it. `fleet/patches/` keeps the five every image takes; the
+  five GLORB patches moved unchanged to `glorb/patches/`, which `fleet/build.sh` applies only to a checkout that
+  builds a GLORB env and only `fleet_glorb`'s source names, and `telemetry-frames.patch` to `fleet/bench/`, which
+  only `fleet_glorb_telemetry`'s build applies and no image's source names. Their code behind the GLORB and
+  telemetry defines was never in another image; their few lines outside those defines leave with them: in
+  `fleet_esp32` and `fleet_gledopto` an identity helper on the palette paths, default arguments that keep
+  AudioReactive's AGC and limiter on their stock path, a brace pair and blank lines, and in every image the
+  telemetry header and its no-op hook in `hw_random()`. Read, not built or measured, they do what the stock code
+  does. Every image's source changes, so the next release rebuilds all three. For a build that pins this
+  repository as its base: applying `fleet/patches/*.patch` of this commit no longer applies the GLORB or telemetry
+  patches, so patches written on top of them need regenerating against the tree without them.
+
 - A fleet release is one bundle: `bundle.json` and `bundle.tar.gz` carry the images, the tool and each lamp's cfg,
   presets and files with their sha256 (`fleet/bundle.py`, `fleet/bundle-fleet.json`). Tags are
   `fleet-<YYMMDDN>-<short sha>`; only an image whose sources changed is built, with the stamp as its `vid`, the
@@ -27,7 +39,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
+- The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`glorb/patches/`,
   only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
   as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all
   return `FRAMETIME`; this build drew every 23.36 ms). Each channel leaves as NeoPixelBusLg dims it,
@@ -50,7 +62,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `wledlab.py flash` turns an Exoy lamp's `um.Exoy.orig_limit` off just before an image without
   `"exoy_output": "original-direct"` goes on, and back on only where the old image still runs.
 - `fleet_glorb_telemetry` builds the GLORB image with per-frame LFT1 records on its USB serial for bench
-  comparisons (`fleet/patches/telemetry-frames.patch`); no release builds it.
+  comparisons (`fleet/bench/telemetry-frames.patch`); no release builds it.
 - `beat88()` and the beat functions on it read `strip.now`, as WLED 0.14 did, in every fleet build and
   the Exoy and cube images: WLED sync and a JSON `tb` now move stock effects such as Colorwaves, and
   without sync their phase restarts when the lamp is switched on from off.

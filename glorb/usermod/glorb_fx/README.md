@@ -20,8 +20,8 @@ Build (WLED checkout at the port lamp's release tag, usermod symlinked in):
 
 ```sh
 git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git
-git -C WLED apply /path/to/tycwled/fleet/patches/glorb-mic-filter.patch
-git -C WLED apply /path/to/tycwled/fleet/patches/glorb-pdm-envelope.patch
+git -C WLED apply /path/to/tycwled/glorb/patches/glorb-mic-filter.patch
+git -C WLED apply /path/to/tycwled/glorb/patches/glorb-pdm-envelope.patch
 ln -s /path/to/tycwled/glorb/usermod/glorb_fx WLED/usermods/glorb_fx
 cp /path/to/tycwled/glorb/usermod/glorb_fx/platformio_override.ini WLED/
 cd WLED && pio run -e glorb_port
@@ -53,7 +53,7 @@ with 16 KB and the same time with 32 KB, which is why the cause is read as code
 fetched from flash again on every pass; cache misses themselves were not counted.
 
 The cache size changes one part of how this build follows sound. The microphone
-baseline runs on its own clock (`fleet/patches/glorb-pdm-envelope.patch`), and
+baseline runs on its own clock (`glorb/patches/glorb-pdm-envelope.patch`), and
 with that clock at 467 µs the Running effect answered a lasting tone at the same
 time with either cache size (345 Hz: 13.95 s with 16 KB, 13.93 s with 32 KB).
 AudioReactive's limiter after it (rise and fall time, 80 and 1,400 ms on the
