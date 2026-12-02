@@ -14,7 +14,7 @@
       "usermods": ["AudioReactive", "Syslog"],
       "effects": null,
       "inputs": ["fleet/check_image_heap.py", "fleet/image_heap/**"],
-      "epoch": 0
+      "epoch": 1
     },
     "fleet_gledopto": {
       "release": "ESP32_Ethernet",
