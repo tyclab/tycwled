@@ -12,8 +12,19 @@ envs=("$@")
 tag=$(git -C "$wled" describe --tags --exact-match 2>/dev/null || true)
 [ "$tag" = v16.0.1 ] || { echo "WLED checkout is at '${tag:-untagged}', expected v16.0.1" >&2; exit 1; }
 
-# Fixes the pinned release lacks go into every fleet build; an already-applied patch passes, drifted source fails.
-for patch in "$repo"/fleet/patches/*.patch; do
+# Fixes the pinned release lacks go into every build; the GLORB patches (glorb/patches) into a tree that builds an env
+# named *glorb*, the bench telemetry (fleet/bench) only into fleet_glorb_telemetry's. Those act only under their envs'
+# defines, and their few lines outside the defines do what the stock code does, so another env built in the same tree
+# behaves as without them; the release builds each image alone in its own checkout. An already-applied patch passes,
+# drifted source fails.
+patches=("$repo"/fleet/patches/*.patch)
+for e in "${envs[@]}"; do
+  if [[ $e == *glorb* ]]; then patches+=("$repo"/glorb/patches/*.patch); break; fi
+done
+for e in "${envs[@]}"; do
+  if [[ $e == fleet_glorb_telemetry ]]; then patches+=("$repo"/fleet/bench/*.patch); break; fi
+done
+for patch in "${patches[@]}"; do
   if git -C "$wled" apply --reverse --check "$patch" 2>/dev/null; then
     echo "already applied: $(basename "$patch")"
   else

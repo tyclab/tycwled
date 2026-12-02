@@ -55,8 +55,7 @@ presets — "ref" below is that lamp, "target" the ported one.
 
 ```sh
 git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git
-git -C WLED apply "$PWD/fleet/patches/glorb-mic-filter.patch"
-git -C WLED apply "$PWD/fleet/patches/glorb-pdm-envelope.patch"
+for patch in fleet/patches/*.patch glorb/patches/*.patch; do git -C WLED apply "$PWD/$patch"; done
 ln -s "$PWD/glorb/usermod/glorb_fx" WLED/usermods/glorb_fx
 cp glorb/usermod/glorb_fx/platformio_override.ini WLED/
 cd WLED && pio run -e glorb_port
@@ -304,7 +303,7 @@ Two measurement rules learned the hard way:
   that key (`cpal.htm` `toJSON`), so a port palette saved from it takes the
   gamma at the next load and shows darker; reinstall it with `install`.
 - **`fleet_glorb` runs the factory's 0.14.4 engine around the effects**
-  (`fleet/patches/glorb-*.patch`, defines set only in `glorb_port`;
+  (in `glorb/patches/`, defines set only in `glorb_port`;
   `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after
   every CI build). A frame starts once more than 1000 / fps ms have passed
   (0.14.4 `nowUp > next_time`): 24 ms at fps 42, as the factory image recorded

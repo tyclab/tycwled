@@ -737,7 +737,9 @@ class RealTree(unittest.TestCase):
         before = self.sources(self.head.blobs)
         for path in ("CHANGELOG.md", "tests/test_presets.py", "fleet/overlays/moon-presets.json", "curtain/presets.json",
                      "fleet/squid/squid-arms-8x8.gif", "fleet/squid/new-look-8x8.gif", "wledlab.py",
-                     "fleet/bundle.py", "fleet/README.md", ".github/workflows/fleet-release.yml"):
+                     "fleet/bundle.py", "fleet/README.md", ".github/workflows/fleet-release.yml",
+                     "fleet/bench/telemetry-frames.patch", "usermods/tycstation_fx/README.md",
+                     "usermods/syslog_events/README.md", "glorb/usermod/glorb_fx/README.md"):
             self.assertEqual(self.changed(path), before, path)
 
     def test_a_changed_patch_or_build_script_changes_every_source(self):
@@ -750,6 +752,11 @@ class RealTree(unittest.TestCase):
         # glorb_fx is compiled into fleet_glorb alone: fleet_esp32 and fleet_gledopto of fleet-20261130-5b76b6d hold
         # none of its own strings, fleet_glorb of fleet-20261130-50fb217 holds them.
         before, after = self.sources(self.head.blobs), self.changed("glorb/usermod/glorb_fx/glorb_fx.cpp")
+        self.assertEqual([name for name in before if after[name] != before[name]], ["fleet_glorb"])
+
+    def test_a_changed_glorb_engine_patch_rebuilds_the_glorb_image_only(self):
+        # build.sh applies glorb/patches only to a tree that builds a GLORB env; their code is behind glorb_port's defines.
+        before, after = self.sources(self.head.blobs), self.changed("glorb/patches/glorb-output-stage.patch")
         self.assertEqual([name for name in before if after[name] != before[name]], ["fleet_glorb"])
 
     def test_a_changed_effect_map_rebuilds_its_image_only(self):

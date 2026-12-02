@@ -52,7 +52,8 @@ class Patches(unittest.TestCase):
             self.assertEqual(sum(hunk.count(old) for hunk in hunks), 1, fault)
 
     def test_only_the_image_patches_touch_the_image_loader_and_wled_loop_calls_the_idle_release(self):
-        for patch in sorted((ROOT / "fleet" / "patches").glob("*.patch")):
+        sets = ("fleet/patches", "glorb/patches", "fleet/bench")  # every image's, the GLORB's, the bench env's
+        for patch in sorted(p for d in sets for p in (ROOT / d).glob("*.patch")):
             files = {line[6:] for line in patch.read_text().splitlines() if line.startswith("+++ b/")}
             if patch.name == "image-heap-floor.patch":
                 self.assertEqual(files, {"wled00/image_loader.cpp", "wled00/wled.cpp", "wled00/fcn_declare.h"})

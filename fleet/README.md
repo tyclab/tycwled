@@ -24,9 +24,11 @@ The overlays below rely on #5885's partial-config fix (`patches/5885-partial-con
 fleet build since 2610050), so apply them only to such a build. Lamps are not updated by rebuilding
 here: a release and a flash are (see Release and Flash).
 
-Rebuilding applies every `patches/*.patch` in name order to the pinned v16.0.1 source; a repeated
-build accepts a patch already applied, and a mismatch stops the build. Remove a patch only when
-the fleet's pinned release includes its fix.
+Rebuilding applies every `patches/*.patch` in name order to the pinned v16.0.1 source, then
+[`../glorb/patches/`](../glorb/patches/) to a checkout that builds a GLORB env and
+[`bench/`](bench/) to one that builds `fleet_glorb_telemetry` (below); a repeated build accepts a
+patch already applied, and a mismatch stops the build. Remove a patch only when the fleet's pinned
+release includes its fix.
 
 [`patches/5885-partial-config.patch`](patches/5885-partial-config.patch) is the pending
 [WLED #5885](https://github.com/wled/WLED/pull/5885) fix at
@@ -115,11 +117,16 @@ stock effects such as Colorwaves, and two controllers on one preset differed by 
 sync the phase now restarts when the lamp is switched on from off (WLED resets `strip.now` then, as 0.14
 did), and every call in one frame reads that frame's time. The Exoy and cube images apply it too.
 
-The `glorb-*.patch` files act only in `fleet_glorb`, whose env sets their defines
-(`glorb/usermod/glorb_fx/platformio_override.ini`); in the other builds they change nothing.
-[`patches/telemetry-frames.patch`](patches/telemetry-frames.patch) writes one LFT1 record per frame
+The GLORB patches, [`../glorb/patches/`](../glorb/patches/) (0.14.4 engine, microphone), act only under
+defines that `glorb_port` sets (`glorb/usermod/glorb_fx/platformio_override.ini`), and only `fleet_glorb`'s source
+names them: the release builds each image alone in its own checkout, so `fleet_esp32` and
+`fleet_gledopto` are built without them. A local build of both kinds in one checkout (build.sh's
+default, `fleet_esp32 fleet_glorb`) applies them once for both; in the other env their few lines outside the
+defines do what the stock code does.
+[`bench/telemetry-frames.patch`](bench/telemetry-frames.patch) writes one LFT1 record per frame
 (render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
-serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds.
+serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds; only that
+env's build applies it, and it is no image's input.
 
 - `fleet_esp32` is the stock `ESP32` release env (`esp32dev` with
   `audioreactive`) with the same release name. The Couch strip and the Moon
@@ -290,17 +297,17 @@ A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit tha
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
 whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
-release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off
-main never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds
-only the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An
-image's source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the
-checks its build runs; not the release workflow), its effect map, its table entry and the WLED version. A built image
-carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
+release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
+never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
+the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
+build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
+image carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
 `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
-the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a
-listed file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map,
-or when the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release
-is created as a draft, gets its assets, and is then published.
+the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
+file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
+the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release is
+created as a draft, gets its assets, and is then published.
 
 The first bundle is `fleet-2612010-30daae0`: it adopted the builds the lamps ran (`fleet_esp32` and `fleet_gledopto`
 of `fleet-20261130-5b76b6d`, vid 2611300; `fleet_glorb` of `fleet-20261130-50fb217`, vid 2611301). Every later tag
