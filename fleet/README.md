@@ -296,17 +296,17 @@ A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit tha
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
 whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
-release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off
-main never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds
-only the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An
-image's source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the
-checks its build runs; not the release workflow), its effect map, its table entry and the WLED version. A built image
-carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
+release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
+never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
+the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
+build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
+image carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
 `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
-the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a
-listed file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map,
-or when the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release
-is created as a draft, gets its assets, and is then published.
+the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
+file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
+the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release is
+created as a draft, gets its assets, and is then published.
 
 The first bundle is `fleet-2612010-30daae0`: it adopted the builds the lamps ran (`fleet_esp32` and `fleet_gledopto`
 of `fleet-20261130-5b76b6d`, vid 2611300; `fleet_glorb` of `fleet-20261130-50fb217`, vid 2611301). Every later tag

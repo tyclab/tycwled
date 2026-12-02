@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   does. Every image's source changes, so the next release rebuilds all three. For a build that pins this
   repository as its base: applying `fleet/patches/*.patch` of this commit no longer applies the GLORB or telemetry
   patches, so patches written on top of them need regenerating against the tree without them.
+- A `README.md` is no source of an image (`fleet/bundle.py`): a wording fix in a usermod's README no longer rebuilds
+  its images and reflashes their lamps. This also holds for a table that names this repository as its base.
 
 - A fleet release is one bundle: `bundle.json` and `bundle.tar.gz` carry the images, the tool and each lamp's cfg,
   presets and files with their sha256 (`fleet/bundle.py`, `fleet/bundle-fleet.json`). Tags are

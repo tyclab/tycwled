@@ -112,12 +112,14 @@ def glob(pattern):
 
 def source(table, name, blobs, strict=True):
     """sha256 over the (path, blob id) of the files the family's and the image's inputs match, the image's table entry
-    and the WLED version. `strict`: an input that matches nothing is a mistake in the table, not an empty set."""
+    and the WLED version. `strict`: an input that matches nothing is a mistake in the table, not an empty set. A
+    README.md is never a source: no build reads it, and a wording fix must not rebuild an image."""
     image = table["images"][name]
     picked = {}
     for pattern in list(table.get("inputs", [])) + list(image.get("inputs", [])):
         match = glob(pattern)
-        hits = {path: blob for path, blob in blobs.items() if match.match(path)}
+        hits = {path: blob for path, blob in blobs.items()
+                if match.match(path) and posixpath.basename(path) != "README.md"}
         if strict and not hits:
             raise BundleError(f"input {pattern!r} of {name} matches no tracked file")
         picked.update(hits)

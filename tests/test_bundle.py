@@ -738,7 +738,8 @@ class RealTree(unittest.TestCase):
         for path in ("CHANGELOG.md", "tests/test_presets.py", "fleet/overlays/moon-presets.json", "curtain/presets.json",
                      "fleet/squid/squid-arms-8x8.gif", "fleet/squid/new-look-8x8.gif", "wledlab.py",
                      "fleet/bundle.py", "fleet/README.md", ".github/workflows/fleet-release.yml",
-                     "fleet/bench/telemetry-frames.patch"):
+                     "fleet/bench/telemetry-frames.patch", "usermods/tycstation_fx/README.md",
+                     "usermods/syslog_events/README.md", "glorb/usermod/glorb_fx/README.md"):
             self.assertEqual(self.changed(path), before, path)
 
     def test_a_changed_patch_or_build_script_changes_every_source(self):
