@@ -12,7 +12,7 @@ constexpr float kPi = 3.14159265f, kTau = 6.28318531f;
 // blue over the second, so an effect that runs round the palette meets no seam.
 constexpr uint8_t kStops[20] = {0, 90, 162, 255, 61, 139, 108, 240, 128, 255, 74, 61,
                                 195, 139, 108, 240, 255, 90, 162, 255};
-// WLED 16's output table for colour gamma 2.8 (colors.cpp calcGammaTable).
+// WLED's table 2.8 (colors.cpp calcGammaTable; fleet/colour-contract.md, Curves).
 constexpr uint8_t kGamma28[256] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2,
@@ -49,8 +49,6 @@ inline float hash(double a, double b) {
   return float(x - std::floor(x));
 }
 
-// A lamp with colour gamma on applies its own table in show(); with it off this applies 2.8, so every lamp puts a
-// 2.8 lamp's values on the wire. The palette stops get the same encoding.
 // A canvas radial gradient's cone of radius r averaged over the LED's square (side k) on an n x n grid, as the GIFs'
 // supersampling averages it; n 1 along a strip's missing axis.
 inline float cover(float dx, float dy, float r, float k, int nx, int ny) {
@@ -64,6 +62,9 @@ inline float cover(float dx, float dy, float r, float k, int nx, int ny) {
   return sum / (nx * ny);
 }
 
+// lampGamma: the lamp's output table is on (tycstation_fx.cpp outputGamma(), not what light.gc reads). Then the drawn
+// value is written and that table makes it duty; otherwise table 2.8 of it is written and is the duty. The palette's
+// stops go the same way (fleet/colour-contract.md, Drawn values).
 inline uint8_t wire(float v, bool lampGamma) {
   const uint8_t b = v >= 255 ? 255 : v <= 0 ? 0 : uint8_t(v + .5f);
   return lampGamma ? b : kGamma28[b];
@@ -77,7 +78,7 @@ inline void paletteBytes(bool lampGamma, uint8_t out[20]) {
   for (int i = 0; i < 20; i++) out[i] = (i % 4 == 0 || lampGamma) ? kStops[i] : kGamma28[kStops[i]];
 }
 
-// The mark's gradient as drawn, u 0 the blue end and 1 the red one: the palette's first half (positions 0-128).
+// The mark's gradient in drawn values, u 0 the blue end and 1 the red one: the palette's first half (positions 0-128).
 inline Rgb gradient(float u) {
   const float p = clamp01(u) * kStops[8];
   const int k = p < kStops[4] ? 0 : 4;
@@ -104,7 +105,7 @@ inline Rgb armsColumn(int x, int w, float t, float perHalf, float height, Colour
 // 12 s: diagonal waves, rings from the middle, a sweep, every cell at its own rate. Each cell is a dot whose radius
 // and alpha follow its level; dots add up. A strip is one row of cells.
 constexpr float kSkinLoop = 12;
-// 2 x 2 samples per LED: 4 x 4 moved the wire sum against Chromium's frames from +3.3 % only to +2.6 %
+// 2 x 2 samples per LED: 4 x 4 moved the sum of duty against Chromium's frames from +3.3 % only to +2.6 %
 constexpr int kSkinSamples = 2;
 struct SkinCell {
   float x, y, r;
