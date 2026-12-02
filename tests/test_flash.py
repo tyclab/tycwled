@@ -95,6 +95,13 @@ class CfgDrift(unittest.TestCase):
         after = {"vid": 2609300, "id": {"mdns": "wled-moon"},
                  "um": {"AudioReactive": {"enabled": True}, "Syslog": {"enabled": True, "port": 1515}}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), [])
+        self.assertEqual(wledlab.usermod_settings_added(BASE, after), [])  # a whole new block is not named
+
+    def test_a_setting_new_inside_a_block_that_stays_passes_and_is_named(self):
+        after = copy.deepcopy(BASE)
+        after["um"]["AudioReactive"]["add-palettes"] = False
+        self.assertEqual(wledlab.cfg_drift(BASE, after), [])
+        self.assertEqual(wledlab.usermod_settings_added(BASE, after), ["um.AudioReactive.add-palettes = false"])
 
     def test_changed_setting_is_drift(self):
         after = {"vid": 2606300, "id": {"mdns": "wled-other"}, "um": {"AudioReactive": {"enabled": True}}}
@@ -157,13 +164,51 @@ class DeclaredUsermods(unittest.TestCase):
         after = {"vid": 2611150, "um": {"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}}
         self.assertEqual(wledlab.cfg_drift(before, after, self.FLEET), [])
 
-    def test_inside_a_block_that_stays_and_outside_um_everything_is_compared(self):
+    def test_inside_a_block_that_stays_and_outside_um_every_value_is_compared(self):
         after = self.after(Exoy=None, Syslog={"port": 514})
         after["id"]["mdns"] = "other"
         self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET),
                          ['id.mdns: "spare" -> "other"', "um.Syslog.port: 1515 -> 514"])
+
+    def test_a_setting_new_in_a_declared_block_that_stays_passes_and_is_named(self):
+        """The new image's usermod writes the default of a setting it gained on first boot, as a new usermod its block."""
+        after = self.after(Exoy=None, Syslog={"port": 1515, "heap-low-kb": 20})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, self.FLEET), ["um.Syslog.heap-low-kb = 20"])
         after = self.after(Exoy=None, AudioReactive={"enabled": True, "gain": 60})
-        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.AudioReactive.gain: <absent> -> 60"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, self.FLEET), ["um.AudioReactive.gain = 60"])
+
+    def test_a_setting_new_at_any_depth_passes(self):
+        before = copy.deepcopy(self.BEFORE)
+        before["um"]["AudioReactive"] = {"enabled": True, "config": {"squelch": 4}}
+        after = self.after(Exoy=None, AudioReactive={"enabled": True, "config": {"squelch": 4, "gain": 60},
+                                                     "dynamics": {"limiter": True}})
+        self.assertEqual(wledlab.cfg_drift(before, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(before, after, self.FLEET),
+                         ["um.AudioReactive.config.gain = 60", 'um.AudioReactive.dynamics = {"limiter": true}'])
+
+    def test_a_changed_value_beside_a_new_setting_is_still_drift(self):
+        after = self.after(Exoy=None, Syslog={"port": 514, "heap-low-kb": 20})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.Syslog.port: 1515 -> 514"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, self.after(Syslog={"port": 514, "heap-low-kb": 20})),
+                         ["um.Syslog.port: 1515 -> 514"])
+
+    def test_a_key_lost_beside_a_new_setting_is_still_drift(self):
+        """A renamed setting: the new name passes, the old one that went does not."""
+        after = self.after(Exoy=None, Syslog={"udp-port": 1515})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.Syslog.port: 1515 -> <absent>"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, self.after(Syslog={"udp-port": 1515})),
+                         ["um.Syslog.port: 1515 -> <absent>"])
+
+    def test_a_key_new_outside_um_is_still_drift(self):
+        for usermods, after in ((self.FLEET, self.after(Exoy=None)), (None, self.after())):
+            with self.subTest(usermods=usermods):
+                after["id"]["sui"] = False
+                after["nw"] = {"espnow": False}
+                self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, usermods),
+                                 ["id.sui: <absent> -> false", 'nw: <absent> -> {"espnow": false}'])
+                self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, usermods), [])
 
     def test_a_key_lost_inside_a_declared_block_that_stays_is_drift(self):
         """Only a whole block may go: a declared block that stays keeps every key it had."""
@@ -269,7 +314,26 @@ class DeclaredUsermods(unittest.TestCase):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET)
         self.assertIsNone(message, printed)
         self.assertIn("  usermod blocks gone with the old image, which the new one does not carry: Exoy\n", printed)
-        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares)", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings)", printed)
+        self.assertNotIn("new usermod settings of this image", printed)
+
+    def test_the_flash_passes_a_setting_new_in_a_block_that_stays_and_names_it(self):
+        message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515, "heap-low-kb": 20}},
+                                      self.FLEET)
+        self.assertIsNone(message, printed)
+        self.assertEqual(self.flash_exit_code, 0)
+        self.assertNotIn("cfg drift", printed)
+        self.assertIn("  new usermod settings of this image: um.Syslog.heap-low-kb = 20\n", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings) | ", printed)
+        um = copy.deepcopy(self.BEFORE["um"])
+        um["AudioReactive"]["add-palettes"] = False
+        um["Syslog"]["heap-low-kb"] = 20
+        message, printed = self.flash(um, None)
+        self.assertIsNone(message, printed)
+        self.assertNotIn("cfg drift", printed)
+        self.assertIn("  new usermod settings of this image: um.AudioReactive.add-palettes = false, "
+                      "um.Syslog.heap-low-kb = 20\n", printed)
+        self.assertIn("  cfg: unchanged (vid / new usermod blocks and settings only) | ", printed)
 
     def test_the_flash_fails_on_an_undeclared_block_and_without_the_option(self):
         message, printed = self.flash(copy.deepcopy(self.BEFORE["um"]), self.FLEET)
@@ -305,7 +369,8 @@ class DeclaredUsermods(unittest.TestCase):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET,
                                       presets=b'{"1": {"n": "another look"}}')
         self.assertEqual(message, "flash changed more than the firmware; restore from the snapshot", printed)
-        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares) | presets.json: CHANGED\n", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings) | "
+                      "presets.json: CHANGED\n", printed)
 
 
 def segment(fx, name="", **fields):

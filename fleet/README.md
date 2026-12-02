@@ -341,7 +341,11 @@ still runs the old image (same `vid` and `exoy_output`).
 `flash` snapshots `/json/info`, `/json/cfg` and `presets.json` under
 `captures/flash/`, checks that the image declares the lamp's release name, uploads
 to `/update`, waits for the reboot, then fails unless cfg is unchanged apart from
-`vid` and a new usermod block, presets are byte-identical, and the saved state is restored.
+`vid`, a new usermod block and a setting new inside a usermod block that stays, at any depth (a
+usermod that gained a setting writes its default on first boot; the flash names each, as in
+`new usermod settings of this image: um.Syslog.heap-low-kb = 20`), presets are byte-identical,
+and the saved state is restored. A value that changed and a key that went are drift, inside `um`
+as everywhere else.
 A state mismatch still prints `state: DIFFERS from before the flash` and now exits nonzero.
 On a GLORB, also run
 `install --effects glorb/wled16-port/effects.json` afterwards with the same
@@ -351,7 +355,8 @@ An image without a usermod the lamp had takes that usermod's block in `/json/cfg
 `--usermods AudioReactive,Syslog` names the blocks the image carries (`fleet_*`: AudioReactive
 and Syslog; `tycstation_fx` writes none): after the flash the lamp must have exactly these, a block
 from before that is not among them may go and the tool names it, and inside a block that stays
-every value is compared as without the option. tycpve passes an image's list when its
+the rule is the same as without the option: a new setting passes and is named, every other value
+is compared. tycpve passes an image's list when its
 `wled_flash_images` entry declares one. Without `--usermods` a block that goes is drift.
 
 The release check is the tool's: on the image file, before anything is written, by
