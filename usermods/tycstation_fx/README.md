@@ -39,15 +39,16 @@ meets no seam, as a usermod palette named `TycStation`, which WLED 16.0.1 lists 
 in the usermod palette list, so its ID is 255 on every lamp; AudioReactive's palettes, where
 enabled, follow it at 254 and below. Stock effects can use it like any palette.
 
-## Gamma
+## Drawn values and the lamp's table
 
-WLED 16 gamma-corrects every pixel in `show()` when colour gamma is on. The drawings are
-meant for the 2.8 table the curtain, the couch and the Moon run. On a lamp with colour
-gamma off (the GLORBs, `glorb/wled16-port/cfg-overrides.json`) the effects apply WLED's
-2.8 table to every pixel they write, and the registered palette holds the 2.8-encoded
-stops, so both kinds of lamp put the same values on the wire. The usermod follows a change
-of the setting at runtime. A lamp with colour gamma on applies its own table, whatever its
-value.
+The effects and the palette compute drawn values
+([colour contract](../../fleet/colour-contract.md), Drawn values). Where the lamp's output
+table is on, the usermod writes them and that table makes them duty, whatever its
+exponent. Where it is off, the effects write table 2.8 of every pixel and the registered
+palette holds table 2.8 of its stops. It is off on a `fleet_glorb` image, which puts no
+table on its output whatever `light.gc` reads, and on a lamp whose `light.gc.col` is 1.
+The usermod follows the table going on or off at runtime. Which lamp family is which, and
+the duty each gives a drawn value, is in the contract (`squid-usermod`).
 
 ## Effect IDs
 
@@ -61,4 +62,5 @@ registers first and they follow at 222 to 224.
 `tests/test_tycstation_fx.py` checks the stops against the colours in `draw.js` and the
 2.8 table against WLED's formula, and compiles
 `tests/tycstation_fx_host.cpp`, which renders [`tycstation_core.h`](tycstation_core.h) on
-the host, against the committed squid GIFs.
+the host, against the committed squid GIFs. `tests/test_colour_contract.py` takes the
+contract's written values through `encode()` and the palette for every lamp family.
