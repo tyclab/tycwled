@@ -290,8 +290,9 @@ class Deploy(Rollout):
                          f"a rollout of {B} broke off on this lamp; --force rolls it out again")
 
     def terminated(self, lamp, bundle):
-        """A deploy run that gets a real SIGTERM where the lamp's fake sends one (a cancelled or timed-out job): it ends
-        the step it is in, then stops as on a failure, locks restored and read back, marker deploying, JSON line out."""
+        """A deploy run that gets a real SIGTERM where the lamp's fake sends one, and no kill after it: it ends the step
+        it is in, then stops as on a failure, locks restored and read back, marker deploying, JSON line out. A stopper
+        that signals curl too and kills after a bound (GitLab Runner, terminate) cuts what these let end."""
         handler = signal.getsignal(signal.SIGTERM)
         line = self.deploy(lamp, bundle)
         self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
@@ -303,7 +304,9 @@ class Deploy(Rollout):
     def kill(self, *args):
         os.kill(os.getpid(), signal.SIGTERM)
 
-    def test_sigterm_while_the_image_uploads_lets_the_flash_end(self):
+    def test_sigterm_to_the_tool_alone_while_the_image_uploads_lets_the_flash_end(self):
+        # Only the tool gets the signal; the fake's curl goes on. A stopper that signals curl too cuts the upload:
+        # test_a_failed_upload_whose_curl_the_stop_signal_killed_names_it.
         lamp = self.moon()
         lamp.write({"ps": 1})
         lamp.loop()

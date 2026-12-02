@@ -2141,7 +2141,7 @@ def _cmd_flash(a, access):
         # The lamp's answer goes out before the undo begins: nothing the undo meets can lose it.
         print(f"OTA refused or failed (curl {r.returncode}): {answer} {r.stderr.strip()}".rstrip(), file=sys.stderr, flush=True)
         report = undo_failed_upload(a, info0, state0, answer)
-        if STOP:  # the stop signal reached curl too (a job's whole process group): the upload was cut by it
+        if STOP:  # the stopper signalled curl too (GitLab Runner signals every process of the job): it cut the upload
             report = f"stopped by {STOP[0]} during the image upload; {report}"
         if access and (gamma_before or reset_exoy):
             try:
@@ -2225,12 +2225,17 @@ DEPLOY_EXIT = {"current": 0, "deployed": 0, "pending": 0, "held": 10, "unreachab
 
 
 class Terminated(Exception):
-    """SIGTERM (a cancelled or timed-out job): the rollout ends as on any failure, locks put back, JSON line printed."""
+    """SIGTERM (a cancelled or timed-out job) at a stop_point(): the rollout ends as on any failure, locks put back,
+    JSON line printed, when the tool gets there before a stopper kills it (terminate)."""
 
 
 def terminate(signum, frame):
-    """Notes the signal and nothing else: the step it falls into (an image's upload, restart and look; one file's
-    delete, upload and put-back; the OTA relock) runs to its end, and stop_point() between steps ends the rollout."""
+    """Notes the signal and nothing else; stop_point() between steps ends the rollout. A step with no child in flight
+    (a restart wait, a look, the OTA relock) goes on to its end. A curl child the stopper signals too ends at once: a
+    cut image upload fails the flash with the signal named; a cut file upload is one failed try, and put_file tries on.
+    GitLab Runner's Docker executor sends SIGTERM to every process of the job and SIGKILL about 10 to 20 s later, which
+    can cut a longer step such as a restart wait: the look is then not put back, and the OTA lock stays open until the
+    next run's latched call locks it."""
     STOP.append(signal.Signals(signum).name)
 
 
