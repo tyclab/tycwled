@@ -104,24 +104,6 @@
         "glorb/wled16-port/palette4.json",
         "glorb/wled16-port/palette5.json"
       ]
-    },
-    "dodeca": {
-      "image": "fleet_gledopto",
-      "cfg": ["fleet/overlays/spare4-gledopto.json", "fleet/remotes.json"],
-      "presets": null,
-      "files": []
-    },
-    "dodeca_left": {
-      "image": "fleet_esp32",
-      "cfg": ["fleet/overlays/spare5-domraem.json", "fleet/remotes.json"],
-      "presets": null,
-      "files": []
-    },
-    "dodeca_right": {
-      "image": "fleet_esp32",
-      "cfg": ["fleet/overlays/spare6-domraem.json", "fleet/remotes.json"],
-      "presets": null,
-      "files": []
     }
   }
 }

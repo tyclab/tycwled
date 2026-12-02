@@ -532,6 +532,11 @@ brightness 16) and `ota.same-subnet` false. The DOM-WLE-As got that last key bef
 service needs its role's configuration, a settings PIN and OTA password, and a test of the outputs
 the role uses.
 
+No spare is in the bundle table (operator, 2026-12-02: "drop spares, we add them when needed"), so
+no release carries one and no rollout reaches one. A spare that becomes a lamp gets a row in
+[`bundle-fleet.json`](bundle-fleet.json) (its image, and as cfg its overlay, then
+[`remotes.json`](remotes.json)) and a place in the rollout repository's lamp list.
+
 ## Remote
 
 Every lamp pairs the three ESP-NOW remotes declared in tycpve's `wled:remotes` job.
