@@ -302,6 +302,12 @@ bri: 150}`, for tycpve `wled:install`. Until now it came up lit on its preset 1 
 
 ### Fixed
 
+- `wledlab.py flash` lets a setting pass that is new inside a usermod block that stays, at any depth, with
+  and without `--usermods`, and names it (`new usermod settings of this image: um.Syslog.heap-low-kb = 20`).
+  An image whose usermod gained a setting writes its default on first boot, as a new usermod writes its
+  block; the flash counted it as drift and ended as "flash changed more than the firmware" with the image
+  already on the lamp, which stopped a rollout. A value that changed, a key that went, the declared blocks
+  and every path outside `um` are checked as before.
 - `wledlab.py install` and `flash` put a look back as the lamp had it: a segment the last preset or a restart
   left ends, the preset marker comes back also where the look is already on the lamp, the lamp's own answer to
   the write decides, and a lamp that plays a playlist sent whole (playlist 0) gets its presets written and not

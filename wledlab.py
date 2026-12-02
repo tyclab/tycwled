@@ -1811,14 +1811,9 @@ def usermods_gone(before, after, usermods):
     return [] if usermods is None else sorted(usermod_blocks(before) - usermod_blocks(after) - set(usermods))
 
 
-def cfg_drift(before, after, usermods=None):
-    """cfg paths that changed across a flash. Two changes are the flash itself and pass:
-    the top-level "vid" build stamp, and a usermod block that did not exist before (a
-    new usermod writes its defaults on first boot).
-    With `usermods`, the usermod blocks the image carries, the blocks after the flash must be
-    exactly these: a block from before that is not among them may go with its usermod
-    (usermods_gone names it). Inside a block that stays every value is compared as without."""
-    out, missing = [], object()
+def _cfg_compare(before, after, usermods):
+    """cfg_drift's walk: (the drift, the settings new inside a usermod block that stays as "path = value")."""
+    out, added, missing = [], [], object()
     declared = None if usermods is None else set(usermods)
 
     def walk(path, x, y):
@@ -1828,7 +1823,11 @@ def cfg_drift(before, after, usermods=None):
             for k in sorted(set(x) | set(y)):
                 walk(path + [k], x.get(k, missing), y.get(k, missing))
         elif x != y:
-            if path == ["vid"] or (len(path) >= 2 and path[0] == "um" and x is missing and len(path) == 2):
+            if len(path) >= 2 and path[0] == "um" and x is missing:
+                if len(path) > 2:
+                    added.append(f"{'.'.join(path)} = {json.dumps(y)}")
+                return
+            if path == ["vid"]:
                 return
             out.append(f"{'.'.join(path)}: {'<absent>' if x is missing else json.dumps(x)} -> "
                        f"{'<absent>' if y is missing else json.dumps(y)}")
@@ -1838,7 +1837,24 @@ def cfg_drift(before, after, usermods=None):
         blocks = usermod_blocks(after)
         out += [f"um.{k}: absent after the flash, though the image declares it" for k in sorted(declared - blocks)]
         out += [f"um.{k}: present after the flash, though the image does not declare it" for k in sorted(blocks - declared)]
-    return out
+    return out, added
+
+
+def usermod_settings_added(before, after, usermods=None):
+    """The settings new inside a usermod block that stays, which cfg_drift lets pass, as "path = value"."""
+    return _cfg_compare(before, after, usermods)[1]
+
+
+def cfg_drift(before, after, usermods=None):
+    """cfg paths that changed across a flash. What the flash itself writes passes: the top-level "vid"
+    build stamp, a usermod block that did not exist before (a new usermod writes its defaults on first
+    boot), and below `um.<block>` any path that did not exist before (a usermod that gained a setting
+    writes its default the same way; usermod_settings_added names them). A value that changed and a key
+    that went are drift, inside `um` as everywhere else.
+    With `usermods`, the usermod blocks the image carries, the blocks after the flash must be
+    exactly these: a block from before that is not among them may go with its usermod
+    (usermods_gone names it). Inside a block that stays the rule is the same as without."""
+    return _cfg_compare(before, after, usermods)[0]
 
 
 def cfg_migrate_015_to_16(before, info):
@@ -2202,13 +2218,16 @@ def _cmd_flash(a, access):
           f"usermods {sorted(info1.get('u', {}))}")
     usermods = getattr(a, "usermods", None)
     drift, gone = cfg_drift(expected_cfg, cfg1, usermods), usermods_gone(expected_cfg, cfg1, usermods)
+    added = usermod_settings_added(expected_cfg, cfg1, usermods)
     for d in drift:
         print("  cfg drift:", d)
     if gone:
         print("  usermod blocks gone with the old image, which the new one does not carry:", ", ".join(gone))
+    if added:
+        print("  new usermod settings of this image:", ", ".join(added))
     clean = "matches reviewed migration" if a.cfg_migration else \
-        "unchanged (vid / usermod blocks as the image declares)" if usermods is not None else \
-        "unchanged (vid / new usermod block only)"
+        "unchanged (vid / usermod blocks as the image declares / new usermod settings)" if usermods is not None else \
+        "unchanged (vid / new usermod blocks and settings only)"
     print("  cfg:", clean if not drift else "CHANGED",
           "| presets.json:", "byte-identical" if pre1 == pre0 else "CHANGED")
     if a.release and info1.get("release") != a.release:
