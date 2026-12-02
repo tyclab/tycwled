@@ -714,7 +714,6 @@ class Base(unittest.TestCase):
 
 
 REAL_TABLE = os.path.join(ROOT, "fleet", "bundle-fleet.json")
-SEED = os.path.join(ROOT, "fleet", "bundle-seed.json")
 
 
 class RealTree(unittest.TestCase):
@@ -757,20 +756,11 @@ class RealTree(unittest.TestCase):
         before, after = self.sources(self.head.blobs), self.changed("glorb/wled16-port/effects.json")
         self.assertEqual([name for name in before if after[name] != before[name]], ["fleet_glorb"])
 
-    @unittest.skipUnless(os.path.exists(SEED), "no seed: the family has released a bundle")
-    def test_the_seed_adopts_every_image_at_head(self):
-        with open(SEED) as f:
-            seed = json.load(f)
-        self.assertEqual(set(seed["images"]), set(self.table["images"]))
-        for name, entry in seed["images"].items():
-            at_seed = bundle.source(self.table, name, bundle.Tree(ROOT, entry["commit"]).blobs, strict=False)
-            self.assertEqual(at_seed, bundle.source(self.table, name, self.head.blobs), name)
-
     def test_the_fleet_lamps_pass_the_generator_checks_at_head(self):
         bundle.lamp_entries(self.table, bundle.Sources(self.head), images=None, put=lambda path, data: {"path": path})
 
     def test_every_lamp_pairs_the_remotes_of_the_overlays_that_write_them_with_its_radio_awake(self):
-        # The lamps' remotes moved from tycpve's wled:remotes into their cfg: the couch's overlay names the three.
+        # Each lamp's remotes are in its cfg: the couch's overlay names the three.
         with open(os.path.join(ROOT, "fleet", "overlays", "couch-domraem.json")) as f:
             remotes = json.load(f)["nw"]
         for key, lamp in self.table["lamps"].items():
@@ -779,59 +769,6 @@ class RealTree(unittest.TestCase):
                 cfg = bundle.merged(cfg, json.loads(bundle.Sources(self.head).read(path)))
             self.assertEqual(cfg["nw"], remotes, key)
             self.assertIs(cfg["wifi"]["sleep"], False, key)
-
-
-TYCPVE = os.path.expanduser(os.environ.get("TYCPVE_REPO", "~/git/tycstation/tycpve"))
-
-
-def tycpve(path):
-    import yaml
-    run_ = subprocess.run(["git", "-C", TYCPVE, "show", "origin/main:" + path], capture_output=True, text=True)
-    if run_.returncode:
-        raise unittest.SkipTest(f"no {path} at origin/main of {TYCPVE}")
-    return yaml.safe_load(run_.stdout)[0]["vars"]
-
-
-@unittest.skipUnless(os.path.isdir(TYCPVE), "tycpve is private: this check runs where a clone of it is")
-class Tycpve(unittest.TestCase):
-    """The table rolls out what tycpve's wled:flash, wled:install and wled:remotes put on the fleet's lamps."""
-
-    @classmethod
-    def setUpClass(cls):
-        try:
-            import yaml  # noqa: F401
-        except ImportError:
-            raise unittest.SkipTest("reading tycpve's plays needs PyYAML")
-        cls.table = bundle.load_table(REAL_TABLE)
-        flash = tycpve("ansible/wled-flash.yml")
-        cls.images = {key: d["image"] for key, d in flash["wled_flash_devices"].items() if d["image"] in cls.table["images"]}
-        cls.install = tycpve("ansible/wled-install.yml")["wled_install_devices"]
-        cls.remotes = tycpve("ansible/wled-remotes.yml")
-
-    def test_every_fleet_lamp_has_its_image(self):
-        self.assertEqual({key: lamp["image"] for key, lamp in self.table["lamps"].items()}, self.images)
-
-    def test_every_cfg_presets_and_file_tycpve_installs_is_in_the_lamps_bundle(self):
-        for key in self.images:
-            device, lamp = self.install[key], self.table["lamps"][key]
-            cfg = device.get("cfg", [])
-            cfg = [cfg] if isinstance(cfg, dict) else cfg
-            for item in cfg + device.get("files", []) + [device.get("presets") or {}]:
-                self.assertNotIn("revision", item, key)
-                self.assertNotIn("repo", item, key)
-            self.assertEqual([c for c in lamp["cfg"] if c in [i["path"] for i in cfg]], [i["path"] for i in cfg], key)
-            self.assertEqual(lamp["presets"], (device.get("presets") or {}).get("path"), key)
-            self.assertEqual(lamp["files"], [i["path"] for i in device.get("files", [])], key)
-
-    def test_every_controller_pairs_the_declared_remotes_with_its_radio_awake(self):
-        self.assertEqual(set(self.remotes["wled_remote_devices"]) & set(self.images), set(self.images))
-        for key in self.images:
-            merged = {}
-            for path in self.table["lamps"][key]["cfg"]:
-                with open(os.path.join(ROOT, path)) as f:
-                    merged = bundle.merged(merged, json.load(f))
-            self.assertEqual(merged["nw"], {"espnow": True, "linked_remote": self.remotes["wled_remote_addresses"]}, key)
-            self.assertIs(merged["wifi"]["sleep"], False, key)
 
 
 if __name__ == "__main__":
