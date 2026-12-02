@@ -121,7 +121,8 @@ The GLORB patches, [`../glorb/patches/`](../glorb/patches/) (0.14.4 engine, micr
 defines that `glorb_port` sets (`glorb/usermod/glorb_fx/platformio_override.ini`), and only `fleet_glorb`'s source
 names them: the release builds each image alone in its own checkout, so `fleet_esp32` and
 `fleet_gledopto` are built without them. A local build of both kinds in one checkout (build.sh's
-default, `fleet_esp32 fleet_glorb`) applies them once for both; the other env compiles them to nothing.
+default, `fleet_esp32 fleet_glorb`) applies them once for both; in the other env their few lines outside the
+defines do what the stock code does.
 [`bench/telemetry-frames.patch`](bench/telemetry-frames.patch) writes one LFT1 record per frame
 (render counters, `millis()`, `strip.now`, the bus start, random draws, sound inputs) to the S3's USB
 serial for bench comparisons, only in `fleet_glorb_telemetry`, an env no release builds; only that

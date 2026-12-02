@@ -14,8 +14,9 @@ tag=$(git -C "$wled" describe --tags --exact-match 2>/dev/null || true)
 
 # Fixes the pinned release lacks go into every build; the GLORB patches (glorb/patches) into a tree that builds an env
 # named *glorb*, the bench telemetry (fleet/bench) only into fleet_glorb_telemetry's. Those act only under their envs'
-# defines, so other envs built in the same tree compile them to nothing; the release builds each image alone in its
-# own checkout. An already-applied patch passes, drifted source fails.
+# defines, and their few lines outside the defines do what the stock code does, so another env built in the same tree
+# behaves as without them; the release builds each image alone in its own checkout. An already-applied patch passes,
+# drifted source fails.
 patches=("$repo"/fleet/patches/*.patch)
 for e in "${envs[@]}"; do
   if [[ $e == *glorb* ]]; then patches+=("$repo"/glorb/patches/*.patch); break; fi

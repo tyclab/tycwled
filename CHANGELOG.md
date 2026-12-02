@@ -7,17 +7,20 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ## [Unreleased]
 
-- Each fleet image takes only the patches that act in it. `fleet/patches/` keeps the five every image takes; the
-  five GLORB patches moved unchanged to `glorb/patches/`, which `fleet/build.sh` applies only to a checkout that
-  builds a GLORB env and only `fleet_glorb`'s source names, and `telemetry-frames.patch` to `fleet/bench/`, which
-  only `fleet_glorb_telemetry`'s build applies and no image's source names. Their code behind the GLORB and
-  telemetry defines was never in another image; their few lines outside those defines leave with them: in
-  `fleet_esp32` and `fleet_gledopto` an identity helper on the palette paths, default arguments that keep
-  AudioReactive's AGC and limiter on their stock path, a brace pair and blank lines, and in every image the
-  telemetry header and its no-op hook in `hw_random()`. Read, not built or measured, they do what the stock code
-  does. Every image's source changes, so the next release rebuilds all three. For a build that pins this
-  repository as its base: applying `fleet/patches/*.patch` of this commit no longer applies the GLORB or telemetry
-  patches, so patches written on top of them need regenerating against the tree without them.
+- Each fleet image takes only the patches that act in it. `fleet/patches/` keeps the five every image takes; the five
+  GLORB patches moved unchanged to `glorb/patches/`, which `fleet/build.sh` applies only to a checkout that builds a
+  GLORB env and only `fleet_glorb`'s source names, and `telemetry-frames.patch` to `fleet/bench/`, which only
+  `fleet_glorb_telemetry`'s build applies and no image's source names. Their code behind the GLORB and telemetry defines
+  was never in another image; their few lines outside those defines leave with them: in `fleet_esp32` and
+  `fleet_gledopto` an identity helper on the palette paths, default arguments that keep AudioReactive's AGC and limiter
+  on their stock path, a brace pair and blank lines, and in every image the telemetry header and its no-op hook in
+  `hw_random()`. Compared function by function with the released images, the build of this change leaves `fleet_glorb`'s
+  machine code as it was (only the function that holds the build stamp differs) and changes three AudioReactive
+  functions in the other two (`agcAvg`, `limitSampleDynamics` and `loop` lose the argument the envelope patch added,
+  which these images always passed as off); read line by line those three do what the stock code does. Every image's
+  source changes, so the next release rebuilds all three. For a build that pins this repository as its base: applying
+  `fleet/patches/*.patch` of this commit no longer applies the GLORB or telemetry patches, so patches written on top of
+  them need regenerating against the tree without them.
 - A `README.md` is no source of an image (`fleet/bundle.py`): a wording fix in a usermod's README no longer rebuilds
   its images and reflashes their lamps. This also holds for a table that names this repository as its base.
 

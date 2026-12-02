@@ -20,8 +20,9 @@ Build (WLED checkout at the port lamp's release tag, usermod symlinked in):
 
 ```sh
 git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git
-git -C WLED apply /path/to/tycwled/glorb/patches/glorb-mic-filter.patch
-git -C WLED apply /path/to/tycwled/glorb/patches/glorb-pdm-envelope.patch
+for patch in /path/to/tycwled/fleet/patches/*.patch /path/to/tycwled/glorb/patches/*.patch; do
+  git -C WLED apply "$patch"
+done
 ln -s /path/to/tycwled/glorb/usermod/glorb_fx WLED/usermods/glorb_fx
 cp /path/to/tycwled/glorb/usermod/glorb_fx/platformio_override.ini WLED/
 cd WLED && pio run -e glorb_port
