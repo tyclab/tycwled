@@ -302,9 +302,10 @@ listed file is not tracked, when a preset names an effect id that is neither WLE
 or when the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release
 is created as a draft, gets its assets, and is then published.
 
-The first bundle adopts the images named in [`bundle-seed.json`](bundle-seed.json), the builds the lamps ran before it,
-where the source at the seed's commit equals the source at the tag. Its tag sits on the commit of every image it adopts
-or a later one, with a stamp above their `vid`s.
+The first bundle is `fleet-2612010-30daae0`: it adopted the builds the lamps ran (`fleet_esp32` and `fleet_gledopto`
+of `fleet-20261130-5b76b6d`, vid 2611300; `fleet_glorb` of `fleet-20261130-50fb217`, vid 2611301). Every later tag
+builds on the previous bundle; the workflow refuses a tag that has none. `bundle.py --seed` stays for a family's first
+bundle elsewhere: it adopts an image whose source at the seed's commit equals the source at the tag.
 
 ```sh
 tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)   # a later release that day: 1, 2, ...

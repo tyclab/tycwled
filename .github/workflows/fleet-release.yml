@@ -45,7 +45,6 @@ concurrency:
 
 env:
   TABLE: fleet/bundle-fleet.json
-  SEED: fleet/bundle-seed.json
 
 jobs:
   plan:
@@ -73,15 +72,14 @@ jobs:
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "bundle.json")) | .tag_name' |
             python3 fleet/bundle.py previous --family "$family" --tag "$GITHUB_REF_NAME")
-          if [[ -n $previous ]]; then
-            gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern bundle.json --dir previous
-            from=(--previous previous)
-          else
-            from=(--seed "$SEED")
+          if [[ -z $previous ]]; then
+            echo "::error::no published $family release with a bundle.json is older than $GITHUB_REF_NAME: every tag builds on the previous bundle"
+            exit 1
           fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern bundle.json --dir previous
           images=$(python3 fleet/bundle.py needs-build --table "$TABLE" --tag "$GITHUB_REF_NAME" \
-            --commit "$(git rev-parse HEAD)" "${from[@]}")
-          echo "${previous:-the seed} is the previous bundle; built: $images"
+            --commit "$(git rev-parse HEAD)" --previous previous)
+          echo "$previous is the previous bundle; built: $images"
           { echo "images=$images"; echo "previous=$previous"; echo "vid=$(cut -d- -f2 <<< "$GITHUB_REF_NAME")"; } \
             >> "$GITHUB_OUTPUT"
 
@@ -164,31 +162,21 @@ jobs:
         with:
           path: out
           merge-multiple: true
-      - name: Fetch the previous bundle, or the images the seed adopts
+      - name: Fetch the previous bundle
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
           set -euo pipefail
-          mkdir -p out
-          if [[ -n $PREVIOUS ]]; then
-            gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
-            mkdir previous
-            tar -xzf download/bundle.tar.gz -C previous
-            python3 fleet/bundle.py verify --bundle previous
-          else
-            jq -r '.images[] | "\(.tag) \(.asset)"' "$SEED" | sort -u | while read -r tag asset; do
-              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "seed/$tag"
-            done
-          fi
+          mkdir -p out previous
+          gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
+          tar -xzf download/bundle.tar.gz -C previous
+          python3 fleet/bundle.py verify --bundle previous
       - name: Assemble the bundle
-        env:
-          PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
           set -euo pipefail
-          if [[ -n $PREVIOUS ]]; then from=(--previous previous); else from=(--seed "$SEED" --seed-assets seed); fi
           python3 fleet/bundle.py build --table "$TABLE" --images out --tag "$GITHUB_REF_NAME" \
-            --commit "$(git rev-parse HEAD)" --out bundle "${from[@]}"
+            --commit "$(git rev-parse HEAD)" --out bundle --previous previous
           python3 fleet/bundle.py verify --bundle bundle
       # A draft gets every asset, then is published: with release immutability on, nothing changes after that.
       - name: Publish the bundle and the images built here with their ELFs as the tag's release
