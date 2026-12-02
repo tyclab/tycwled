@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   others are carried from the previous bundle. The first bundle, `fleet-2612010-30daae0`, adopted the images the
   lamps ran; its seed is gone, and a tag without a previous bundle is refused. Every lamp's cfg ends with
   `fleet/remotes.json` (the three remotes, Wi-Fi sleep off).
+- `fleet_esp32` is rebuilt on unchanged sources (`epoch` 1): the first image a tag builds and the rollout
+  flashes, to prove that path end to end.
 - The GLORBs' Hiphotic has a Pace slider (custom3): the phase advances ((speed >> 6) + 1) × (custom3 + 4) / 20
   a frame, so 16, WLED's default and every factory look's value, keeps the fork's pace frame for frame and 12
   is 0.8 of it; speed alone has no step between half and full pace. The GLORBs' slot 6 (Hiphotic on Ocean)
