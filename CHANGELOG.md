@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   `fleet/remotes.json` (the three remotes, Wi-Fi sleep off).
 - `fleet_esp32` is rebuilt on unchanged sources (`epoch` 1): the first image a tag builds and the rollout
   flashes, to prove that path end to end.
+- The fleet table lists no spare controller: the lamps `dodeca`, `dodeca_left` and `dodeca_right` (the spare
+  overlays `fleet/overlays/spare4-gledopto.json`, `spare5-domraem.json` and `spare6-domraem.json`) are gone, so a
+  bundle names only lamps in service. The images and their sources are unchanged; the overlays stay as the record
+  of each spare's setup, and a spare that becomes a lamp gets a row again.
 - The GLORBs' Hiphotic has a Pace slider (custom3): the phase advances ((speed >> 6) + 1) × (custom3 + 4) / 20
   a frame, so 16, WLED's default and every factory look's value, keeps the fork's pace frame for frame and 12
   is 0.8 of it; speed alone has no step between half and full pace. The GLORBs' slot 6 (Hiphotic on Ocean)
