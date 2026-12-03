@@ -196,7 +196,7 @@ What is run is listed here, and below it what nothing runs. A row the list does 
   - **Curves.** The reader evaluates each formula as the file prints it (arithmetic only; `curve()` in
     `check_colour_contract.py`), and the vectors must be what it gives. The copies of table 2.8 in `mkgifs.py`,
     `tycstation_core.h` and `wledlab.py` must equal the formula's table, and `wledlab.py`'s inverse `ginv()` must
-    give the lowest written value of every duty the vectors list.
+    give the lowest written value of each duty in the table-2.8 vector row.
   - **The squid usermod.** `outputGamma()`, `put()` and the class `TycStationFx` are taken out of
     `tycstation_fx.cpp` and compiled with the build flags this repository gives each family's `fleet_envs`, against
     stand-ins that record what they write: `put()` on a strip, called both ways, and on a matrix, with unequal
@@ -228,7 +228,10 @@ What is run is listed here, and below it what nothing runs. A row the list does 
   `compile_commands.json`, `make test` runs the same on a build at hand.
 
 - When the check runs: the release workflow runs it on the `fleet_glorb` and the `fleet_esp32` leg of a pull request
-  or a push to main that changes an image input, this file or the checker. `fleet_gledopto` has no run of its own:
+  or a push to main that changes a path the workflow names: the firmware patches and usermods (`fleet/patches/**`,
+  `glorb/patches/**`, `glorb/usermod/**`, `usermods/**`), the build files, the configured checks,
+  `fleet/colour-contract.json` or the workflow itself. A change to this page alone, or to
+  `glorb/wled16-port/effects.json`, starts no run. `fleet_gledopto` has no run of its own:
   it builds the same source files with other flags, and no run shows that those change nothing here. A tag whose
   images are all carried builds nothing and so runs no check on that run. The test of the workflow in `make test`
   reads its text: it holds that both steps exist, under their leg's condition and no other, and are not

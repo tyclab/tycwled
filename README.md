@@ -295,7 +295,7 @@ Two measurement rules learned the hard way:
   realtime input (unless `no-gc`) and custom palette files at load, never
   rendered effect output; stock WLED 16 gamma-corrects the whole frame in
   `show()`, a realtime stream only while `if.live.no-gc` is false. On a
-  stock 16 build the factory's `gc 2.8` therefore dimmed every effect pixel
+  stock 16 build the factory's `gc 2.8` therefore acted on every effect pixel as well
   (current ratios on presets 4/2/9 0.473/0.588/0.699, 1.047/1.104/0.979 at
   `gc` 1.0). `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`) puts the gamma where
   0.14.4 does, as `gc.col`/`gc.val` say, forces the output gamma off and

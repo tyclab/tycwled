@@ -1921,8 +1921,9 @@ WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an 
 
 
 # A build that puts the colour gamma on the source and none on the output (fleet_glorb, WLED_GAMMA_AT_SOURCE) reports
-# this as /json/info "gamma" and carries the string in its image. Any other image puts gc.col's table on every pixel
-# in show(), so the factory's 2.8, meant for the source, dims every effect pixel as well (README, GLORB facts).
+# this as /json/info "gamma" and carries the string in its image. An image without it is taken for stock WLED 16,
+# whose show() puts gc.col's table on the whole frame (not on a realtime stream while if.live.no-gc is set), so the
+# factory's 2.8, meant for the source, acts on every effect pixel as well (README, GLORB facts).
 SOURCE_GAMMA = "source-0.14.4"
 OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
 # An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value
@@ -2119,7 +2120,8 @@ def _cmd_flash(a, access):
         refusal = release_refusal(a.firmware, info0.get("release"))
         if refusal:
             sys.exit(f"REFUSED: {refusal}")
-    # The lamp's gc.col sits on the source; an image without that would put it on every pixel and dim the lamp.
+    # The lamp's gc.col sits on the source; an image without the string is taken for stock, whose show() would put
+    # that table on the whole frame as well.
     # Set to 1 just before the upload (gamma_reset), so no refusal on the way leaves the lamp at 1.
     reset_gamma = info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware)
     gamma_before = cfg0["light"]["gc"] if reset_gamma else None

@@ -788,8 +788,8 @@ class SpareMigration(unittest.TestCase):
 
 class GammaPlacement(unittest.TestCase):
     """A GLORB's factory gc 2.8 sits on the source in fleet_glorb (/json/info "gamma" "source-0.14.4", the same string in
-    its image); an image without it puts that gamma on every pixel and dims the lamp. flash resets the lamp's
-    colour gamma to 1 before such an image goes on, and leaves every other case alone."""
+    its image); an image without it is taken for stock WLED 16, whose show() would put that table on the whole frame
+    as well. flash resets the lamp's colour gamma to 1 before such an image goes on, and leaves every other case alone."""
 
     GLORB = {"ver": "16.0.1", "release": "ESP32-S3_8MB_qspi", "mac": "00005e005302"}
 

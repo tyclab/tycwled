@@ -248,7 +248,8 @@ class Install(unittest.TestCase):
 
     def test_a_source_gamma_overlay_is_refused_on_an_image_without_it(self):
         # The GLORB overrides carry the factory's gc 2.8 for an image that puts it on the source (/json/info "gamma");
-        # any other image puts it on every pixel and dims the lamp: before a flash, after a rollback or on stock.
+        # any other image is taken for stock WLED 16, whose show() would put it on the whole frame as well: before a
+        # flash, after a rollback or on stock.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
             overrides = json.load(f)
         self.cfg_file(overrides)
