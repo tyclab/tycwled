@@ -295,8 +295,8 @@ A release of the fleet family is one bundle: `bundle.json` names each image, the
 cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
 and every file it names. [`bundle-fleet.json`](bundle-fleet.json) is the family's table: per image its release name,
 usermods, effect map, inputs and `epoch`, per lamp its image and content. Every lamp's cfg ends with
-[`remotes.json`](remotes.json): the three remotes tycpve's `wled:remotes` pairs, Wi-Fi sleep off as it sets it, and
-ESP-NOW on, which that job left as each lamp had it (on 2026-12-01 every reachable lamp had it on). A lamp file's
+[`remotes.json`](remotes.json), which enables ESP-NOW, pairs the three remotes and disables Wi-Fi sleep.
+A lamp file's
 name is a plain file name, not `tyclamps.json` or `presets.json`, without `cfg.json` or `sec` in it and not starting
 with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never serves one that holds `sec`, and takes
 `index.*` for its own page. [`bundle.py`](bundle.py) assembles and checks the bundle from the files tracked at the
@@ -336,9 +336,8 @@ manifest's sha256 names the bytes that are flashed.
 
 ## Flash
 
-tycpve's on-demand `wled:flash` job flashes a release: it pins the release's images by sha256,
-reads only the selected lamp's PIN and OTA password from OpenBao inside CI, and runs the
-`flash` below (and on a GLORB the effect-ID check). No credential is needed on a PC. For a manual flash,
+tycstation/tyclamps checks the pinned release manifest and deploys the family bundle using
+the controller credentials supplied inside CI. For a manual recovery,
 set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory. Flash one lamp at a time and
 stop if it does not come back.
 
@@ -562,11 +561,8 @@ no release carries one and no rollout reaches one. A spare that becomes a lamp g
 
 ## Remote
 
-Every lamp pairs the three ESP-NOW remotes declared in tycpve's `wled:remotes` job.
-A lamp ignores any other sender (until
-2026-11-10 the second remote was unpaired and moved no lamp; the third was unpaired from 2026-11-11
-to 2026-11-18 as an address that belonged to neither remote, until the operator said: "there is a
-3rd remote that must be paired with all"; `wledlab.py remotes` shows the last sender a lamp heard).
+The release bundle ships [remotes.json](remotes.json) as the final configuration overlay.
+It enables the three paired ESP-NOW remotes. `wledlab.py remotes` shows the last sender a lamp heard.
 The overlays that write `nw` (the couch, the two Exoy lamps and the HyperCube) carry ESP-NOW on and the
 same three remotes, because a `/json/cfg` write with an `nw` block replaces the lamp's paired list. The
 cube holds presets 1 to 4 (its own looks), so buttons 5 to 7 leave it as it is. No lamp carries a `remote.json`, so WLED
@@ -635,7 +631,7 @@ set their brightness: both overlays set `if.sync.recv.bri` false (the curtain an
 no sync at all). This holds while the lamp receives colour, effect or palette by sync: with all four
 off WLED takes the sender's brightness anyway (`udp.cpp`, `someSel`).
 
-`tests/test_presets.py` checks each lamp’s recall behaviour. The install job puts the files on the lamps.
+`tests/test_presets.py` checks each lamp’s recall behaviour. The family bundles carry the files to tycstation/tyclamps.
 
 ## Curtain
 
@@ -779,5 +775,4 @@ sits centred on the door in the ledmap grid. Since 2026-11-23 `curtain/squid/mkg
 `--blue`, `--violet` at 48 %, `--red`) from left to right; the eyes take the gradient too, not the
 favicon's pale `#b48cf5`. It has no frame delay and does not move. WLED's Image effect (fx 53) draws the GIF named by its segment, so the
 segment is named `tycstation.gif`; [`presets.json`](../curtain/presets.json) keeps that as preset 7
-"TycStation", which Home Assistant's Evening look "TycStation" recalls. tycpve's `wled:install`
-puts both on the curtain.
+"TycStation", which Home Assistant's Evening look "TycStation" recalls. The curtain’s release bundle includes both files; tycstation/tyclamps deploys them.

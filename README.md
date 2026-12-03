@@ -23,7 +23,7 @@ flowchart LR
 
 Repository working rules: [AGENTS.md](AGENTS.md).
 
-## What this is now
+## GLORB effects and factory data
 
 The GLORB ships a closed fork of WLED 0.14.4. Its twelve factory presets do not
 use a single stock effect — every one of them calls a custom effect the fork
@@ -32,13 +32,12 @@ Tartan). There is no source release.
 
 The six effects are disassembled out of the public factory firmware image and
 reimplemented as a WLED 16 usermod, and the factory palettes are shipped
-verbatim. The port is the same algorithms and the same colour data, not a
-lookalike.
+verbatim. Timing, physical output and microphone response have separate verification requirements.
 
 Three pieces, all in this repo:
 
 1. `glorb/usermod/glorb_fx/` — the six effects as a WLED 16 usermod. You build
-   WLED yourself with it; there is no prebuilt binary here.
+   WLED with it or use the GLORB image in a matching [fleet release](fleet/README.md#release).
 2. `glorb/wled16-port/` — `ledmap.json`, `presets.json`, six custom palettes and
    the cfg keys to post.
 3. `glorb/factory-0.14.4-GLORB.1.3/` — the factory files, for rollback.
@@ -268,11 +267,11 @@ Two measurement rules learned the hard way:
 - `usermods/tycstation_fx/` — the TycStation squid patterns as effects and the
   TycStation palette as a usermod palette, in every fleet build.
 - `fleet/` — the builds our fleet runs, how they are released (a `fleet-*` tag)
-  and flashed (`wledlab.py flash`, from tycpve's `wled:flash` job).
+  and deployed to the configured lamps by tycstation/tyclamps.
   `fleet/colour-contract.json` says what a written colour value means on each
   lamp family and where its curve acts (`fleet/colour-contract.md`).
 
-## GLORB facts worth not rediscovering
+## GLORB hardware and rendering
 
 - 80 face LEDs on a 20×6 raster; physical pixels 0/21/62 are non-face and
   deliberately unmapped — the factory firmware never lights them either. The
@@ -368,7 +367,7 @@ Two measurement rules learned the hard way:
   WLED 16 setting (default true; the factory 0.14.4 cfg has no such key) that
   blocks cross-VLAN OTA; `cfg-overrides.json` sets it false.
 
-## Checks (each one exists because we got it wrong once)
+## Checks
 
 | Rule                                                                                                                  | Enforced by                                                     |
 | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
