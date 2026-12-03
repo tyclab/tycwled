@@ -54,15 +54,22 @@ Recorded knowledge (GLORB, WLED 16.0.1):
     Custom palette IDs count down from 200 (palette0 = 200).
   * {"rmcpal":N} deletes /paletteN.json and reloads the custom palettes; a
     delete through /edit leaves the palette list as it was until a reboot.
-  * 16's built-in palettes are re-encoded for its per-pixel gamma; use custom
+  * 16's built-in palettes are stored for an output table of 2.2; use custom
     palettes with the 0.14 stop values instead ("builtin" keeps fleet_glorb's
-    source gamma off their stops).
+    table off their stops).
   * Stock Colorwaves' hue triangle sweeps palette index 0-127 only. The GLORB
     fork's does NOT -- it spans the whole palette and advances per row, so the
     port reimplements it rather than compressing a palette to compensate.
-  * stock 16 applies gamma to every rendered pixel, 0.14 only to input colours:
-    fleet_glorb does as 0.14 and takes the factory's light.gc; a stock 16
-    build needs light.gc = {bri:1,col:1,val:1} for the 0.14 look.
+  * stock 16 puts its table on every pixel of the finished frame (on a realtime
+    stream only while if.live.no-gc is false), 0.14 on colours as they enter:
+    fleet_glorb does as 0.14 and takes the factory's light.gc. On a stock 16
+    build light.gc = {bri:1,col:1,val:1} gives 0.14's values only where 0.14
+    puts no table: what an effect computes from the port's palettes (measured
+    on presets 4, 2 and 9: current ratios 1.047, 1.104 and 0.979 against the
+    factory lamp; README, GLORB facts). A segment colour, palettes 2-5, a
+    user's palette file and a per-LED colour then leave as written, where
+    0.14 puts its table on them (written 128: 128 against 37). What each lamp
+    family does: fleet/colour-contract.json.
   * liveview load slows frame-bound effects; use long simultaneous windows.
 """
 import argparse
@@ -1065,6 +1072,7 @@ def cmd_verify(a):
     sys.exit(0 if not fails else 1)
 
 
+# WLED's table 2.8 (fleet/colour-contract.json), for a lamp that puts it on per-LED colours at the source.
 GAMMA = [round((x / 255) ** 2.8 * 255) for x in range(256)]
 
 
@@ -1913,8 +1921,9 @@ WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an 
 
 
 # A build that puts the colour gamma on the source and none on the output (fleet_glorb, WLED_GAMMA_AT_SOURCE) reports
-# this as /json/info "gamma" and carries the string in its image. Any other image applies gc.col to every pixel in
-# show(), so the factory's 2.8 meant for the source halves its light.
+# this as /json/info "gamma" and carries the string in its image. An image without it is taken for stock WLED 16,
+# whose show() puts gc.col's table on the whole frame (not on a realtime stream while if.live.no-gc is set), so the
+# factory's 2.8, meant for the source, acts on every effect pixel as well (README, GLORB facts).
 SOURCE_GAMMA = "source-0.14.4"
 OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
 # An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value
@@ -2111,7 +2120,8 @@ def _cmd_flash(a, access):
         refusal = release_refusal(a.firmware, info0.get("release"))
         if refusal:
             sys.exit(f"REFUSED: {refusal}")
-    # The lamp's gc.col sits on the source; an image without that would put it on every pixel and halve the light.
+    # The lamp's gc.col sits on the source; an image without the string is taken for stock, whose show() would put
+    # that table on the whole frame as well.
     # Set to 1 just before the upload (gamma_reset), so no refusal on the way leaves the lamp at 1.
     reset_gamma = info0.get("gamma") == SOURCE_GAMMA and colour_gamma(cfg0) != 1 and not image_has_source_gamma(a.firmware)
     gamma_before = cfg0["light"]["gc"] if reset_gamma else None

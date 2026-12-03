@@ -40,6 +40,7 @@
     },
     "live": {
       "maxbri": true,
+      "no-gc": true,
       "rlm": true
     },
     "nodes": {
@@ -70,6 +71,13 @@
           "text": ""
         }
       ]
+    }
+  },
+  "light": {
+    "gc": {
+      "bri": 1,
+      "col": 2.8,
+      "val": 2.8
     }
   },
   "nw": {

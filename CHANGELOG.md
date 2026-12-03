@@ -7,6 +7,21 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ## [Unreleased]
 
+- `fleet/colour-contract.json` (page: `fleet/colour-contract.md`) says what a written colour value means on each
+  lamp family: the two kinds of value (written value, duty) and the curves between them as formulas, per family the
+  `light.gc` and realtime settings, the `/json/info` markers and where the curve acts on each kind of content, nine
+  written values with their duty under each curve, one meaning per word, and where 2.8 comes from. It records what
+  the lamps run and chooses no curve. The page lists what is run against it and what nothing runs. Run in
+  `make test` (`tests/test_colour_contract.py`): the formulas as printed, the copies of table 2.8 and `wledlab.py`'s
+  inverse; the squid usermod's own `outputGamma()`, `put()` and palette registration, compiled with each family's
+  build flags; `mkgifs.py`'s `main()` from a rendered frame to the file it writes; what a rollout writes to each
+  lamp. Run by `fleet/check_colour_contract.py` on the configured source of the `fleet_glorb` and `fleet_esp32`
+  builds in CI: the settings read by the build's own parser, then a segment colour, palette 2, a per-LED colour, a
+  stream pixel, a value in the frame, a custom palette file and a drawn value of the usermod, through the build's
+  own functions and `show()`'s paint loop, every channel compared. Not run: the lamps themselves, the vendor
+  effects, the Exoy and cube images, `fleet_gledopto`, the usermod's three effects, `draw.js`. The Curtain's, the
+  Couch's and the Moon's overlays set `light.gc` and `if.live.no-gc` (the Moon's also `if.live.maxbri`) to what the
+  lamps hold. No value a lamp sends changes.
 - Each fleet image takes only the patches that act in it. `fleet/patches/` keeps the five every image takes; the five
   GLORB patches moved unchanged to `glorb/patches/`, which `fleet/build.sh` applies only to a checkout that builds a
   GLORB env and only `fleet_glorb`'s source names, and `telemetry-frames.patch` to `fleet/bench/`, which only

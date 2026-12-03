@@ -20,6 +20,14 @@ owns setup; the reversing record is `glorb/experiments/2026-08-31-reversing/NOTE
   Keep private addresses, personal/employer details and credentials out of this
   public repo; use the repo-local identity or a GitHub noreply address.
 
+Before you state or change anything about colour values (gamma, palettes, GIFs, a
+preset's colours, realtime streams, a lamp's `light.gc`), read the
+[colour contract](fleet/colour-contract.md): `fleet/colour-contract.json` says what a
+written value means on each lamp family, where its curve acts and where 2.8 comes
+from. State a lamp's curve there and in no other file; link to it and use its words.
+`light.gc` alone does not say where a table acts, and which curve the lamps run is
+the owner's open decision.
+
 Keep code/config comments at or below 20% of nonblank lines; preserve licenses,
 tool directives and runtime descriptions. Only the operator may grant a documented,
 file-specific exception. See the shared [maintenance policy](https://github.com/tyclab/flakelab/blob/main/docs/agents/maintenance.md)

@@ -248,7 +248,8 @@ class Install(unittest.TestCase):
 
     def test_a_source_gamma_overlay_is_refused_on_an_image_without_it(self):
         # The GLORB overrides carry the factory's gc 2.8 for an image that puts it on the source (/json/info "gamma");
-        # any other image puts it on every pixel and halves the light: before a flash, after a rollback or on stock.
+        # any other image is taken for stock WLED 16, whose show() would put it on the whole frame as well: before a
+        # flash, after a rollback or on stock.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
             overrides = json.load(f)
         self.cfg_file(overrides)
@@ -291,7 +292,7 @@ class Install(unittest.TestCase):
                 self.assertNotIn("wledlab", written[0])
 
     def test_an_overlay_without_a_condition_does_not_ask_for_the_gamma(self):
-        # The Exoy lamps take gc 2.8 on the output (fleet/overlays/exoy-*.json); their image has no source gamma.
+        # An overlay that sets light.gc and asks for no image, as for a lamp whose image has its table at the output.
         self.cfg_file({"light": {"gc": {"col": 2.8, "val": 2.8}}})
         wledlab._cmd_install(self.args)
         self.assertEqual(self.lamp.calls[-1][0], "post")

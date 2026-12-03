@@ -1,0 +1,344 @@
+{
+  "schema": 1,
+  "about": "What a written colour value means on each lamp family, and where the family's curve acts. colour-contract.md beside this file explains it. A lamp's curve belongs here: other files link to this one. A row's duty for the written values is the vectors row of its curve. This file records what the lamps run; it chooses no curve (see where_2.8_comes_from).",
+  "values": {
+    "written value": "the 0 to 255 number of one colour channel in a file, a preset, a palette, a cfg or an API call",
+    "duty": "the 0 to 255 number of one channel that a lamp hands to its LED bus, before the master brightness and the current limiter; an LED's light is proportional to it"
+  },
+  "curves": {
+    "none": {
+      "formula": "v",
+      "is": "the duty is the written value"
+    },
+    "table-G": {
+      "formula": "int((v / 255) ** G * 255 + 0.5)",
+      "is": "WLED's table for an exponent G, which is light.gc.val (WLED v16.0.1 wled00/colors.cpp:652-662, calcGammaTable; cfg.cpp:521-533)"
+    },
+    "srgb-decode": {
+      "formula": "int((c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4) * 255 + 0.5)",
+      "with": { "c": "v / 255" },
+      "is": "IEC 61966-2-1, from a screen value to light. No lamp family applies it. It is listed because a screen does: a colour taken from a screen or a website is a screen value"
+    }
+  },
+  "curves_read": "A formula is arithmetic over the written value v, 0 to 255, in Python's notation: ** is a power, int() cuts the fraction off, `a if test else b` chooses. G is the exponent in a curve's name (table-2.8: G is 2.8). The reader evaluates the formula itself, so the vectors below are what it gives",
+  "vectors": {
+    "written": [0, 15, 24, 28, 64, 128, 252, 254, 255],
+    "none": [0, 15, 24, 28, 64, 128, 252, 254, 255],
+    "table-2.8": [0, 0, 0, 1, 5, 37, 247, 252, 255],
+    "table-2.2": [0, 1, 1, 2, 12, 56, 248, 253, 255],
+    "srgb-decode": [0, 1, 2, 3, 13, 55, 248, 253, 255]
+  },
+  "vectors_chosen": "0 and 255, which every curve keeps; 24, 64 and 128; and for each table listed the lowest and the highest written value at which rounding its value and cutting it off differ (2.8: 28 and 252; 2.2: 15 and 254), so a table that rounds the other way does not pass",
+  "classes": {
+    "effect-pixel": "a pixel a stock WLED effect computes itself",
+    "builtin-palette": "a colour of one of WLED's built-in palettes; WLED 16.0.1 stores them for an output table of 2.2 (wled00/palettes.cpp:7-10)",
+    "custom-palette": "a stop of a custom palette file (paletteN.json)",
+    "segment-colour": "a segment colour slot (col in a preset or an API call, a colour picked in WLED or in Home Assistant), a palette built from the slots (2 to 5), and a per-LED colour of an API i write",
+    "gif": "a pixel of a GIF that the Image effect plays",
+    "vendor-effect": "a pixel of one of the family's own effects, ported from its original firmware",
+    "realtime": "a pixel of a realtime stream (DDP, E1.31, Art-Net)",
+    "squid-usermod": "a drawn value of tycstation_fx: a pixel of Squid Arms, Squid Skin or Squid Plankton, or a stop of the TycStation palette"
+  },
+  "acts": {
+    "output": "on every pixel of the finished frame, in show() (WLED v16.0.1 wled00/FX_fcn.cpp:1713 and 1723-1724)",
+    "source": "on the value when it enters the frame: a segment colour at each draw, a per-LED colour when it is written, a palette file at load, the usermod at each pixel it writes. Effects then blend values that already carry the curve",
+    "nowhere": "no curve: the duty is the written value"
+  },
+  "after_the_duty": "Every lamp then applies its master brightness and its current limiter (WLED v16.0.1 wled00/bus_manager.cpp:276; the GLORB build `(v * (bri + 1)) >> 8`, glorb/patches/glorb-output-stage.patch). The rows hold at segment opacity 255: below it WLED 16.0.1 puts the inverse table on the opacity where light.gc.col is not 1 (wled00/FX_fcn.cpp:1456; not in the GLORB build).",
+  "drawn": {
+    "what": "what curtain/squid/draw.js or usermods/tycstation_fx/tycstation_core.h computes for a look, before any table. As the code stands, every family gives a drawn value the duty that table 2.8 makes of it",
+    "curve": "table-2.8",
+    "gif": "curtain/squid/mkgifs.py stores the drawn value in a file for a family whose GIF pixels pass an output table of 2.8, and table 2.8 of it in a file for the GLORBs, whose GIF pixels pass none. A drawn pixel with every channel below 24 is stored black: table 2.8 is 0 up to 27.",
+    "usermod": "tycstation_fx writes the drawn value where the lamp's output table is on and its own table 2.8 of it where it is off (tycstation_fx.cpp outputGamma). It follows on or off, not the exponent: on a lamp whose output table has another exponent, that table acts."
+  },
+  "families": {
+    "curtain-couch-moon": {
+      "lamps": ["TycCurtain", "TycCouch", "TycMoon"],
+      "fleet_envs": ["fleet_gledopto", "fleet_esp32"],
+      "image": "fleet_gledopto (TycCurtain) and fleet_esp32 (TycCouch, TycMoon): WLED 16.0.1 with the patches of fleet/patches, none of which moves the table",
+      "cfg": {
+        "light.gc.bri": 1,
+        "light.gc.col": 2.8,
+        "light.gc.val": 2.8,
+        "if.live.no-gc": true,
+        "if.live.maxbri": true
+      },
+      "cfg_files": [
+        "curtain/h70b5-gledopto.json",
+        "fleet/overlays/couch-domraem.json",
+        "fleet/overlays/moon.json"
+      ],
+      "unpinned": [],
+      "info": { "product": "FOSS", "gamma": null },
+      "classes": {
+        "effect-pixel": {
+          "acts": "output",
+          "curve": "table-2.8",
+          "but": "16 lines of WLED 16.0.1's FX.cpp put WLED's inverse table on a value first; the output table then gives a duty near that value, not always the value itself (glossary, inverse of table G)"
+        },
+        "builtin-palette": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "custom-palette": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "segment-colour": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "gif": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "vendor-effect": null,
+        "realtime": {
+          "acts": "nowhere",
+          "curve": "none",
+          "then": "the master brightness is 255 while the stream plays (if.live.maxbri true; WLED v16.0.1 wled00/udp.cpp:437)",
+          "but": "with if.live.no-gc false the output table acts on the stream too"
+        },
+        "squid-usermod": {
+          "acts": "output",
+          "curve": "table-2.8"
+        }
+      }
+    },
+    "exoy": {
+      "lamps": ["TycDodecaLinks", "TycDodecaRechts"],
+      "fleet_envs": ["fleet_esp32"],
+      "image": "exoy_domraem, built by tyclab/tycExoyWled on this repository's fleet_esp32 env: the stock path of curtain-couch-moon and the 70 Exoy effects",
+      "cfg": {
+        "light.gc.bri": 1,
+        "light.gc.col": 2.8,
+        "light.gc.val": 2.8,
+        "if.live.no-gc": true,
+        "if.live.maxbri": true
+      },
+      "cfg_files": [
+        "fleet/overlays/exoy-links-domraem.json",
+        "fleet/overlays/exoy-rechts-domraem.json"
+      ],
+      "unpinned": ["if.live.no-gc"],
+      "unpinned_read": "GET /json/cfg of both lamps on 2026-12-02",
+      "info": { "product": "exoy_domraem", "gamma": null },
+      "images": [
+        {
+          "info": { "exoy_output": "original-direct" },
+          "cfg": { "um.Exoy.orig_limit": true },
+          "vendor-effect": "the Exoy effects' pixels are the original firmware's bus bytes: WLED puts neither its table nor its brightness on them, and its current limiter still caps them. The cfg files here set orig_limit true and ask for this image"
+        },
+        {
+          "info": { "exoy_output": null },
+          "cfg": { "um.Exoy.orig_limit": false },
+          "vendor-effect": "the Exoy effects' pixels skip WLED's table one by one; WLED's brightness and current limiter act on them. orig_limit true on such an image processes the output twice, so wledlab.py flash sets it false before one goes on"
+        }
+      ],
+      "observed": {
+        "date": "2026-12-02",
+        "how": "GET /json/cfg and /json/info of both lamps",
+        "info": { "exoy_output": null },
+        "cfg": { "um.Exoy.orig_limit": false },
+        "note": "both lamps run an image without the value (vid 2611290). The cfg files here ask for the image with it and set orig_limit true: install --cfg refuses them on these lamps until that image is on them"
+      },
+      "classes": {
+        "effect-pixel": {
+          "acts": "output",
+          "curve": "table-2.8",
+          "but": "16 lines of WLED 16.0.1's FX.cpp put WLED's inverse table on a value first; the output table then gives a duty near that value, not always the value itself (glossary, inverse of table G)"
+        },
+        "builtin-palette": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "custom-palette": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "segment-colour": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "gif": {
+          "acts": "output",
+          "curve": "table-2.8"
+        },
+        "vendor-effect": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "realtime": {
+          "acts": "nowhere",
+          "curve": "none",
+          "then": "the master brightness is 255 while the stream plays (if.live.maxbri true)",
+          "but": "with if.live.no-gc false the output table acts on the stream too"
+        },
+        "squid-usermod": {
+          "acts": "output",
+          "curve": "table-2.8"
+        }
+      }
+    },
+    "glorb": {
+      "lamps": ["TycGlorbLinks", "TycGlorbRechts"],
+      "fleet_envs": ["fleet_glorb"],
+      "image": "fleet_glorb: WLED 16.0.1 with the table where WLED 0.14.4, the factory firmware's base, has it (build flag WLED_GAMMA_AT_SOURCE, glorb/patches/glorb-source-gamma.patch)",
+      "cfg": {
+        "light.gc.bri": 1,
+        "light.gc.col": 2.8,
+        "light.gc.val": 2.8,
+        "if.live.no-gc": true,
+        "if.live.maxbri": true
+      },
+      "cfg_files": [
+        "fleet/overlays/glorb-links.json",
+        "fleet/overlays/glorb-rechts.json",
+        "glorb/wled16-port/cfg-overrides.json"
+      ],
+      "unpinned": ["if.live.maxbri"],
+      "unpinned_read": "GET /json/cfg of both lamps on 2026-12-02; the factory cfg (glorb/factory-0.14.4-GLORB.1.3/cfg.json) holds false",
+      "info": { "product": "FOSS", "gamma": "source-0.14.4" },
+      "classes": {
+        "effect-pixel": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "builtin-palette": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "custom-palette": {
+          "acts": "source",
+          "curve": "table-2.8",
+          "but": "a file with a non-null \"builtin\" key keeps its stops (no curve); the six port palettes carry one. A file without the key, or with \"builtin\": null, takes the table. The table is light.gc.val's whatever light.gc.col says"
+        },
+        "segment-colour": {
+          "acts": "source",
+          "curve": "table-2.8"
+        },
+        "gif": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "vendor-effect": {
+          "acts": "nowhere",
+          "curve": "none",
+          "but": "the six factory effects (glorb_fx) take segment colours and palettes as the rows above leave them"
+        },
+        "realtime": {
+          "acts": "nowhere",
+          "curve": "none",
+          "then": "the master brightness is 255 while the stream plays (if.live.maxbri true)",
+          "but": "with if.live.no-gc false the table acts on the stream at the source"
+        },
+        "squid-usermod": {
+          "acts": "source",
+          "curve": "table-2.8"
+        }
+      }
+    },
+    "cube": {
+      "lamps": ["HyperTycCube"],
+      "fleet_envs": ["fleet_esp32"],
+      "image": "cube_gl015, built by tyclab/tycHyperWled on this repository's fleet_esp32 env: the stock path and the 98 vendor effects (build flag HYPERCUBE_VENDOR_OUTPUT)",
+      "cfg": {
+        "light.gc.bri": 1,
+        "light.gc.col": 1,
+        "light.gc.val": 2.8,
+        "if.live.no-gc": true,
+        "if.live.maxbri": false
+      },
+      "cfg_files": ["fleet/overlays/cube-gl015.json"],
+      "unpinned": [
+        "light.gc.bri",
+        "light.gc.col",
+        "light.gc.val",
+        "if.live.no-gc",
+        "if.live.maxbri"
+      ],
+      "unpinned_read": "GET /json/cfg on 2026-12-02. tyclab/tycHyperWled's overlay (port/wled/overlays/cube-gl015.json) sets light.gc.col; no file sets the other four",
+      "info": { "product": "cube_gl015", "gamma": null },
+      "classes": {
+        "effect-pixel": {
+          "acts": "nowhere",
+          "curve": "none",
+          "but": "light.gc.val 2.8 still builds the inverse table, and 14 lines of WLED 16.0.1's FX.cpp put it on a value without asking whether the output table is on: here no output table follows, and the value leaves as the inverse table made it. Which of those effects the image holds is not checked"
+        },
+        "builtin-palette": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "custom-palette": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "segment-colour": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "gif": {
+          "acts": "nowhere",
+          "curve": "none"
+        },
+        "vendor-effect": {
+          "acts": "nowhere",
+          "curve": "none",
+          "then": "the vendor effects' pixels are the vendor output stage's bytes: WLED puts neither its table nor its master brightness on them"
+        },
+        "realtime": {
+          "acts": "nowhere",
+          "curve": "none",
+          "then": "the master brightness scales the stream (if.live.maxbri false)"
+        },
+        "squid-usermod": {
+          "acts": "source",
+          "curve": "table-2.8"
+        }
+      }
+    }
+  },
+  "cfg_files_outside": {
+    "fleet/remotes.json": "the remotes every lamp of the bundle gets after its own cfg files",
+    "fleet/overlays/spare3-gledopto.json": "a spare controller: no lamp, in no bundle",
+    "fleet/overlays/spare4-gledopto.json": "a spare controller: no lamp, in no bundle",
+    "fleet/overlays/spare5-domraem.json": "a spare controller: no lamp, in no bundle",
+    "fleet/overlays/spare6-domraem.json": "a spare controller: no lamp, in no bundle"
+  },
+  "glossary": {
+    "table G": "WLED's forward table for the exponent G (curves): table 2.8, table 2.2",
+    "inverse of table G": "a table from a duty towards a written value. WLED's own (`int(((d - 0.5) / 255) ** (1 / G) * 255 + 0.5)` for a duty d above 0, WLED v16.0.1 wled00/colors.cpp:657) is approximate: table G of its result is often one less than the duty (table 2.8: 5 gives 60, which table 2.8 makes 4; 128 gives 199, which it makes 127). wledlab.py's ginv() is another: the lowest written value whose table 2.8 value is nearest the duty",
+    "sRGB decode": "the IEC 61966-2-1 curve from a screen value to light (curves)",
+    "output table": "the table a lamp puts on every pixel of its finished frame. It is on when light.gc.col is not 1 and the image does not put the table on the source; its exponent is light.gc.val. In a family's rows it is the curve of effect-pixel, builtin-palette and gif where they act at the output",
+    "setting": "light.gc.bri, light.gc.col and light.gc.val as /json/cfg reads them. col is a switch (1 is off, any other number on), val the exponent, bri the same switch for the master brightness. WLED writes col and bri back as 1 or as val (cfg.cpp:1073-1075): a cfg file that sets another number never reads back as written",
+    "bus bytes": "the bytes on the data line, after the master brightness and the current limiter",
+    "pale": "the lowest channel is at least half the highest. Say in which values: the lightshow tests duty, mkgifs.py tests drawn values, and the two differ: under the power 2.8 without rounding a drawn ratio of 0.5 is 0.144 in duty, and the table rounds (drawn 128 and 64 are duty 37 and 5, ratio 0.135)",
+    "sender": "what sends a realtime stream to a lamp"
+  },
+  "not_alone": {
+    "the lamp's gamma": "say the setting (light.gc.col, light.gc.val) or the output table: a GLORB's setting reads 2.8 and its output has no table",
+    "gamma off": "say which: light.gc.col 1 (no output table, the inverse table still built from light.gc.val), or both at 1",
+    "encoded for gamma G": "say what the file holds: drawn values, table G of them, or the inverse of table G of them",
+    "decode": "say which curve and which way: the sRGB decode, or the inverse of table G",
+    "as drawn": "say what acts next: the file holds drawn values and the output table acts, or no curve acts",
+    "as sent": "say that no curve acts, and whether the master brightness does",
+    "linear": "say what is meant: light proportional to the value, no table applied, or straight interpolation",
+    "wire": "say duty for the value before the master brightness and the current limiter, bus bytes for the value after them",
+    "source": "say at the source for where a curve acts, sender for what sends a stream"
+  },
+  "where_2.8_comes_from": {
+    "fact": "2.8 is the default exponent of WLED up to 0.15; WLED 16.0.1's default is 2.2. The rows below say per family where its 2.8 comes from as far as a record shows. For TycMoon and for the cube no record shows it.",
+    "curtain-couch-moon": "The controllers that became TycCurtain's first and TycCouch's read light.gc 2.8 on stock WLED 0.15.3 and 0.15.1 before their flash to 16.0.1 on 2026-10-05, and after it: the cfg migration of that flash changes no key under light.gc. TycCurtain's present controller took the first one's cfg on 2026-10-07. No file records where TycMoon's value comes from.",
+    "exoy": "The overlays write 2.8 since 2026-11-18 (commit 893bc4e: \"as TycDodeca ran them\"). The two controllers that drove the lamps from 2026-11-18 to 2026-11-20 read 2.2 as they came, on factory WLED 16.0.1, on 2026-11-17. The factory value of the controllers in service since 2026-11-20 is not recorded.",
+    "glorb": "2.8 is the factory firmware's setting (WLED 0.14.4; glorb/factory-0.14.4-GLORB.1.3/cfg.json).",
+    "cube": "No file of this repository sets light.gc.val 2.8 on the cube; where it comes from is not recorded here.",
+    "decision": "None is recorded: no commit or file of this repository holds a decision for 2.8 or for 2.2. Which curve the lamps run is the owner's open decision.",
+    "sources": [
+      "WLED v0.14.4 wled00/wled.h:345 and v0.15.4 wled00/wled.h:399: `gammaCorrectVal _INIT(2.8f)`",
+      "WLED v16.0.1 wled00/wled.h:414: `gammaCorrectVal _INIT(2.2f)`",
+      "wledlab.py cfg_migrate_015_to_16: no key under light.gc or if.live.no-gc among its changes",
+      "fleet/README.md, Flash and Controller swap, 2026-10-07",
+      "the flash snapshots of 2026-10-05 and 2026-11-17 (private, outside git): /json/cfg before and after"
+    ]
+  }
+}

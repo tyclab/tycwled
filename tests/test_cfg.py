@@ -15,6 +15,8 @@ from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "fleet"))
+import check_colour_contract  # noqa: E402
 import wledlab  # noqa: E402
 
 OVERRIDES = {"light": {"gc": {"bri": 1.0, "col": 1.0, "val": 1.0}}, "hw": {"led": {"maxpwr": 2800, "fps": 42}},
@@ -88,6 +90,21 @@ DODECA = {"fleet/overlays/exoy-links-domraem.json": "TycDodecaLinks",
 CURTAIN = "curtain/h70b5-gledopto.json"
 
 
+def without(cfg, keys):
+    """The cfg without these dotted keys, and without a block they leave empty."""
+    out = json.loads(json.dumps(cfg))
+    for key in keys:
+        *blocks, leaf = key.split(".")
+        nodes = [out]
+        for block in blocks:
+            nodes.append(nodes[-1].get(block, {}))
+        nodes[-1].pop(leaf, None)
+        for node, block in zip(nodes[-2::-1], blocks[::-1]):
+            if node.get(block) == {}:
+                del node[block]
+    return out
+
+
 class Overlays(unittest.TestCase):
     """Every `install --cfg` overlay: the curtain's and fleet/overlays/*.json (fleet/README.md, Flash and Spares)."""
 
@@ -96,12 +113,14 @@ class Overlays(unittest.TestCase):
             return json.load(f)
 
     def overlays(self):
-        # One that sets only the lamp's name (the Moon's, the GLORBs') writes nothing a rule reads.
+        # One that sets only the lamp's name (the GLORBs'), or its name and the gamma and realtime keys of its family's
+        # row in fleet/colour-contract.json (the Moon's), writes nothing a rule here reads.
         found = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "fleet", "overlays", "*.json"))
                        if not p.endswith("-presets.json"))
         self.assertTrue(found, "no overlay in fleet/overlays")
         cfgs = [(path, self.load(path)) for path in [CURTAIN, *found]]
-        return [(path, cfg) for path, cfg in cfgs if cfg != {"id": {"name": cfg.get("id", {}).get("name")}}]
+        return [(path, cfg) for path, cfg in cfgs
+                if without(cfg, check_colour_contract.KEYS) != {"id": {"name": cfg.get("id", {}).get("name")}}]
 
     def test_syslog_host_is_the_mdns_name_and_ota_crosses_subnets(self):
         # An overlay that sets the lamp's identity names its mDNS name and the same syslog host; the cube's sets none.
