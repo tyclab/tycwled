@@ -264,7 +264,7 @@ const LOOPS = {
 };
 
 // The other lamps (a strip, a small matrix): the mark's gradient along the row, blue end to red end, with arm waves
-// running outward from the middle; half the waves on rows under 16 wide. Drawn for a lamp that applies WLED's 2.8.
+// running outward from the middle; half the waves on rows under 16 wide. Drawn values (fleet/colour-contract.md).
 function armWaves(w, h) {
   const { L, delay, waves } = LOOK.arms, k = TAU * (w >= 16 ? waves : waves / 2) / (w / 2);
   return { w, h, L, delay, draw(g, t) {
@@ -288,7 +288,8 @@ function tycFlow(w, h) {
 // longitude 2π(x + .5) / 20, as the lightshow places it (lightshow #124). look(u, d, t)
 // gives [colour, level] at u, -1 to 1 across the front display, d the angle from the front's centre, lon the column's
 // longitude in turns from the front, -.5 to .5. A back LED shows its mirror image on the front (operator, 2026-11-09:
-// "a 'front' display and backside ambient"). No output gamma: the GLORB build puts none on its wire.
+// "a 'front' display and backside ambient"). lampGamma 1: no table acts on a GLORB's GIF pixels, so mkgifs.py stores
+// table 2.8 of the drawn values, their duty (fleet/colour-contract.md).
 function ball(L, delay, look) {
   const { front, span, backLevel } = LOOK.ball, half = Math.min(1, span) * Math.PI;
   return { w: 20, h: 6, lampGamma: 1, L, delay, draw(g, t) {
@@ -306,7 +307,7 @@ function ball(L, delay, look) {
 // and the gradient out to red and back to blue (poles) lies once round the ball and turns round it once a loop: `dir`
 // 1 towards higher columns (TycGlorbRechts, by the window), -1 the other way (TycGlorbLinks; operator, 2026-11-25:
 // "clour should rotate in the other direction on left one"). The level is set in light and drawn as its 2.8th root,
-// which the file's 2.8 table turns back into that light; every LED then moves by at most 2 counts a frame at 45
+// which table 2.8 in mkgifs.py turns back into that level as duty; every LED then moves by at most 2 counts a frame at 45
 // (tests/test_squid_gifs.py). One colour table for the whole loop would round the levels by more than that step: each
 // frame carries its own.
 const ballArms = dir => {

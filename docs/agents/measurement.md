@@ -2,10 +2,15 @@
 
 Read for this topic; paths below are relative to the repository root unless stated otherwise.
 
-- Stock WLED 16 gammas every rendered pixel; the fork does not. `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`)
-  puts the gamma on the source as 0.14.4 and none on the output, so the port carries the factory's `gc`
-  2.8 (`glorb/wled16-port/cfg-overrides.json`); on a stock 16 image that `gc` halves the light. With
-  matched gamma, the lamps' own mA estimates are comparable and `verify` checks the current ratio.
+- What a colour value means on each lamp family, where its curve acts and what a realtime stream gets is in
+  the [colour contract](../../fleet/colour-contract.md): read it before any statement about gamma, on any lamp.
+- For the GLORB port: stock WLED 16 puts its table on every pixel of the finished frame (on a realtime stream
+  only while `if.live.no-gc` is false); the fork puts it on colours at the source. `fleet_glorb`
+  (`WLED_GAMMA_AT_SOURCE`) does as the fork and puts none on the output, so the port carries the factory's
+  `light.gc` (`glorb/wled16-port/cfg-overrides.json`). On a stock 16 image that setting put the table on every
+  effect pixel too: the port's own current estimate fell to 0.473, 0.588 and 0.699 of the factory lamp's on
+  presets 4, 2 and 9 (README, GLORB facts). With the table in the same place on both lamps, their own mA
+  estimates are comparable and `verify` checks the current ratio.
 - 0.14 writes effects THROUGH the ledmap: the 40 unmapped cells drop writes and read black —
   energy sinks in fade/blur loops. The usermod reproduces this via `glorb_cellMapped()` in
   `glorb_fx.cpp`; do not remove that gating.
@@ -20,8 +25,10 @@ Read for this topic; paths below are relative to the repository root unless stat
   as positive control. `peak %` is post-AGC and frame-change is gated on `sampleAvg > 0.25` — both
   produced false positives, and a working mic scores near zero on `peak %`.
 - Measure over >= 100 s: colour cycles run 30–50 s and short windows swing hue phase +-25 %.
-- Liveview is pre-gamma on both firmwares; it cannot see the output stage — only the current
-  ratio can.
+- Liveview shows the frame, the value before `show()`'s output table (WLED 16.0.1 `ws.cpp:231` reads
+  `strip.getPixelColor()`). On `fleet_glorb`, whose output has no table, that value is the duty; on a lamp with
+  an output table it is what the table then takes. On no lamp does it show the bus bytes that the master
+  brightness and the current limiter make of the duty: only the lamp's current estimate sees those.
 - Set a preset with `POST /json/state {"ps":N}`; a Home Assistant `light.turn_on` overrides it.
   One measurement job per lamp at a time. WLED silently ignores a JSON POST without
   `Content-Type: application/json` (a bare `curl -d`).

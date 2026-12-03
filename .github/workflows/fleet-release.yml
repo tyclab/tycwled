@@ -15,6 +15,8 @@ on:
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
       - fleet/check_glorb_icache.py
+      - fleet/check_colour_contract.py
+      - fleet/colour-contract.json
       - fleet/platformio_override.ini
       - fleet/patches/**
       - fleet/check_image_heap.py
@@ -30,6 +32,8 @@ on:
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
       - fleet/check_glorb_icache.py
+      - fleet/check_colour_contract.py
+      - fleet/colour-contract.json
       - fleet/platformio_override.ini
       - fleet/patches/**
       - fleet/check_image_heap.py
@@ -125,7 +129,11 @@ jobs:
           vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
           [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
-      - name: Check GLORB microphone filter, envelope, engine and memory layout
+      # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
+      # the fleet_esp32 leg below; fleet_gledopto has no run of its own. The contract is no image input: a pull request
+      # or main push that changes it builds every image and so runs both, and no release rebuilds an image for it. A
+      # tag whose images are all carried skips this job, and with it the check, on that run.
+      - name: Check GLORB microphone filter, envelope, engine, memory layout and colour contract rows
         if: matrix.env == 'fleet_glorb'
         run: |
           python fleet/check_glorb_icache.py fleet/out/fleet_glorb.bin fleet/out/fleet_glorb.elf
@@ -133,6 +141,7 @@ jobs:
           python fleet/check_glorb_mic_filter.py ../WLED-v16.0.1/compile_commands.json
           python fleet/check_glorb_envelope.py ../WLED-v16.0.1/compile_commands.json
           python fleet/check_glorb_engine.py ../WLED-v16.0.1/compile_commands.json
+          python fleet/check_colour_contract.py ../WLED-v16.0.1/compile_commands.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.env }}
@@ -141,11 +150,12 @@ jobs:
           retention-days: 7
       # One classic-ESP32 leg is enough: every env compiles the same image_loader.cpp, and the check models that chip's
       # heap, and an ESP32-S3's with PSRAM. It runs the reversed patches and 27 planted faults too (check_image_heap.py).
-      - name: Check the Image effect's heap floor on the configured source
+      - name: Check the Image effect's heap floor and the colour contract's rows on the configured source
         if: matrix.env == 'fleet_esp32'
         run: |
           pio run --project-dir ../WLED-v16.0.1 --environment fleet_esp32 --target compiledb
           python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json
+          python fleet/check_colour_contract.py ../WLED-v16.0.1/compile_commands.json
 
   publish:
     needs: [plan, build]

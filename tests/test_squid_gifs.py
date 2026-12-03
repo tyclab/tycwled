@@ -14,9 +14,11 @@ import mkgifs  # noqa: E402
 import wledlab  # noqa: E402
 from test_tycstation_fx import gif_decode  # noqa: E402
 
-# file -> (width, height, frames, the lamp's colour gamma): the curtain's ledmap (its TycStation logo one still frame),
-# the couch strip, a GLORB's raster, the Moon's matrix, an Exoy lamp's matrix (30 edges of 16 LEDs). A lamp at gamma
-# 1.0 (the GLORBs) gets the 2.8 table's values in the file.
+# file -> (width, height, frames, table): the curtain's ledmap (its TycStation logo one still frame), the couch strip, a
+# GLORB's raster, the Moon's matrix, an Exoy lamp's matrix (30 edges of 16 LEDs). table is draw.js's lampGamma
+# (fleet/colour-contract.md): 2.8, the file holds drawn values and its lamp's output table 2.8 makes them duty; 1, no
+# table acts on its lamp's GIF pixels (the GLORBs, whose light.gc reads 2.8 all the same) and the file holds table 2.8
+# of the drawn values. tests/test_colour_contract.py holds this column against each family's row.
 GIFS = {
     "curtain/squid-breathing.gif": (68, 42, 200, 2.8), "curtain/squid-ink.gif": (68, 42, 120, 2.8),
     "curtain/squid-deepsea.gif": (68, 42, 200, 2.8), "curtain/squid-eyes.gif": (68, 42, 200, 2.8),
@@ -33,7 +35,7 @@ ROOM_COLUMN = 10
 # A GLORB as it plays its arm waves (fleet_glorb, WLED 0.14.4's engine on 16.0.1): service() draws once more than
 # 1000 / fps ms have passed (glorb-frame-interval.patch); the Image effect (image_loader.cpp, Speed 128) shows the next GIF
 # frame on the first draw at least one GIF delay after the last; the bus scales each channel by the lamp's brightness as
-# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). An LED's light is linear in its wire value.
+# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). An LED's light is proportional to its bus byte.
 # The waves were reviewed on WLED 16's video scaling, whose 23 levels at brightness 45 were 2 counts apart: one step
 # was 2/255 of a channel's full light. The factory scaling has 46 levels there, so 2 counts are one old step of light.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
@@ -81,9 +83,9 @@ class SquidGifs(unittest.TestCase):
                 self.assertEqual(wledlab.gif_frames(raw), frames)
                 self.assertIn(b"NETSCAPE2.0\x03\x01\x00\x00\x00", raw, "loops forever")
 
-    def test_the_gamma_one_files_hold_wire_values_and_the_others_hold_drawn_values(self):
+    def test_the_files_no_table_acts_on_hold_duty_and_the_others_hold_drawn_values(self):
         # The row's blue end is the mark's (90, 162, 255) at some level: drawn, its red is about a third of its blue;
-        # after WLED's 2.8 table it is about a twentieth.
+        # after table 2.8 it is about a twentieth.
         for path, (_, _, _, gamma) in GIFS.items():
             if not path.startswith("fleet/squid/squid-arms-"):
                 continue
@@ -96,7 +98,7 @@ class SquidGifs(unittest.TestCase):
 
     def test_no_pixel_is_pale_on_its_lamp(self):
         # Operator, 2026-11-18: "no white except it is white really selected"; none of these looks selects white. Every
-        # GIF committed in the table's folders: one the table gives no lamp gamma fails here.
+        # GIF committed in the record's folders: one the record lacks fails here.
         found = sorted({os.path.relpath(gif, ROOT) for path in GIFS
                         for gif in glob.glob(os.path.join(ROOT, os.path.dirname(path), "*.gif"))})
         self.assertTrue(found, "no committed GIF")
@@ -167,7 +169,7 @@ class SquidGifs(unittest.TestCase):
             self.assertLessEqual(apart(links[f], want), 1, f"frame {f}")
         self.assertGreater(apart(links[n // 4], rechts[n // 4]), 1, "the two files are not the same")
 
-    def test_the_check_finds_white_lavender_and_a_pale_wire_value(self):
+    def test_the_check_finds_white_lavender_and_a_pale_colour_held_as_duty(self):
         self.assertEqual(mkgifs.pale_entries([(0, 0, 0), (255, 255, 255), (180, 140, 245), (90, 162, 255)], 2.8),
                          [(255, 255, 255), (180, 140, 245)])
         lavender = tuple(mkgifs.GAMMA_28[v] for v in (180, 140, 245))

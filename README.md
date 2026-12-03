@@ -241,8 +241,10 @@ Two measurement rules learned the hard way:
   serve the liveview _pre-gamma_, so two lamps can match on every captured
   metric and still look completely different to the eye. That is exactly what
   happened: with `gc` set to the factory's 2.8 the port's frames matched the
-  fork's to within 2 % while it drew half the current, because WLED 16
-  gamma-corrects every rendered pixel and 0.14.4 never does. So `verify` checks
+  fork's to within 2 % while its current estimate was 0.47 to 0.70 of the
+  fork's (GLORB facts), because WLED 16
+  puts its table on every pixel of an effect's frame at the output and 0.14.4
+  puts none there. So `verify` checks
   the current ratio, and a ratio far off 1.0 while the frame metrics agree means
   the two lamps disagree about gamma.
 - **V alone cannot see a washed-out port.** Saturation is its own criterion.
@@ -267,6 +269,8 @@ Two measurement rules learned the hard way:
   TycStation palette as a usermod palette, in every fleet build.
 - `fleet/` — the builds our fleet runs, how they are released (a `fleet-*` tag)
   and flashed (`wledlab.py flash`, from tycpve's `wled:flash` job).
+  `fleet/colour-contract.json` says what a written colour value means on each
+  lamp family and where its curve acts (`fleet/colour-contract.md`).
 
 ## GLORB facts worth not rediscovering
 
@@ -284,11 +288,14 @@ Two measurement rules learned the hard way:
   200–195; WLED loads a custom palette through the same
   `loadDynamicGradientPalette` as a built-in gradient, so identical stops give
   an identical `CRGBPalette16`.
-- **Gamma sits on the source, never on the output.** WLED 0.14.4
-  gamma-corrects user-set colours, palettes 2-5, per-LED JSON colours, realtime
-  input (unless `no-gc`) and custom palette files at load, never rendered
-  effect output; stock WLED 16 gamma-corrects the whole frame in `show()`. On a
-  stock 16 build the factory's `gc 2.8` therefore cost half the light output
+- **On the GLORB build the table sits at the source, never at the output.**
+  The other lamp families differ: what a colour value means on each, and where
+  its curve acts, is in the [colour contract](fleet/colour-contract.md). WLED
+  0.14.4 gamma-corrects user-set colours, palettes 2-5, per-LED JSON colours,
+  realtime input (unless `no-gc`) and custom palette files at load, never
+  rendered effect output; stock WLED 16 gamma-corrects the whole frame in
+  `show()`, a realtime stream only while `if.live.no-gc` is false. On a
+  stock 16 build the factory's `gc 2.8` therefore dimmed every effect pixel
   (current ratios on presets 4/2/9 0.473/0.588/0.699, 1.047/1.104/0.979 at
   `gc` 1.0). `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`) puts the gamma where
   0.14.4 does, as `gc.col`/`gc.val` say, forces the output gamma off and
@@ -372,6 +379,7 @@ Two measurement rules learned the hard way:
 | Ledmap and palettes read back byte-exact, presets compared JSON-equal; every preset applied and all segments compared | `install`                                                       |
 | Current ratio within ±15 % (n/a under 50 mA ABL estimate); brightness and saturation measured from the frames         | `verify`                                                        |
 | Both lamps captured simultaneously over the same window; hue/saturation only from cells bright enough to have a hue   | `verify`, `compare`                                             |
+| A written colour value's meaning is stated in one file; what its page lists as run is held against it                 | `tests/test_colour_contract.py`, `check_colour_contract.py`     |
 
 CI (`.github/workflows/ci.yml`) runs `make lint`, the private-data check on every
 commit of a pull request, `make test` and a gitleaks

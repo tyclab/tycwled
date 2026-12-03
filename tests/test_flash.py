@@ -788,7 +788,7 @@ class SpareMigration(unittest.TestCase):
 
 class GammaPlacement(unittest.TestCase):
     """A GLORB's factory gc 2.8 sits on the source in fleet_glorb (/json/info "gamma" "source-0.14.4", the same string in
-    its image); an image without it puts that gamma on every pixel and halves the light. flash resets the lamp's
+    its image); an image without it puts that gamma on every pixel and dims the lamp. flash resets the lamp's
     colour gamma to 1 before such an image goes on, and leaves every other case alone."""
 
     GLORB = {"ver": "16.0.1", "release": "ESP32-S3_8MB_qspi", "mac": "00005e005302"}
@@ -908,7 +908,8 @@ class GammaPlacement(unittest.TestCase):
         self.assertEqual(cfg["light"]["gc"]["col"], 2.8)
 
     def test_a_lamp_whose_gamma_sits_on_the_output_is_left_alone(self):
-        # The curtain, the couch, the Moon and the Exoys run gc 2.8 on the output on purpose; a GLORB at gc 1 needs nothing.
+        # An image without the marker has its table at the output, where its light.gc belongs (the families in
+        # fleet/colour-contract.md); a GLORB whose light.gc.col reads 1 needs nothing.
         for info, gc in ((self.GLORB | {"release": "ESP32"}, {"col": 2.8, "val": 2.8}),
                          (self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 1, "val": 1})):
             with self.subTest(info=info, gc=gc):

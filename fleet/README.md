@@ -14,10 +14,16 @@ All environments build WLED v16.0.1 with [`syslog_events`](../usermods/syslog_ev
 events to the fleet collector on UDP port 1515, and [`tycstation_fx`](../usermods/tycstation_fx/),
 which provides the squid effects. Controller addresses and hardware IDs are in the private inventory.
 
+What a colour value in a preset, palette, GIF or stream means on each lamp, and where each lamp's curve acts, is in
+the [colour contract](colour-contract.md) ([`colour-contract.json`](colour-contract.json)): read it before anything
+about gamma, and state a lamp's curve there, not here.
+
 The Lamp column is each controller's `id.name`, the name the WLED app shows (TycStation names since
-2026-11-17). Its overlay carries it: the Moon and the GLORBs have overlays that hold only that name,
-[`overlays/moon.json`](overlays/moon.json), [`overlays/glorb-links.json`](overlays/glorb-links.json)
-and [`overlays/glorb-rechts.json`](overlays/glorb-rechts.json). Home Assistant and the lightshow reach
+2026-11-17). Its overlay carries it: the GLORBs' overlays hold only that name,
+[`overlays/glorb-links.json`](overlays/glorb-links.json) and
+[`overlays/glorb-rechts.json`](overlays/glorb-rechts.json), and the Moon's,
+[`overlays/moon.json`](overlays/moon.json), that name and the keys of its row in the
+[colour contract](colour-contract.md). Home Assistant and the lightshow reach
 the controllers by host, so a name leaves hosts, mDNS names and Home Assistant entity ids alone.
 
 The overlays below rely on #5885's partial-config fix (`patches/5885-partial-config.patch`, in every
@@ -158,8 +164,8 @@ dodecahedron; since 2026-11-20 one with an I2S microphone, order "ESP32 Mic UART
 DOM-WLE-A without one): TycDodecaLinks drives the left lamp at the kitchen end, TycDodecaRechts the right
 lamp at the window end; the data wire is on GPIO 16. Their identity, boot preset, the one output,
 its limit, the 30×16 matrix (one vertical panel, top start, not serpentine: row y is LED y of an
-edge), gamma 2.8, forced full brightness for a live stream, no brightness from WLED sync
-(`if.sync.recv.bri` false, see Remote) and AudioReactive are in
+edge), the `light.gc` and `if.live.maxbri` of their row in the [colour contract](colour-contract.md), no brightness
+from WLED sync (`if.sync.recv.bri` false, see Remote) and AudioReactive are in
 [`overlays/exoy-links-domraem.json`](overlays/exoy-links-domraem.json) and
 [`overlays/exoy-rechts-domraem.json`](overlays/exoy-rechts-domraem.json). Each lamp hears its own
 microphone: generic I2S (AudioReactive type 1) on SD 26, WS 5, SCK 21, as the controllers came and as
@@ -167,13 +173,16 @@ the couch's DOM-WLE-ADM has it; AudioReactive reads a changed microphone setting
 Sound sync is off (`sync.mode` 0). From 2026-11-18 to 2026-11-20 the DOM-WLE-As, which have no
 microphone, received the couch's sound sync. The output is limited to
 6000 mA at 55 mA per LED (operator, 2026-11-18: "set limit back to 6A"; 6500 mA each while one
-black GL-C-618WL drove both lamps from one 5 V 12 A supply). `um.Exoy.orig_limit` true: the Exoy effects
-send the original firmware's wire bytes without WLED's gamma and brightness; WLED's brightness 60 to 255 goes
-into the engine as the original's brightness (below 60 the engine runs at 60 and WLED dims the rest), and the
-same 6000 mA limit caps them (tyclab/tycExoyWled image of branch `fix/exoy-factory-engine-20261130` and later;
-both lamps had false saved, which an image keeps; check: tycExoyWled `wled/tools/check_lamp.py`). Only
-that image reports `/json/info` `"exoy_output": "original-direct"`, and the overlays ask for it (`"wledlab"`):
-`install --cfg` refuses them on an older Exoy image, which would process the output twice. The Exoy engine renders each scene
+black GL-C-618WL drove both lamps from one 5 V 12 A supply). The overlays set `um.Exoy.orig_limit` true and ask
+for an image that reports `/json/info` `"exoy_output": "original-direct"` (`"wledlab"`; tyclab/tycExoyWled, branch
+`fix/exoy-factory-engine-20261130` and later): `install --cfg` refuses them on an Exoy image without it, which
+would process the output twice. What the Exoy effects' pixels pass on an image with that value and on one without
+is in the [colour contract](colour-contract.md) (`exoy`, `vendor-effect`), and so is which of the two the lamps ran
+when they were last read. On an image with it WLED's brightness 60
+to 255 goes into the engine as the original's brightness (below 60 the engine runs at 60 and WLED dims the rest),
+and the same 6000 mA limit caps the effects. A flash keeps the `orig_limit` a lamp has saved, and `flash` sets it
+false before an image without the value goes on (Flash); check a lamp with tycExoyWled
+`wled/tools/check_lamp.py`. The Exoy engine renders each scene
 at its own frame period (`um.Exoy.period_us` 0, for image vid 2611181 and later; an older image
 reads 0 as 11 ms): the unchanged original firmware's mean frame time in that scene in the emulator,
 18.4 to 19.9 ms for 67 scenes, 22.5 ms for Rhythm Run and Gloze and 16.0 ms for the static Custom
@@ -242,27 +251,27 @@ levels by more than a step, so the file carries one table per frame (`frameTable
 decoder reads them).
 
 No look carries white or a pale colour (operator, 2026-11-18: "no white except it is white really
-selected"; pale as the lightshow's `isPale`: the lowest channel half the highest or more). Canvas and
+selected"). Pale is the lowest channel half the highest or more, tested on the drawn values; the lightshow's
+`isPale` tests the same ratio on duty ([colour contract](colour-contract.md), Words). Canvas and
 CSS mix the website's colours channel by channel and meet slightly below that line between blue and
 violet and between violet and red, so `mkgifs.py` holds every drawn colour at least as saturated as
-`--violet` and refuses a colour table with a pale entry; `tests/test_squid_gifs.py` checks every
-committed GIF on its lamp's gamma.
+`--violet` and refuses a colour table with a pale entry; `tests/test_squid_gifs.py` checks the drawn values of
+every committed GIF.
 
-The files are drawn for a lamp that applies WLED's output gamma of 2.8, as the curtain, the
-couch, the Moon and the Exoy lamps do. The GLORBs' build applies no gamma to the output (its gamma sits
-on segment colours and palettes, as the factory's WLED 0.14.4; README, GLORB facts), so their `20x6`
-files hold the values that table gives the other lamps: every lamp then puts the same values on the
-wire. A lamp whose output gamma changes needs its file regenerated.
+The looks are drawn values ([colour contract](colour-contract.md), Drawn values). A file holds them where its
+lamp's output table acts on GIF pixels. Where no table does, on the GLORBs, the `20x6` files hold the duty that the
+other lamps' table makes of them, so every lamp hands its LEDs the same duty. Which table that is, on which family,
+and where it comes from is in the contract; a lamp whose row there changes needs its file regenerated.
 
 ## TycStation effects
 
 [`tycstation_fx`](../usermods/tycstation_fx/) runs the squid's patterns as code: Squid Arms
 (the arm waves above), Squid Skin (the curtain's chromatophore cells) and Squid Plankton (the
 deep-sea loop's water), on any segment, with Speed, a Sound slider for AudioReactive's volume
-and one size slider each. It also registers the TycStation palette as usermod palette 255,
-encoded for each lamp's gamma setting at runtime. WLED assigns the effect IDs at boot (142,
-169 and 170 on `fleet_esp32` and `fleet_gledopto` and 222 to 224 on `fleet_glorb`, by the
-v16.0.1 effect table), so presets name them. The squid figure stays a GIF.
+and one size slider each. It also registers the TycStation palette as usermod palette 255; its stops
+follow whether the lamp's output table is on ([colour contract](colour-contract.md), `squid-usermod`).
+WLED assigns the effect IDs at boot (142, 169 and 170 on `fleet_esp32` and `fleet_gledopto` and 222 to
+224 on `fleet_glorb`, by the v16.0.1 effect table), so presets name them. The squid figure stays a GIF.
 
 Every lamp runs a build with it. The palette is "TycStation 0" in a lamp's palette list, so
 any stock effect can run in the brand colours.
@@ -291,7 +300,9 @@ ESP-NOW on, which that job left as each lamp had it (on 2026-12-01 every reachab
 name is a plain file name, not `tyclamps.json` or `presets.json`, without `cfg.json` or `sec` in it and not starting
 with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never serves one that holds `sec`, and takes
 `index.*` for its own page. [`bundle.py`](bundle.py) assembles and checks the bundle from the files tracked at the
-tagged commit.
+tagged commit. The [colour contract](colour-contract.md) and its check, `check_colour_contract.py`, which the
+`fleet_glorb` and `fleet_esp32` builds run in CI, are no part of a bundle and no image input: a change to them
+rebuilds no image. Read the contract from the repository at the release's tag.
 
 A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
 [`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
