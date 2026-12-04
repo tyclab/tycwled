@@ -80,6 +80,29 @@ class Generator(unittest.TestCase):
                 self.assertNotIn("decodes to", output)
 
 
+    def test_matching_decoder_bytes_require_successful_completion(self):
+        for status in (0, 9):
+            with self.subTest(status=status):
+                code, output = self.generate({"proof": self.loop()}, status=status, diagnostic=b"decoder failed")
+                if status:
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("decoder failed", str(code))
+                    self.assertNotIn("decodes to", output)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertIn("decodes to", output)
+
+    def test_renderer_frames_require_successful_completion(self):
+        rendered = '<pre id="out">' + json.dumps({"proof": self.loop()}) + '</pre>'
+        answer = SimpleNamespace(stdout=rendered.encode(), stderr=b"renderer failed", returncode=9)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                self.assertRaises(SystemExit) as result:
+            mkgifs.render("unused", directory)
+        self.assertNotEqual(result.exception.code, 0)
+        self.assertIn("renderer failed", str(result.exception.code))
+
+
 class SquidGifs(unittest.TestCase):
     def test_every_loop_has_its_lamps_size_and_frame_count(self):
         for path, (width, height, frames, _) in GIFS.items():

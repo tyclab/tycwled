@@ -111,6 +111,8 @@ def render(chrome, workdir):
     r = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=60000",
                         "--dump-dom", "file://" + page], capture_output=True, env=env, timeout=300)
     os.remove(page)
+    if r.returncode:
+        sys.exit(f"Chromium failed (exit {r.returncode})\n" + r.stderr.decode("utf-8", "replace")[-600:])
     m = re.search(r'<pre id="out">(.*?)</pre>', r.stdout.decode("utf-8", "replace"), re.S)
     if not m:
         sys.exit("Chromium returned no frames\n" + r.stderr.decode()[-600:])
@@ -262,7 +264,10 @@ def main():
             f.write(gif(tables, frames, round(r["delay"] * 100), r["w"], r["h"]))
         check = "not decoded"
         if a.magick:
-            got = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120).stdout
+            decoded = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120)
+            if decoded.returncode:
+                sys.exit(f"{name}: decoder failed (exit {decoded.returncode})\n" + decoded.stderr.decode("utf-8", "replace")[-600:])
+            got = decoded.stdout
             want = b"".join(bytes(pal[i]) for f, pal in zip(frames, shown) for i in f)
             check = "decodes to the rendered frames" if got == want else "DECODE MISMATCH"
             bad += got != want
