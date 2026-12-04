@@ -2446,6 +2446,7 @@ def _deploy(a, workdir, report, stage, looks):
     marker = read_marker(a.host)
     same_tag = marker is not None and marker.get("tag") == lamp["tag"]
     if same_tag and marker.get("state") == "done" and info.get("vid") == lamp["vid"] and not a.force:
+        report["reason"] = "build number and done marker match; installed files and locks not checked"
         return "current"
     if same_tag and marker.get("state") == "deploying" and not a.force:
         reason = f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again"

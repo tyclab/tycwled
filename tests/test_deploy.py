@@ -242,13 +242,23 @@ class Deploy(Rollout):
         line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, files=(("squid-eyes.gif", gif("squid-ink.gif")),)))
         self.assertEqual((line["result"], line["look"], lamp.state()["pl"]), ("deployed", "left", 0))
 
+    def test_current_names_only_the_marker_and_build_evidence(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        lamp.files.pop("/presets.json")
+        lamp.files.pop("/squid-eyes.gif")
+        line = self.deploy(lamp, self.a)
+        self.assertEqual(line["result"], "current")
+        self.assertEqual(line["reason"], "build number and done marker match; installed files and locks not checked")
+        self.assertEqual([r[1] for r in lamp.requests], ["/json/info", "/tyclamps.json"])
+        self.assertEqual(writes(lamp), [])
+
     def test_a_current_lamp_and_a_plan_write_and_unlock_nothing(self):
         lamp = self.moon()
         line = self.deploy(lamp, self.a)
         self.assertEqual((writes(lamp), unlocks(lamp), [r[0] for r in lamp.requests]), ([], [], ["GET", "GET"]))
         self.assertEqual(line, {"lamp": "moon", "result": "current", "stage": None, "from_vid": OLD,
                                                      "to_vid": OLD, "flashed": False, "written": [], "look": "untouched",
-                                                     "reason": None})
+                                                     "reason": "build number and done marker match; installed files and locks not checked"})
         for found in ({}, {"pin": "", "ota_lock": False}):
             with self.subTest(found=found):
                 lamp = self.moon(**found)
