@@ -143,6 +143,14 @@ class AcceptancePolicy(unittest.TestCase):
         self.assertNotIn("PASS", summary)
         self.assertEqual(self.rescore_code, 1)
 
+    def test_rescore_rejects_nonfinite_windows(self):
+        for window in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(window=window):
+                summary = self.rescore(self.frames(), window=window)
+                self.assertEqual(self.rescore_code, 1, summary)
+                self.assertIn("window unavailable", summary)
+                self.assertNotIn("PASS", summary)
+
     def test_equal_current_does_not_hide_a_structural_failure(self):
         for blue, expected in ((False, 0), (True, 1)):
             with self.subTest(blue=blue):

@@ -778,7 +778,7 @@ def capture_is_healthy(h, seconds=None, expect_cells=None):
         bad.append("frame size changes mid-capture")
     if expect_cells and h["cells"] != expect_cells:
         bad.append(f"{h['cells']} cells, expected {expect_cells}")
-    if seconds is None or seconds <= 0:
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
         bad.append("window unavailable")
     else:
         if h["coverage"] is None or h["coverage"] < 0.9:
