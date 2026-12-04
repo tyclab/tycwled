@@ -126,8 +126,9 @@ jobs:
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
+          # This reads the header the build just compiled, not the image: nothing here reads a build number back from the binary.
           vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
-          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
+          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::the compiled source header has vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
       # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
       # the fleet_esp32 leg below; fleet_gledopto has no run of its own. The contract is no image input: a pull request
