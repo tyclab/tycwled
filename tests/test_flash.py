@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
+from wled16 import recall_fields  # noqa: E402
 
 
 class FileReadback(unittest.TestCase):
@@ -429,7 +430,7 @@ def segment(fx, name="", **fields):
 class BootingLamp:
     """A lamp that takes the image and boots it as WLED 16.0.1 does (wled.cpp, presets.cpp, playlist.cpp, json.cpp):
     into its "def" power and brightness with the default segment, then the boot preset. A recalled preset is applied as
-    a state of its own: its "on" and "bri" win over the request's, its segments replace the lamp's, and the lamp
+    a state of its own: its "on" and "bri" win over the request's, its named segments update while others remain, and the lamp
     reports it as "ps". A preset that holds a playlist starts it from its first entry: "pl" names the playlist, "ps"
     the entry. A segment write sets the fields it names on the segment with its id, clears "ps" unless "pd" names it,
     and ends a running playlist when it names an effect. /json/state leaves out the name of a segment without one.
@@ -496,8 +497,8 @@ class BootingLamp:
         if "playlist" in preset:
             pl, ps = ps, preset["playlist"]["ps"][0]
             preset = self.presets[str(ps)]
-        self.state.update(on=preset.get("on", True), bri=preset.get("bri", self.state["bri"]), ps=ps, pl=pl,
-                          seg=copy.deepcopy(preset["seg"]))
+        recall_fields(self.state, preset)
+        self.state.update(ps=ps, pl=pl)
 
 
 class LookAfterFlash(unittest.TestCase):
