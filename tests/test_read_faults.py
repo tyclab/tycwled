@@ -25,9 +25,10 @@ IO = ("get", "post", "upload", "read_file", "settings_request", "live", "wait_fo
 ALWAYS = range(1, 99)
 
 
-def curl(lamp, fail):
+def curl(lamp, fail, down=None):
     """subprocess.run as the tool calls it: the OTA upload goes to the fake; a file read answers as curl does.
-    `fail`: {(name, nth read of it)}: that read ends with curl exit 28 and no bytes."""
+    `fail`: {(name, nth read of it)}: that read ends with curl exit 28 and no bytes. `down`: (name, nth read): from
+    that read on the lamp answers nothing at all."""
     reads = {}
 
     def run(command, **kwargs):
@@ -35,7 +36,9 @@ def curl(lamp, fail):
             return lamp.run(command, **kwargs)
         name = "/" + command[-1].split("/", 3)[3]
         reads[name] = reads.get(name, 0) + 1
-        if (name, reads[name]) in fail:
+        if (name, reads[name]) == down:
+            lamp.down = True
+        if lamp.down or (name, reads[name]) in fail:
             lamp.requests.append(("GET-FAILED", name, None))
             return SimpleNamespace(returncode=28, stdout=b"", stderr=b"Operation timed out")
         lamp.arrive("GET", name)
@@ -46,11 +49,11 @@ def curl(lamp, fail):
 
 
 @contextlib.contextmanager
-def wired(lamp, fail):
+def wired(lamp, fail, down=None):
     with contextlib.ExitStack() as stack:
         for name in IO:
             stack.enter_context(patch.object(wledlab, name, getattr(lamp, name)))
-        stack.enter_context(patch.object(wledlab.subprocess, "run", curl(lamp, fail)))
+        stack.enter_context(patch.object(wledlab.subprocess, "run", curl(lamp, fail, down)))
         stack.enter_context(patch.object(wledlab.time, "sleep"))
         yield
 
@@ -98,7 +101,7 @@ class ReadFaults(unittest.TestCase):
             code, printed = ended(lambda: wledlab._cmd_flash(args, None))
         return lamp, look, code, printed
 
-    def deploy(self, fail, bundle=None, lamp_cfg=None, edit=None, setup=None):
+    def deploy(self, fail, bundle=None, lamp_cfg=None, edit=None, setup=None, down=None):
         """Deploy of bundle B onto a locked Moon that bundle A left; returns the lamp, its look before and the result."""
         lamp = moon()
         if setup:
@@ -120,7 +123,7 @@ class ReadFaults(unittest.TestCase):
                 json.dump(doc, f)
         argv = ["wledlab.py", "deploy", "--bundle", folder, "--lamp", "moon", "--host", "lamp", "--mac", MAC,
                 "--credentials-file", credentials]
-        with wired(lamp, fail), patch.object(sys, "argv", argv):
+        with wired(lamp, fail, down), patch.object(sys, "argv", argv):
             _, printed = ended(wledlab.main)
         return lamp, look, json.loads(printed.splitlines()[-1])
 
@@ -166,10 +169,49 @@ class ReadFaults(unittest.TestCase):
         self.assertNotEqual(lamp.state(), look)
         self.assertEqual((result["result"], result["stage"], result["look"]), ("failed", "look", "left"))
 
+    def test_a_file_that_fails_with_a_look_that_does_not_come_back_is_not_called_untouched_or_restored(self):
+        # The lamp plays the GIF the bundle replaces and no read of it after the first completes: the lamp no longer
+        # holds that GIF whole, so the look that plays it does not come back.
+        for vid in (OLD, NEW):  # without a flash, and after a flash whose own restore took
+            with self.subTest(flash=vid == NEW):
+                _, _, result = self.deploy(
+                    {("/squid-eyes.gif", n) for n in ALWAYS if n >= 2},
+                    bundle={"vid": vid, "presets": PRESETS, "files": (("squid-eyes.gif", gif("squid-ink.gif")),)},
+                    setup=lambda lamp: lamp.write({"seg": [{"id": 0, "fx": 53, "n": "squid-eyes.gif"}]}))
+                self.assertEqual((result["result"], result["flashed"], result["look"]), ("failed", vid == NEW, "left"))
+                self.assertIn("the look from before the upload did not come back", result["reason"])
+
+    def test_a_refused_upload_whose_undo_does_not_bring_the_look_back_is_not_called_untouched(self):
+        # The lamp refuses the image once the upload has begun (WLED has reset the segments by then) and does not take
+        # the effect of the look written back after the restart that undoes that reset.
+        def setup(lamp):
+            def run(command, **kwargs):
+                lamp.arrive("OTA", command[-1])
+                return SimpleNamespace(returncode=0, stdout="<h2>Update failed!</h2>The upload was cut", stderr="")
+            lamp.run = run
+            lamp.untaken.add("fx")
+        lamp, look, result = self.deploy(set(), setup=setup)
+        self.assertNotEqual(lamp.state(), look)
+        self.assertEqual((result["result"], result["stage"], result["flashed"], result["look"]),
+                         ("failed", "flash", False, "left"))
+        self.assertIn("its look does not read back as before the upload", result["reason"])
+
+    def test_a_lamp_that_stops_answering_after_the_tools_restart_is_not_called_untouched(self):
+        lamp, look, result = self.deploy(
+            set(), bundle={"vid": OLD, "presets": PRESETS, "cfg": ({"id": {"name": "TycMoon", "mdns": "moon-new"}},)},
+            lamp_cfg={"id": {"mdns": "moon-old"}}, down=("/presets.json", 2))
+        self.assertEqual((result["result"], result["written"], result["look"]), ("failed", ["cfg"], "left"))
+
     def test_a_lamp_that_stops_answering_costs_two_long_reads_not_four(self):
         lamp, _, result = self.deploy({("/presets.json", n) for n in ALWAYS if n >= 3})
         self.assertEqual(result["result"], "failed")
         self.assertEqual(len([r for r in lamp.requests if r[:2] == ("GET-FAILED", "/presets.json")]), 2)
+
+    def test_a_lamp_that_stops_answering_at_a_file_read_costs_two_long_reads_not_four(self):
+        lamp, _, result = self.deploy(set(), bundle={"vid": OLD, "files": (("squid-eyes.gif", gif("squid-ink.gif")),)},
+                                      down=("/squid-eyes.gif", 1))
+        self.assertEqual(result["result"], "failed")
+        self.assertEqual(len([r for r in lamp.requests if r[:2] == ("GET-FAILED", "/squid-eyes.gif")]), 2)
 
     def test_one_dropped_read_at_the_start_of_install_does_not_fail_the_rollout(self):
         lamp, _, result = self.deploy({("/presets.json", 3)})

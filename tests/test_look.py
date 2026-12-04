@@ -155,7 +155,7 @@ class LookAfterRollout(LampCase):
                       "segments; read on True, bri 45, preset -1, effects [53]): the restart's own fields went back where "
                       "the lamp still showed them, the rest stands\n", printed.getvalue())
         self.assertEqual(lamp.state(), dict(before, ps=-1))
-        self.assertEqual(args.looks, ["left"])
+        self.assertEqual(args.looks, [wledlab.CHANGED, "left"])
 
     def test_the_preset_marker_comes_back_also_when_the_look_is_already_there(self):
         # WLED takes "pd" only from a write that changes something (json.cpp deserializeState).

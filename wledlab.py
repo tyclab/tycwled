@@ -1267,10 +1267,11 @@ def remap_restored_look(before, old, new):
 IMAGE_FX = 53
 
 
-def end_image_playback(host, state, names):
+def end_image_playback(host, state, names, looks=None):
     """Switch off the Image effect on every segment of `state` that plays one of `names`; returns those segments."""
     held = [seg for seg in state.get("seg", []) if seg.get("fx") == IMAGE_FX and seg.get("n") in names]
     if held:
+        look_changed(looks)
         # A frozen segment is not reset until it thaws (FX_fcn.cpp service): it thaws for the upload too.
         post(host, "/json/state", {"tt": 0, "seg": [{"id": seg.get("id", 0), "fx": 0} | ({"frz": False} if seg.get("frz") else {})
                                                    for seg in held]})
@@ -1543,6 +1544,25 @@ def put_look_back(host, before, missing=(), change=None):
     return ("restored" if look_restored(before, took) and not lost else None), look_restored(before, later), None
 
 
+CHANGED = "changed"
+
+
+def look_changed(looks):
+    """The tool is about to change what the lamp shows (a restart, the end of a playback, an upload that resets the
+    segments). Until a restore that took is recorded after this mark, the look counts as not back."""
+    if looks is not None:
+        looks.append(CHANGED)
+
+
+def look_label(looks):
+    """deploy's "look", whatever ended the run: "left" when the tool changed what the lamp shows and no restore took
+    after its last change, or when another writer's look stands; "restored" when the tool put it back; "untouched" when
+    the tool changed nothing the lamp shows."""
+    if looks[-1:] == [CHANGED] or "left" in looks:
+        return "left"
+    return "restored" if "restored" in looks else "untouched"
+
+
 def restore_look(host, before, missing=(), change=None, looks=None):
     """Put back power, brightness, segments with their names and the preset marker as read before the tool's change
     (put_look_back); None when the lamp did not take them, "left" when another writer had set it since and only the
@@ -1622,7 +1642,7 @@ def _cmd_install(a, access=None):
     # deploy keeps a playlist sent whole running instead: it looks before each file and stops where one is shown.
     shown = get(a.host, "/json/state") if pending else {}
     keep = getattr(a, "keep_playlist", False) and shown.get("pl") == 0
-    stopped = [] if keep else end_image_playback(a.host, shown, {name[1:] for _, name, _, _ in pending})
+    stopped = [] if keep else end_image_playback(a.host, shown, {name[1:] for _, name, _, _ in pending}, looks)
     failure = None
     try:
         for path, name, raw, previous in pending:
@@ -1716,6 +1736,7 @@ def _cmd_install(a, access=None):
                 print("cfg:", ", ".join(connect), "changed and take effect only when the lamp connects: rebooting")
                 a.reboot, restart_look, booted = True, shown or get(a.host, "/json/state"), after.get("def", {})
     if a.reboot:
+        look_changed(looks)
         post(a.host, "/json/state", {"rb": True})
         for _ in range(30):
             time.sleep(4)
@@ -2124,6 +2145,7 @@ def undo_failed_upload(a, info0, state0, answer):
     resetSegments, setGeometry). A refusal for access comes before that and leaves the lamp as it was."""
     if "access denied" in answer.lower():
         return "The lamp refused access before the upload began and is as it was"
+    look_changed(getattr(a, "looks", None))  # the upload reset the segments, and a restart follows
     try:
         time.sleep(3)
         info = get(a.host, "/json/info")
@@ -2283,6 +2305,7 @@ def _cmd_flash(a, access):
             report += exoy_restore(a, info0, cfg0, expected_cfg)
         sys.exit(report)
     a.uploaded = True
+    look_changed(getattr(a, "looks", None))  # the upload reset the segments (beginOTA), and the lamp restarts on it
     t0 = time.time()
     time.sleep(8)
     info1 = wait_for_restart(a.host, t0, a.timeout)
@@ -2686,7 +2709,6 @@ def cmd_deploy(a):
         report.update(result=end.result, reason=end.reason, stage=end.stage)
     except LookFailure as stop:
         report.update(result="failed", stage="look", reason=str(stop))
-        looks.append("left")  # the tool changed what the lamp shows and its look is not back: never "untouched"
     except SystemExit as stop:
         reason = str(stop.code)
         refused = "flash" if stage[1] else "refusal"
@@ -2699,10 +2721,7 @@ def cmd_deploy(a):
         tempfile.tempdir = tempdir
         if not a.workdir:
             shutil.rmtree(workdir, ignore_errors=True)
-    # Where the tool changed what the lamp shows: "left" when another writer had set it since, else "restored"; a
-    # restart the tool did not follow with its look leaves the restart's state.
-    report["look"] = "left" if "left" in looks or (report["flashed"] and not looks) else "restored" if looks else \
-        "untouched"
+    report["look"] = look_label(looks)
     print(json.dumps(report), flush=True)
     sys.exit(DEPLOY_EXIT[report["result"]])
 
