@@ -263,6 +263,34 @@ class LookAfterRollout(LampCase):
         self.assertEqual(lamp.state()["seg"][0]["fx"], 9)
         self.assertIn("look left", printed)
 
+    def test_preset_recall_checks_master_fields_and_the_marker(self):
+        for field in ("on", "bri", "ps"):
+            with self.subTest(field=field):
+                lamp = self.moon()
+                lamp.preset = 0
+                preset = {"n": "Calm", "on": False if field == "on" else True,
+                          "bri": 25 if field == "bri" else lamp.bri_last, "seg": [CALM]}
+                lamp.apply_preset = lambda ps: setattr(lamp, "preset", 0 if field == "ps" else ps)
+                with self.assertRaisesRegex(SystemExit, "do not show on the lamp as written"):
+                    self.install(lamp, {"1": preset})
+
+    def test_restore_checks_the_main_segment(self):
+        before = self.moon().state()
+        self.assertFalse(wledlab.look_restored(before, before | {"mainseg": 1}))
+
+    def test_restore_checks_every_writable_segment_field(self):
+        for field, value in (("frz", True), ("grp", 2), ("spc", 1), ("of", 1), ("cct", 64),
+                             ("set", 1), ("si", 1), ("sel", False)):
+            with self.subTest(field=field):
+                lamp = self.moon(pin="", ota_lock=False)
+                before = lamp.state()
+                before["seg"][0][field] = value
+                lamp.untaken = {field}
+                with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as output:
+                    outcome = wledlab.restore_look("lamp", before)
+                self.assertIsNone(outcome, output.getvalue())
+                self.assertNotIn("look restored: OK", output.getvalue())
+
     def test_a_look_the_lamp_did_not_take_fails_without_another_writer(self):
         lamp = self.moon()
         lamp.write({"tt": 0, "seg": [dict(WAVES, n="tycstation.gif")]})

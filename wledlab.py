@@ -1134,7 +1134,8 @@ def cmd_install(a):
 
 # Segment fields a recalled preset or a restored look must read back as written.
 SEGMENT_KEYS = ("fx", "sx", "ix", "pal", "c1", "c2", "c3", "o1", "o2", "o3", "m12", "tp", "rY", "rev", "mi", "mY",
-                "bm", "bri", "col", "start", "stop", "startY", "stopY")
+                "bm", "bri", "col", "start", "stop", "startY", "stopY", "on", "frz", "grp", "spc", "of", "cct",
+                "set", "si", "sel")
 
 
 def gif_frames(raw):
@@ -1346,11 +1347,11 @@ def look_restored(before, after):
     # Which playlist plays, if any, must be as before; a playlist's own entries then decide brightness and segments.
     same = after.get("on") == before.get("on") and after.get("pl", -1) == before.get("pl", -1)
     if "seg" in request:
-        # A look is also which segments the lamp has and whether each is on; a preset's check reads neither.
+        # A restored look also needs the same set of active segments.
         same = same and set(now) == {seg.get("id") for seg in request["seg"]}
-        same = same and after.get("bri") == before.get("bri") and all(
+        same = same and all(after.get(key) == before[key] for key in ("bri", "mainseg") if key in before) and all(
             now.get(seg.get("id"), {}).get(key) == seg.get(key)
-            for seg in request["seg"] for key in SEGMENT_KEYS + ("on",) if key in seg)
+            for seg in request["seg"] for key in SEGMENT_KEYS if key in seg)
         # The name is the GIF an Image look plays, the only field two such looks differ in; WLED reports no "n" for a
         # segment without a name (json.cpp serializeSegment), and look_request writes "" for it.
         same = same and all(now.get(seg.get("id"), {}).get("n", "") == seg["n"] for seg in request["seg"])
@@ -1723,14 +1724,20 @@ def _cmd_install(a, access=None):
             for _ in range(2):
                 post(a.host, "/json/state", {"on": True, "ps": int(k)}); time.sleep(1.5)  # outlast the preset's own transition
                 state = get(a.host, "/json/state"); shown = state.get("ps", -1)
-                if shown in (-1, int(k)) or state.get("pl") == int(k):
+                if shown == int(k) or state.get("pl") == int(k):
                     break
             segs = state["seg"]
             ok, note = not state.get("error"), f" error {state['error']}" if state.get("error") else ""
-            if shown not in (-1, int(k), before) and state.get("pl") != int(k):
-                # Neither this preset nor the one shown before it, twice: the lamp shows what something else recalls.
-                ok, note = False, note + f" preset {shown} was recalled by something else during the check"
-                taken.append(k)
+            if shown != int(k) and state.get("pl") != int(k):
+                ok = False
+                if shown not in (-1, before):
+                    note += f" preset {shown} was recalled by something else during the check"
+                    taken.append(k)
+                else:
+                    note += " requested preset did not apply"
+            for field in ("on", "bri"):
+                if field in v and state.get(field) != v[field]:
+                    ok, note = False, note + f" {field}: wanted {v[field]!r}, lamp has {state.get(field)!r}"
             if not state.get("on") and v.get("on") is not False:
                 # The recall switched the lamp on and something else switched it off again: nothing moves on a lamp
                 # that is off, so the check below would measure that, not the preset. A preset that switches the lamp
@@ -1757,6 +1764,8 @@ def _cmd_install(a, access=None):
                     ok &= s.get("stop", 0) == 0
                 else:
                     ok &= all(s.get(x) == ws.get(x) for x in keys if x in ws)
+                    if "n" in ws:
+                        ok &= s.get("n", "") == ws["n"]
                     if 180 < ws.get("pal", 0) <= 200 and ws["pal"] < 201 - info.get("cpalcount", 0):
                         ok = False  # custom palette id with no uploaded file behind it
             print(f"  preset {k:>2} {v.get('n', ''):<26} {'OK' if ok else 'MISMATCH'}{note}")
