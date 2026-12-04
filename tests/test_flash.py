@@ -40,7 +40,7 @@ class FileReadback(unittest.TestCase):
 
     def test_http_errors_are_not_file_bytes(self):
         for status, error in ((404, FileNotFoundError), (403, RuntimeError), (500, RuntimeError)):
-            with self.subTest(status=status), patch.object(wledlab.subprocess, "run", return_value=
+            with self.subTest(status=status), patch.object(wledlab.time, "sleep"), patch.object(wledlab.subprocess, "run", return_value=
                     SimpleNamespace(returncode=0, stdout=b"body" + str(status).encode(), stderr=b"")):
                 with self.assertRaises(error):
                     wledlab.readback("lamp", "/presets.json")
@@ -50,7 +50,7 @@ class FileReadback(unittest.TestCase):
 
     def test_failed_or_partial_reads_are_not_file_bytes(self):
         for raw in (b"", b"partial"):
-            with self.subTest(raw=raw), patch.object(wledlab.subprocess, "run", return_value=
+            with self.subTest(raw=raw), patch.object(wledlab.time, "sleep"), patch.object(wledlab.subprocess, "run", return_value=
                     SimpleNamespace(returncode=28, stdout=raw, stderr=b"timeout")):
                 with self.assertRaisesRegex(RuntimeError, "curl exit 28"):
                     wledlab.readback("lamp", "/presets.json")

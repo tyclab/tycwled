@@ -194,7 +194,8 @@ def presets_now(host):
     try:
         return presets_of(readback(host, "/presets.json"))
     except (OSError, RuntimeError) as error:
-        print(f"presets.json could not be read ({type(error).__name__}: {error}); the look is put back without it")
+        print(f"presets.json could not be read ({type(error).__name__}: {error}); what a boot preset left is not known "
+              f"for putting the look back")
         return None
 
 
@@ -1566,7 +1567,7 @@ def _cmd_install(a, access=None):
     held = held_raw = None
     if a.presets:
         try:
-            held_raw = readback(a.host, "/presets.json", timeout=60)
+            held_raw = readback(a.host, "/presets.json", timeout=60, attempts=2)  # 60 s each: one more try, not three
         except FileNotFoundError:
             held_raw = b""
         try:
@@ -1610,7 +1611,7 @@ def _cmd_install(a, access=None):
     for path in getattr(a, "file", None) or []:
         name, raw = "/" + os.path.basename(path), open(path, "rb").read()
         try:
-            previous = readback(a.host, name, timeout=60)
+            previous = readback(a.host, name, timeout=60, attempts=2)
         except FileNotFoundError:
             previous = None
         if previous == raw:
@@ -2685,6 +2686,7 @@ def cmd_deploy(a):
         report.update(result=end.result, reason=end.reason, stage=end.stage)
     except LookFailure as stop:
         report.update(result="failed", stage="look", reason=str(stop))
+        looks.append("left")  # the tool changed what the lamp shows and its look is not back: never "untouched"
     except SystemExit as stop:
         reason = str(stop.code)
         refused = "flash" if stage[1] else "refusal"

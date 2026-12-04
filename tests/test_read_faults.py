@@ -12,11 +12,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import wledlab
-from test_deploy import A, B, MAC, NEW, OLD, marker, write_bundle
-from test_flash import image
-from test_look import PRESETS, SLOWER, gif
-from wled16 import OTA_PASSWORD, PIN, Wled16
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import wledlab  # noqa: E402
+from test_deploy import A, B, MAC, NEW, OLD, marker, write_bundle  # noqa: E402
+from test_flash import image  # noqa: E402
+from test_look import PRESETS, SLOWER, gif  # noqa: E402
+from wled16 import OTA_PASSWORD, PIN, Wled16  # noqa: E402
 
 IO = ("get", "post", "upload", "read_file", "settings_request", "live", "wait_for_restart")  # readback stays real
 ALWAYS = range(1, 99)
@@ -33,6 +36,7 @@ def curl(lamp, fail):
         name = "/" + command[-1].split("/", 3)[3]
         reads[name] = reads.get(name, 0) + 1
         if (name, reads[name]) in fail:
+            lamp.requests.append(("GET-FAILED", name, None))
             return SimpleNamespace(returncode=28, stdout=b"", stderr=b"Operation timed out")
         lamp.arrive("GET", name)
         if name not in lamp.files:
@@ -94,9 +98,11 @@ class ReadFaults(unittest.TestCase):
             code, printed = ended(lambda: wledlab._cmd_flash(args, None))
         return lamp, look, code, printed
 
-    def deploy(self, fail, bundle=None, lamp_cfg=None, edit=None):
+    def deploy(self, fail, bundle=None, lamp_cfg=None, edit=None, setup=None):
         """Deploy of bundle B onto a locked Moon that bundle A left; returns the lamp, its look before and the result."""
         lamp = moon()
+        if setup:
+            setup(lamp)
         lamp.files["/tyclamps.json"] = marker(A, "done")
         if lamp_cfg:
             lamp.cfg = wledlab._merged(lamp.cfg, lamp_cfg)
@@ -151,6 +157,19 @@ class ReadFaults(unittest.TestCase):
             lamp_cfg={"id": {"mdns": "moon-old"}})
         self.assertEqual(lamp.state(), look)
         self.assertEqual((result["result"], result["look"]), ("deployed", "restored"))
+
+    def test_a_look_that_does_not_come_back_after_the_tools_own_restart_is_not_called_untouched(self):
+        # No flash; the cfg change restarts the lamp, and the lamp does not take the effect of the look written back.
+        lamp, look, result = self.deploy(
+            set(), bundle={"vid": OLD, "presets": PRESETS, "cfg": ({"id": {"name": "TycMoon", "mdns": "moon-new"}},)},
+            lamp_cfg={"id": {"mdns": "moon-old"}}, setup=lambda lamp: lamp.untaken.add("fx"))
+        self.assertNotEqual(lamp.state(), look)
+        self.assertEqual((result["result"], result["stage"], result["look"]), ("failed", "look", "left"))
+
+    def test_a_lamp_that_stops_answering_costs_two_long_reads_not_four(self):
+        lamp, _, result = self.deploy({("/presets.json", n) for n in ALWAYS if n >= 3})
+        self.assertEqual(result["result"], "failed")
+        self.assertEqual(len([r for r in lamp.requests if r[:2] == ("GET-FAILED", "/presets.json")]), 2)
 
     def test_one_dropped_read_at_the_start_of_install_does_not_fail_the_rollout(self):
         lamp, _, result = self.deploy({("/presets.json", 3)})
