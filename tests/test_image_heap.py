@@ -6,12 +6,15 @@ idle release and recovery in host heap models, not on a lamp.
 """
 import contextlib
 import io
+import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "fleet"))
@@ -81,6 +84,25 @@ class Verdicts(unittest.TestCase):
                 self.assertFalse(verdicts[PURGE])
                 self.assertFalse(verdicts[RELEASE])
 
+    def test_curtain_heap_pressure_result_names_the_exoy_fixture(self):
+        metrics = {"largest_playing": 23540, "largest_low": 19444, "low_decoder_allocs": 1,
+                   "low_file_opens": 1, "low_min_largest": 15360, "low_frames": 1, "purges": 0}
+        answer = SimpleNamespace(stdout=json.dumps({"curtain": metrics}), stderr="", returncode=0)
+        with patch.object(heap.subprocess, "run", return_value=answer) as child:
+            result = heap.run("unused", "curtain")
+        argv = child.call_args.args[0]
+        raw = Path(argv[1]).read_bytes()
+        self.assertEqual((int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")), (30, 16))
+        self.assertEqual(Path(argv[2]).name, "exoy-presets.json")
+        raw = Path(argv[4]).read_bytes()
+        self.assertEqual((int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")), (8, 8))
+        verdicts = heap.checks({"curtain": result}, fixed=True)
+        selected = {label: ok for label, ok in verdicts.items() if "23,540" in label}
+        self.assertEqual(len(selected), 1)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(heap.report("host fixture", selected))
+        self.assertIn("Exoy 30x16 fixture at curtain heap pressures", output.getvalue())
+
     def test_an_abort_fails_the_patched_source_and_marks_the_unpatched_one(self):
         aborted = {"lowload": {"rc": -6}}
         self.assertFalse(heap.checks(aborted, fixed=True)["GIF look short of the heap: waits without opening the file, then loads"])
@@ -124,7 +146,7 @@ class ConfiguredSource(unittest.TestCase):
             result = heap.variant(self.paths, broken, self.work / f"unconditional-{model}", ("offband",), model)
             self.assertEqual(result["offband"]["offband"]["decoder_live_on"], 0, model)
 
-    def test_the_curtain_loads_a_gif_at_its_heap_low_where_a_5_kb_file_reserve_refused(self):
+    def test_exoy_fixture_loads_at_curtain_heap_low_where_a_5_kb_file_reserve_refused(self):
         result = heap.variant(self.paths, self.source, self.work / "configured-curtain", ("curtain",))["curtain"]["curtain"]
         self.assertEqual((result["largest_playing"], result["low_decoder_allocs"]), (23540, 1))
         self.assertGreaterEqual(result["low_min_largest"], 15360)

@@ -268,12 +268,12 @@ def checks(results, fixed, reference_squid=None):
                 get("parkednew", "decoder_allocs_squeezed") == 0 and get("parkednew", "file_opens_squeezed") == 0
                 and get("parkednew", "files_open_squeezed") == 0 and get("parkednew", "decoder_allocs_after", 0) >= 1
                 and get("parkednew", "frames_after", 0) > 0,
-            "largest block under floor + load, a second block takes the decoder: the GIF loads (the curtain's case)":
+            "Exoy 30x16 fixture: a second block takes the decoder while the largest is under floor + load; the GIF loads":
                 get("twoblocks", "decoder_allocs") == 1 and get("twoblocks", "largest_after", 0) >= 15360
                 and get("twoblocks", "frames", 0) > 0 and get("twoblocks", "purges") == 0,
             "the logged collapse (45,580 B in TCP-segment blocks): no purge, the look stays":
                 get("incident", "purges") == 0 and get("incident", "mode_after") == FX_IMAGE,
-            "the curtain (largest 23,540 B playing, at most 19,444 B low): a GIF step at the low loads, floor kept":
+            "Exoy 30x16 fixture at curtain heap pressures (largest 23,540 B playing, at most 19,444 B low): a GIF step at the low loads, floor kept":
                 get("curtain", "largest_playing") == 23540 and get("curtain", "largest_low", 1 << 30) <= 19444
                 and get("curtain", "low_decoder_allocs") == 1 and get("curtain", "low_file_opens") == 1
                 and get("curtain", "low_min_largest", 0) >= 15360 and get("curtain", "low_frames", 0) > 0
