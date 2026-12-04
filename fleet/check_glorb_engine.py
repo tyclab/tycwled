@@ -32,10 +32,23 @@ def preprocess(database, name):
 
 
 def raw_sources(database):
-    """Every compiled file and the headers beside it."""
-    entries = json.loads(Path(database).read_text())
-    compiled = {Path(row["directory"], row["file"]).resolve() for row in entries}
-    return compiled | {header for path in compiled for header in path.parent.glob("*.h")}
+    """Every source and header in the configured compiler's dependency closure."""
+    sources = set()
+    for row in json.loads(Path(database).read_text()):
+        flags = iter(row.get("arguments") or shlex.split(row["command"]))
+        command = []
+        for flag in flags:
+            if flag in ("-o", "-MF", "-MT", "-MQ"):
+                next(flags)
+            elif flag not in ("-c", "-MD", "-MMD", "-MP") and not flag.startswith(("-MF", "-MT", "-MQ")):
+                command.append(flag)
+        dependencies = subprocess.check_output([*command, "-M", "-MT", "wled_sources"],
+                                               cwd=row["directory"], text=True)
+        if not dependencies.startswith("wled_sources:"):
+            raise ValueError(f"No dependency list for {row['file']}")
+        names = shlex.split(dependencies.split(":", 1)[1].replace("\\\n", ""))
+        sources.update(Path(row["directory"], name).resolve() for name in names)
+    return sources
 
 
 def function(source, name):
@@ -584,8 +597,6 @@ def only_writer(database, fx_source, bus_source):
     """WS2812FX::show() is the only caller of BusManager::setPixelColor, and the bus's only pixel writes are its own."""
     callers = []
     for path in sorted(raw_sources(database)):
-        if path.suffix not in (".cpp", ".h") or not path.exists():
-            continue
         text = path.read_text(errors="replace")
         if "PolyBus::setPixelColor" in text and path.name not in ("bus_manager.cpp", "bus_wrapper.h"):
             raise ValueError(f"{path.name} writes NeoPixelBus directly")
