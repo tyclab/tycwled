@@ -351,15 +351,23 @@ def cmd_remotes(a):
 
 
 # ----------------------------------------------------------------------------- liveview
+class CaptureError(RuntimeError):
+    def __init__(self, frames, errors):
+        super().__init__(f"incomplete HTTP capture: {len(errors)} requests failed")
+        self.frames, self.errors = frames, errors
+
+
 def live_http(ip, seconds):
     """WLED 0.14: /json/live returns logical cells (through the ledmap)."""
-    frames, t0 = [], time.time()
+    frames, errors, t0 = [], [], time.time()
     while time.time() - t0 < seconds:
         try:
             frames.append((round(time.time() - t0, 3), get(ip, "/json/live", 4)["leds"]))
-        except Exception:
-            pass
+        except Exception as error:
+            errors.append(f"{type(error).__name__}: {error}")
         time.sleep(0.05)
+    if errors:
+        raise CaptureError(frames, errors)
     return frames
 
 
@@ -793,12 +801,22 @@ def lamp_meta(ip):
 # ----------------------------------------------------------------------------- commands
 def cmd_capture(a):
     meta = lamp_meta(a.host)
-    fr = live(a.host, a.seconds)
-    if not fr:
+    failures = 0
+    try:
+        fr = live(a.host, a.seconds)
+    except CaptureError as error:
+        fr, failures = error.frames, len(error.errors)
+        meta["capture"] = {"complete": False, "failures": failures}
+        print("\n".join(error.errors), file=sys.stderr)
+    if not fr and not failures:
         sys.exit(f"no frames from {a.host} — lamp busy or liveview refused; retry")
+    meta["window"] = a.seconds
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     json.dump({"meta": meta, "frames": fr}, open(a.out, "w"))
     print(f"{len(fr)} frames ({len(fr) / a.seconds:.1f} Hz) -> {a.out}")
+    if failures:
+        print(f"capture INCOMPLETE: {failures} HTTP requests failed")
+        sys.exit(1)
 
 
 def load_capture(path):
