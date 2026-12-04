@@ -1,8 +1,5 @@
 # Contributing
 
-Results here include host checks, emulator comparisons and lamp observations.
-Name the source, build, input and observation point for each result.
-
 ## Report what you see
 
 Open an issue with:
@@ -33,7 +30,7 @@ The private-data check (`tools/check_private_lamp_data.py`) reads file content,
 compressed files included, in the staged tree, in every commit of a push and in
 every commit of a pull request. It rejects the patterns in
 `tools/check_private_lamp_data.py` and branches from before the private-data rewrite.
-Compact `linked_remote` addresses remain in the configured overlays. Tests and
+Tests and
 examples use documentation values: MACs from `00:00:5E:00:53:00` to `…:FF`,
 addresses from `192.0.2.0/24`, network names that start with `example`.
 
@@ -47,9 +44,7 @@ addresses from `192.0.2.0/24`, network names that start with `example`.
 4. If you touched presets, palettes, ledmap or cfg overrides, paste the
    `make verify` table from your lamps into the pull request — or say that
    you could not run it, that is fine too.
-5. Add a `## [Unreleased]` entry to [`CHANGELOG.md`](CHANGELOG.md) for
-   anything user-visible.
-6. Open the pull request against `main`. Main is protected: changes land
+5. Open the pull request against `main`. Main is protected: changes land
    through pull requests only, after CI is green.
 
 ## Reporting problems
