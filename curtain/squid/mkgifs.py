@@ -223,10 +223,14 @@ def main():
     a = ap.parse_args()
 
     rendered, bad = render(a.chrome, a.out), 0
+    if not rendered:
+        sys.exit("Chromium returned no rendered loops")
     os.makedirs(a.rows_out, exist_ok=True)
     for key, r in rendered.items():
         name, out = (NAMES[key], a.out) if key in NAMES else (key, a.rows_out)
         raw, n, px = base64.b64decode(r["rgb"]), r["n"], r["w"] * r["h"]
+        if n <= 0 or r["w"] <= 0 or r["h"] <= 0 or len(raw) != 3 * n * px:
+            sys.exit(f"{name}: rendered frames missing or incomplete")
         pixels = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
         pixels = [vivid(c) if max(c) >= BLACK_BELOW else (0, 0, 0) for c in pixels]
         shots = [pixels[f * px:(f + 1) * px] for f in range(n)]

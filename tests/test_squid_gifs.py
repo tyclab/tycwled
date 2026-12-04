@@ -1,9 +1,15 @@
 """The committed look GIFs: the size each lamp's Image effect plays unscaled, the frame count, looping, and never pale."""
+import base64
+import contextlib
 import glob
+import io
 import json
 import os
 import re
 import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +51,33 @@ def glorb_fade(colour, bri):
 def read(path):
     with open(os.path.join(ROOT, path), "rb") as f:
         return f.read()
+
+
+class Generator(unittest.TestCase):
+    def generate(self, rendered, *, decoded=b"\xff\x00\x00", status=0, diagnostic=b""):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            argv = ["mkgifs.py", "--chrome", "unused", "--magick", "unused",
+                    "--out", directory, "--rows-out", directory]
+            answer = SimpleNamespace(stdout=decoded, returncode=status, stderr=diagnostic)
+            with patch.object(mkgifs, "render", return_value=rendered), \
+                    patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                    patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    self.assertRaises(SystemExit) as result:
+                mkgifs.main()
+        return result.exception.code, output.getvalue()
+
+    def loop(self, **fields):
+        return {"n": 1, "delay": .1, "L": .1, "w": 1, "h": 1, "lampGamma": 2.8,
+                "rgb": base64.b64encode(b"\xff\x00\x00").decode()} | fields
+
+    def test_empty_rendering_and_empty_frames_cannot_pass(self):
+        for rendered in ({}, {"proof": self.loop(n=0)}, {"proof": self.loop(w=0)},
+                         {"proof": self.loop(h=0)}, {"proof": self.loop(rgb="")}):
+            with self.subTest(rendered=rendered):
+                code, output = self.generate(rendered, decoded=b"")
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("decodes to", output)
 
 
 class SquidGifs(unittest.TestCase):
