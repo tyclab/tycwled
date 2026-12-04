@@ -150,6 +150,15 @@ def listed(doc):
 
 
 class Manifest(unittest.TestCase):
+    def test_verify_refuses_a_bundle_without_required_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with open(os.path.join(directory, "bundle.json"), "w") as f:
+                json.dump({"schema": 1, "tag": "empty", "images": {}, "lamps": {}, "tool": None}, f)
+            code, out, err = run("verify", "--bundle", directory)
+        self.assertEqual(code, 1)
+        self.assertIn("images and lamps", err)
+        self.assertNotIn("0 files", out)
+
     def test_the_manifest_lists_every_lamp_file_with_its_hash_and_the_tar_holds_exactly_them(self):
         repo = Repo(self)
         commit = repo.commit()
