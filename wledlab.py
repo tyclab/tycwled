@@ -911,6 +911,8 @@ def cmd_compare(a):
 
 
 def cmd_calibrate_speed(a):
+    if a.iterations <= 0:
+        sys.exit("REFUSED: --iterations must be positive; no calibration measured")
     sx = a.start
     for ip in (a.ref, a.target):
         post(ip, "/json/state", {"on": True, "bri": 255, "ps": a.preset} if a.preset else {"on": True, "bri": 255})

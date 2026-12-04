@@ -58,6 +58,23 @@ class VerifyRefusals(unittest.TestCase):
                 post.assert_not_called()
 
 
+class Calibration(unittest.TestCase):
+    def test_calibration_requires_a_positive_measurement_count(self):
+        for iterations in (0, -1):
+            args = SimpleNamespace(ref="reference", target="target", start=64, preset=None, ref_speed=None,
+                                   iterations=iterations, presets_file=None)
+            with self.subTest(iterations=iterations), patch.object(wledlab, "post") as post, \
+                    patch.object(wledlab.time, "sleep"), redirect_stdout(io.StringIO()) as output:
+                code = 0
+                try:
+                    wledlab.cmd_calibrate_speed(args)
+                except SystemExit as error:
+                    code = error.code
+                self.assertNotEqual(code, 0, output.getvalue())
+                self.assertNotIn("result:", output.getvalue())
+                post.assert_not_called()
+
+
 class AcceptancePolicy(unittest.TestCase):
     def frames(self, blue=False):
         colours = ["0000ff", "000033"] if blue else ["ff0000", "330000"]
