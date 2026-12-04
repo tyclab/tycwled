@@ -146,6 +146,7 @@ class LookAfterRollout(LampCase):
         with open(firmware, "wb") as f:
             f.write(image("ESP32-S3_8MB_qspi") + b"vid=2611301")
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               expected_vid=2611301,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None,
                                looks=[])
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
@@ -154,7 +155,7 @@ class LookAfterRollout(LampCase):
                       "segments; read on True, bri 45, preset -1, effects [53]): the restart's own fields went back where "
                       "the lamp still showed them, the rest stands\n", printed.getvalue())
         self.assertEqual(lamp.state(), dict(before, ps=-1))
-        self.assertEqual(args.looks, ["left"])
+        self.assertEqual(args.looks, [wledlab.CHANGED, "left"])
 
     def test_the_preset_marker_comes_back_also_when_the_look_is_already_there(self):
         # WLED takes "pd" only from a write that changes something (json.cpp deserializeState).
@@ -189,6 +190,7 @@ class LookAfterRollout(LampCase):
         with open(firmware, "wb") as f:
             f.write(image("ESP32") + b"vid=2612010")
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               expected_vid=2612010,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)
         real_info = lamp.info
 
@@ -262,6 +264,34 @@ class LookAfterRollout(LampCase):
         lamp, printed = self.replace_shown_gif({"seg": [{"id": 0, "fx": 9}]})
         self.assertEqual(lamp.state()["seg"][0]["fx"], 9)
         self.assertIn("look left", printed)
+
+    def test_preset_recall_checks_master_fields_and_the_marker(self):
+        for field in ("on", "bri", "ps"):
+            with self.subTest(field=field):
+                lamp = self.moon()
+                lamp.preset = 0
+                preset = {"n": "Calm", "on": False if field == "on" else True,
+                          "bri": 25 if field == "bri" else lamp.bri_last, "seg": [CALM]}
+                lamp.apply_preset = lambda ps: setattr(lamp, "preset", 0 if field == "ps" else ps)
+                with self.assertRaisesRegex(SystemExit, "do not show on the lamp as written"):
+                    self.install(lamp, {"1": preset})
+
+    def test_restore_checks_the_main_segment(self):
+        before = self.moon().state()
+        self.assertFalse(wledlab.look_restored(before, before | {"mainseg": 1}))
+
+    def test_restore_checks_every_writable_segment_field(self):
+        for field, value in (("frz", True), ("grp", 2), ("spc", 1), ("of", 1), ("cct", 64),
+                             ("set", 1), ("si", 1), ("sel", False)):
+            with self.subTest(field=field):
+                lamp = self.moon(pin="", ota_lock=False)
+                before = lamp.state()
+                before["seg"][0][field] = value
+                lamp.untaken = {field}
+                with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as output:
+                    outcome = wledlab.restore_look("lamp", before)
+                self.assertIsNone(outcome, output.getvalue())
+                self.assertNotIn("look restored: OK", output.getvalue())
 
     def test_a_look_the_lamp_did_not_take_fails_without_another_writer(self):
         lamp = self.moon()
@@ -397,7 +427,7 @@ class FileReplacement(LampCase):
         `count` times."""
         real, reads = lamp.readback, [0]
 
-        def readback(host, target, timeout=10):
+        def readback(host, target, timeout=10, attempts=4):
             raw = real(host, target, timeout)
             if target != name:
                 return raw
@@ -444,7 +474,7 @@ class FileReplacement(LampCase):
         lamp = self.moon()
         real, first = lamp.readback, [True]
 
-        def readback(host, name, timeout=10):
+        def readback(host, name, timeout=10, attempts=4):
             raw = real(host, name, timeout)
             if name == "/squid-eyes.gif" and first[0]:
                 first[0] = False

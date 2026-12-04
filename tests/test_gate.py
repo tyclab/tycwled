@@ -3,11 +3,18 @@
 The 2026-08-27 review found every capture-analysis function untested; these are the
 gate's pure functions, checked against signals whose statistics are known in closed form.
 """
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 import math
+import os
+import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import wledlab  # noqa: E402
@@ -178,7 +185,57 @@ class AcceptancePolicy(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(wledlab.capture_is_healthy(good | change, seconds=10, expect_cells=2), [reason])
         self.assertEqual(wledlab.capture_is_healthy(good | {"coverage": None, "max_gap": None},
-                                                  expect_cells=2), [])
+                                                  expect_cells=2), ["window unavailable", "gap > 2 s"])
+
+
+class LegacySearch(unittest.TestCase):
+    def test_best_candidate_names_the_values_the_lamp_accepted(self):
+        from wled16 import Wled16, segment
+        # WLED v16.0.1 json.cpp:294-306 reads sx/ix and clamps c3 to 31.
+        lamps = {host: Wled16({"2": {"seg": [segment(id=0)]}}, pin="", ota_lock=False)
+                 for host in ("reference", "target")}
+        frames = [(t / 10, [f"{int(130 + 60 * math.sin(t * .23 + i * .3)):02x}0000" for i in range(120)])
+                  for t in range(60)]
+        folder = Path(__file__).resolve().parents[1] / "glorb/experiments/2026-08-27-structural"
+        output = io.StringIO()
+        candidate = {"sx": 64, "ix": 64, "c3": 54}
+        with patch.dict(os.environ, REF="reference", TARGET="target"), \
+                patch.object(sys, "argv", ["hipsearch.py", json.dumps(candidate)]), \
+                patch.object(sys, "path", [str(folder), *sys.path]), \
+                patch.object(wledlab, "post", side_effect=lambda host, path, body: lamps[host].post(host, path, body)), \
+                patch.object(wledlab, "get", side_effect=lambda host, path: lamps[host].get(host, path)), \
+                patch.object(wledlab, "live", return_value=frames), patch.object(wledlab.time, "sleep"), \
+                patch("urllib.request.urlopen", side_effect=AssertionError("network is forbidden")), \
+                patch("socket.create_connection", side_effect=AssertionError("network is forbidden")), \
+                patch("subprocess.run", side_effect=AssertionError("child processes are forbidden")), redirect_stdout(output):
+            runpy.run_path(str(folder / "hipsearch.py"), run_name="__main__")
+        best = next(line for line in output.getvalue().splitlines() if line.startswith("BEST "))
+        self.assertEqual(json.loads(best[5:].rsplit(" ", 1)[0]), candidate | {"c3": 31})
+        self.assertIn("requested", output.getvalue())
+        self.assertIn("accepted", output.getvalue())
+
+
+class CaptureErrors(unittest.TestCase):
+    def test_partial_http_capture_is_saved_and_fails_with_failure_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "capture.json"
+            args = SimpleNamespace(host="lamp", seconds=1, out=str(path))
+            output = io.StringIO()
+            with patch.object(wledlab, "lamp_meta", return_value={"ver": "16.0.1"}), \
+                    patch.object(wledlab, "live_ws", side_effect=OSError("websocket unavailable")), \
+                    patch.object(wledlab, "get", side_effect=[{"leds": ["ff0000"]}, TimeoutError("one"), TimeoutError("two")]), \
+                    patch.object(wledlab.time, "time", side_effect=[0, 0, .1, .3, .4, .6, .7, 1.1]), \
+                    patch.object(wledlab.time, "sleep"), redirect_stdout(output), redirect_stderr(io.StringIO()):
+                code = 0
+                try:
+                    wledlab.cmd_capture(args)
+                except SystemExit as error:
+                    code = error.code
+            self.assertEqual(code, 1, output.getvalue())
+            saved = json.loads(path.read_text())
+            self.assertEqual(len(saved["frames"]), 1)
+            self.assertEqual(saved["meta"]["capture"], {"complete": False, "failures": 2})
+            self.assertIn("INCOMPLETE", output.getvalue())
 
 
 if __name__ == "__main__":

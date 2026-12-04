@@ -6,6 +6,7 @@ builder carries the lamp's own espnow flag and remote list; fleet images also ca
 The read-back check reports
 every override the lamp did not take.
 """
+import copy
 import glob
 import json
 import os
@@ -83,6 +84,110 @@ class CfgUnapplied(unittest.TestCase):
         after = {"light": {"gc": {"bri": 1, "col": 2.8, "val": 1}}, "hw": {"led": {"fps": 42}}, "ota": {"same-subnet": False}}
         self.assertEqual(wledlab.cfg_unapplied(OVERRIDES, after),
                          ["light.gc.col: wanted 1.0, lamp has 2.8", "hw.led.maxpwr: wanted 2800, lamp has <absent>"])
+
+
+class FakeConformance(unittest.TestCase):
+    def lamps(self):
+        from test_install import Lamp
+        from wled16 import Wled16
+        return (Lamp(), Wled16({}, pin="", ota_lock=False))
+
+    def test_identity_strings_use_the_firmware_byte_buffer(self):
+        # v16.0.1 cfg.cpp:43-44,55-58: strlcpy into 33 bytes, including the NUL terminator.
+        for lamp in self.lamps():
+            for key in ("mdns", "name", "inv"):
+                for requested, expected in (("T" * 33, "T" * 32), ("é" * 17, "é" * 16),
+                                            ("TycTest", "TycTest"), ("Tyc\0ignored", "Tyc")):
+                    with self.subTest(lamp=type(lamp).__name__, key=key, requested=requested):
+                        lamp.post("lamp.invalid", "/json/cfg", {"id": {key: requested}})
+                        actual = lamp.get("lamp.invalid", "/json/cfg")
+                        self.assertEqual(actual["id"][key], expected)
+                        self.assertEqual(bool(wledlab.cfg_unapplied({"id": {key: requested}}, actual)), requested != expected)
+
+    def test_segment_gaps_deletions_and_followup_allocations_use_internal_slots(self):
+        # v16.0.1 json.cpp:72-83 appends at the next internal index; :487 and FX_fcn.cpp:1884-1895 purge in batches.
+        from test_flash import BootingLamp, segment
+        from test_install import Lamp
+        from wled16 import Wled16
+        writes = ([{"id": 2, "start": 0, "stop": 8, "fx": 0}], [{"id": 1, "stop": 0}],
+                  [{"id": 4, "start": 0, "stop": 8, "fx": 2}], [{"id": 1, "start": 0, "stop": 8, "fx": 1}],
+                  [{"id": 6, "start": 0, "stop": 8, "fx": 3}], [{"id": 1, "stop": 0}, {"id": 2, "stop": 0}],
+                  [{"id": 9, "start": 0, "stop": 8, "fx": 4}])
+        expected = ([0, 1], [0], [0, 2], [0, 1, 2], [0, 1, 2, 3], [0, 1], [0, 1, 2])
+        presets = {str(n): {"seg": fields} for n, fields in enumerate(writes, 1)}
+        for recalled in (False, True):
+            install = Lamp()
+            install.files["/presets.json"] = json.dumps(presets).encode()
+            flash = BootingLamp({"on": True, "bri": 200, "ps": -1, "pl": -1, "seg": [segment(0)]}, presets)
+            current = Wled16(presets, pin="", ota_lock=False)
+            for lamp in (install, flash, current):
+                for number, (fields, ids) in enumerate(zip(writes, expected), 1):
+                    with self.subTest(lamp=type(lamp).__name__, recalled=recalled, step=number):
+                        lamp.post("lamp.invalid", "/json/state", {"ps": number} if recalled else {"seg": fields})
+                        state = lamp.get("lamp.invalid", "/json/state")
+                        self.assertEqual([seg["id"] for seg in state["seg"]], ids)
+                        if number >= 6:
+                            self.assertEqual(state["seg"][1]["fx"], 3)
+
+    def test_gamma_switches_read_back_as_the_exponent(self):
+        # v16.0.1 cfg.cpp:521-534 parses switches/exponent; :1073-1076 serializes 1 or val.
+        cases = (({"col": 1.7, "bri": 2.4, "val": 2.8}, {"col": 2.8, "bri": 2.8, "val": 2.8}),
+                 ({"col": 1, "bri": 1, "val": 1.7}, {"col": 1, "bri": 1, "val": 1.7}),
+                 ({"col": 2, "bri": 2, "val": 0.1}, {"col": 0.1, "bri": 0.1, "val": 0.1}),
+                 ({"col": 2, "bri": 2, "val": 3}, {"col": 3, "bri": 3, "val": 3}),
+                 ({"col": 2, "bri": 2, "val": 0.09}, {"col": 1, "bri": 1, "val": 1}),
+                 ({"col": 2, "bri": 2, "val": 3.01}, {"col": 1, "bri": 1, "val": 1}))
+        for lamp in self.lamps():
+            for partial_config in (False, True):
+                lamp.partial_config = partial_config
+                for request, expected in cases:
+                    with self.subTest(lamp=type(lamp).__name__, patched=partial_config, request=request):
+                        lamp.cfg["light"] = {"gc": {"col": 2.8, "bri": 1, "val": 2.8}}
+                        lamp.post("lamp.invalid", "/json/cfg", {"light": {"gc": request}})
+                        self.assertEqual(lamp.get("lamp.invalid", "/json/cfg")["light"]["gc"], expected)
+
+    def test_stock_and_fleet_omission_defaults_are_explicit(self):
+        # cfg.cpp:65-82,521-534; 5885-partial-config.patch:5-13,32-42 preserves omitted remotes/switches.
+        for lamp in self.lamps():
+            for partial_config in (False, True):
+                for request in ({"id": {"name": "TycTest"}}, {"light": {"gc": {"val": 1.7}}}):
+                    with self.subTest(lamp=type(lamp).__name__, patched=partial_config, request=request):
+                        lamp.partial_config = partial_config
+                        lamp.cfg["light"] = {"gc": {"col": 1, "bri": 2.8, "val": 2.8}}
+                        lamp.cfg["nw"]["linked_remote"] = ["00005e00530a"]
+                        lamp.post("lamp.invalid", "/json/cfg", request)
+                        after = lamp.get("lamp.invalid", "/json/cfg")
+                        value = 1.7 if "light" in request else 2.8
+                        self.assertEqual(after["light"]["gc"], {"col": 1 if partial_config else value,
+                                                               "bri": value if partial_config else 1, "val": value})
+                        self.assertEqual(after["nw"]["linked_remote"], ["00005e00530a"] if partial_config else [])
+
+    def test_recall_updates_named_segments_and_preserves_the_others(self):
+        # v16.0.1 presets.cpp:196-201 calls json.cpp:378-383,462-489; :72-85,184-191 update/delete by ID.
+        from test_flash import BootingLamp, segment
+        from test_install import Lamp
+        from wled16 import Wled16, segment as full_segment
+        presets = {"1": {"on": False, "bri": 25, "seg": [{"id": 0, "sx": 64}]},
+                   "2": {"seg": [{"id": 1, "stop": 0}]}}
+        initial = {"on": True, "bri": 200, "ps": -1, "pl": -1,
+                   "seg": [segment(0), segment(2, id=1)]}
+        install = Lamp()
+        install.state = copy.deepcopy(initial)
+        install.files["/presets.json"] = json.dumps(presets).encode()
+        flash = BootingLamp(initial, presets)
+        current = Wled16(presets, pin="", ota_lock=False)
+        current.segs = [full_segment(fx=0), full_segment(fx=2)]
+        for lamp in (install, flash, current):
+            with self.subTest(lamp=type(lamp).__name__):
+                lamp.post("lamp.invalid", "/json/state", {"ps": 1})
+                state = lamp.get("lamp.invalid", "/json/state")
+                self.assertEqual([seg["id"] for seg in state["seg"]], [0, 1])
+                self.assertEqual((state["on"], state["bri"], state["ps"]), (False, 25, 1))
+                self.assertEqual((state["seg"][0]["sx"], state["seg"][0]["fx"], state["seg"][1]["fx"]), (64, 0, 2))
+                lamp.post("lamp.invalid", "/json/state", {"ps": 2})
+                state = lamp.get("lamp.invalid", "/json/state")
+                self.assertEqual([seg["id"] for seg in state["seg"]], [0])
+                self.assertEqual((state["on"], state["bri"], state["seg"][0]["sx"]), (False, 25, 64))
 
 
 # One Exoy ONE lamp per controller since 2026-11-18.

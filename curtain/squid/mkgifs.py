@@ -111,6 +111,8 @@ def render(chrome, workdir):
     r = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=60000",
                         "--dump-dom", "file://" + page], capture_output=True, env=env, timeout=300)
     os.remove(page)
+    if r.returncode:
+        sys.exit(f"Chromium failed (exit {r.returncode})\n" + r.stderr.decode("utf-8", "replace")[-600:])
     m = re.search(r'<pre id="out">(.*?)</pre>', r.stdout.decode("utf-8", "replace"), re.S)
     if not m:
         sys.exit("Chromium returned no frames\n" + r.stderr.decode()[-600:])
@@ -223,10 +225,14 @@ def main():
     a = ap.parse_args()
 
     rendered, bad = render(a.chrome, a.out), 0
+    if not rendered:
+        sys.exit("Chromium returned no rendered loops")
     os.makedirs(a.rows_out, exist_ok=True)
     for key, r in rendered.items():
         name, out = (NAMES[key], a.out) if key in NAMES else (key, a.rows_out)
         raw, n, px = base64.b64decode(r["rgb"]), r["n"], r["w"] * r["h"]
+        if n <= 0 or r["w"] <= 0 or r["h"] <= 0 or len(raw) != 3 * n * px:
+            sys.exit(f"{name}: rendered frames missing or incomplete")
         pixels = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
         pixels = [vivid(c) if max(c) >= BLACK_BELOW else (0, 0, 0) for c in pixels]
         shots = [pixels[f * px:(f + 1) * px] for f in range(n)]
@@ -258,9 +264,12 @@ def main():
             f.write(gif(tables, frames, round(r["delay"] * 100), r["w"], r["h"]))
         check = "not decoded"
         if a.magick:
-            got = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120).stdout
+            decoded = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120)
+            if decoded.returncode:
+                sys.exit(f"{name}: decoder failed (exit {decoded.returncode})\n" + decoded.stderr.decode("utf-8", "replace")[-600:])
+            got = decoded.stdout
             want = b"".join(bytes(pal[i]) for f, pal in zip(frames, shown) for i in f)
-            check = "decodes to the rendered frames" if got == want else "DECODE MISMATCH"
+            check = "decodes to the processed indexed frames" if got == want else "DECODE MISMATCH"
             bad += got != want
         print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, {check}")
     sys.exit(1 if bad else 0)

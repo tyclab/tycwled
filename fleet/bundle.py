@@ -94,6 +94,8 @@ def load_table(path):
     for key in ("family", "wled", "images", "lamps"):
         if key not in table:
             raise BundleError(f"{path} has no {key!r}")
+    if not table["images"] or not table["lamps"]:
+        raise BundleError("a bundle needs nonempty images and lamps")
     if not re.fullmatch(r"[a-z]+", table["family"]):
         raise BundleError(f"family {table['family']!r} is not [a-z]+")
     return table
@@ -383,6 +385,8 @@ def build(a):
 
 
 def entries(doc):
+    if not doc["images"] or not doc["lamps"]:
+        raise BundleError("a bundle needs nonempty images and lamps")
     out = [doc["tool"]] if doc.get("tool") else []
     for image in doc["images"].values():
         out += [image] + ([image["effects"]] if image.get("effects") else [])

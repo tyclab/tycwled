@@ -121,13 +121,14 @@ jobs:
       - name: Build
         env:
           FLEET_ENV: ${{ matrix.env }}
-          # A release's images carry its stamp, which the lamps report as /json/info "vid"; other builds the day's.
+          # A release's images are built with its stamp as VERSION, which a lamp reports as /json/info "vid"; other builds with the day's.
           WLED_VID: ${{ needs.plan.outputs.vid }}
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
+          # This reads the header the build just compiled, not the image: nothing here reads a build number back from the binary.
           vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
-          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
+          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::the compiled source header has vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
       # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
       # the fleet_esp32 leg below; fleet_gledopto has no run of its own. The contract is no image input: a pull request

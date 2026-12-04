@@ -242,13 +242,23 @@ class Deploy(Rollout):
         line = self.deploy(lamp, write_bundle(os.path.join(self.dir, "c"), B, files=(("squid-eyes.gif", gif("squid-ink.gif")),)))
         self.assertEqual((line["result"], line["look"], lamp.state()["pl"]), ("deployed", "left", 0))
 
+    def test_current_names_only_the_marker_and_build_evidence(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        lamp.files.pop("/presets.json")
+        lamp.files.pop("/squid-eyes.gif")
+        line = self.deploy(lamp, self.a)
+        self.assertEqual(line["result"], "current")
+        self.assertEqual(line["reason"], "build number and done marker match; installed files and locks not checked")
+        self.assertEqual([r[1] for r in lamp.requests], ["/json/info", "/tyclamps.json"])
+        self.assertEqual(writes(lamp), [])
+
     def test_a_current_lamp_and_a_plan_write_and_unlock_nothing(self):
         lamp = self.moon()
         line = self.deploy(lamp, self.a)
         self.assertEqual((writes(lamp), unlocks(lamp), [r[0] for r in lamp.requests]), ([], [], ["GET", "GET"]))
         self.assertEqual(line, {"lamp": "moon", "result": "current", "stage": None, "from_vid": OLD,
                                                      "to_vid": OLD, "flashed": False, "written": [], "look": "untouched",
-                                                     "reason": None})
+                                                     "reason": "build number and done marker match; installed files and locks not checked"})
         for found in ({}, {"pin": "", "ota_lock": False}):
             with self.subTest(found=found):
                 lamp = self.moon(**found)
@@ -684,7 +694,7 @@ class Deploy(Rollout):
         lamp = self.moon()
         lamp.stays_down = True
         line = self.deploy(lamp, self.b)
-        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", False))
+        self.assertEqual((line["result"], line["stage"], line["flashed"], line["look"]), ("failed", "flash", False, "left"))
         self.assertIn("did not come back", line["reason"])
         lamp = self.moon()
         lamp.first_boot_cfg = {"id": {"name": "Other"}}
@@ -831,6 +841,28 @@ class PlaylistSentWhole(Rollout):
     def test_nothing_but_the_marker_rolls_out(self):
         lamp = self.assert_rolled_out(write_bundle(os.path.join(self.dir, "c"), B), 1, [])
         self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("UPLOAD", "/tyclamps.json")] * 2)
+
+
+class StandaloneFlash(Rollout):
+    def test_standalone_flash_requires_an_expected_build_before_device_access(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        args = SimpleNamespace(host="lamp", firmware=os.path.join(self.b, "images/fleet_esp32.bin"),
+                               mac=None, release=None, cfg_migration=None, skip_validation=False,
+                               snapshot=os.path.join(self.dir, "snapshot"), timeout=1, expected_vid=None)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "expected-vid"):
+            wledlab._cmd_flash(args, None)
+        self.assertEqual(lamp.requests, [])
+
+    def test_returning_to_the_old_build_fails_standalone_flash(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        lamp.boots_old = True
+        args = SimpleNamespace(host="lamp", firmware=os.path.join(self.b, "images/fleet_esp32.bin"),
+                               mac=None, release=None, cfg_migration=None, skip_validation=False,
+                               snapshot=os.path.join(self.dir, "snapshot"), timeout=1, expected_vid=NEW)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "the lamp runs build .*expected"):
+            wledlab._cmd_flash(args, None)
 
 
 if __name__ == "__main__":

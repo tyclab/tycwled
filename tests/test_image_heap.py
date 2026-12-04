@@ -4,12 +4,17 @@ ConfiguredSource requires a built fleet_esp32 compile database (IMAGE_HEAP_COMPI
 default ../WLED-v16.0.1/compile_commands.json) and c++. It exercises allocation pressure,
 idle release and recovery in host heap models, not on a lamp.
 """
+import contextlib
+import io
+import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "fleet"))
@@ -19,7 +24,7 @@ DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED-v16.
 
 
 def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, files_open=0):
-    return {"guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
+    return {"rc": 0, "guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
         "mode_after": mode, "decoder_frees_stalled": frees, "decoder_allocs_stalled": allocs_stalled,
         "decoder_allocs_after": allocs_after, "frames_changed_10s_after": frames}}
 
@@ -35,6 +40,68 @@ class Verdicts(unittest.TestCase):
             verdicts = heap.checks({"stall": results}, fixed=True)
             self.assertFalse(verdicts[PURGE] and verdicts[RELEASE])
         self.assertTrue(heap.checks({"stall": stall(0, heap.FX_IMAGE)}, fixed=True)[RELEASE])
+
+    def test_cycle_verdicts_require_every_named_end_in_all_six_cycles(self):
+        labels = ("the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)",
+                  "the GIF look holds the same bytes in all six cycles")
+        phases = [{"phase": name, "cycle": cycle, "dram_delta": 512 if name == "squid_end" else 0,
+                   "decoder_live": int(name == "squid_end")}
+                  for cycle in range(1, 7) for name in ("squid_end", "ps6_end", "ps7_end")]
+        good = heap.checks({"cycle": {"rc": 0, "phases": phases}}, fixed=True)
+        self.assertTrue(all(good[label] for label in labels))
+        for missing in range(len(phases)):
+            with self.subTest(missing=phases[missing]):
+                incomplete = phases[:missing] + phases[missing + 1:]
+                verdicts = heap.checks({"cycle": {"rc": 0, "phases": incomplete}}, fixed=True)
+                label = labels[1 if phases[missing]["phase"] == "squid_end" else 0]
+                self.assertFalse(verdicts[label])
+        for incomplete in ([], [phases[0]], [phases[0]] * 6):
+            with self.subTest(phases=incomplete):
+                verdicts = heap.checks({"cycle": {"rc": 0, "phases": incomplete}}, fixed=True)
+                self.assertFalse(any(verdicts[label] for label in labels))
+
+    def test_failed_children_cannot_pass_with_valid_metrics(self):
+        metrics = {"largest_load": 20000, "decoder_allocs_load": 1, "decoder_in_psram": 1,
+                   "frames_load": 1, "largest_under": heap.MIN_HEAP - 1, "decoder_frees_under": 0,
+                   "decoder_allocs_later": 0, "frames_under": 1, "frames_on": 1, "purges": 0}
+        with tempfile.TemporaryDirectory() as directory:
+            child = Path(directory) / "heap-child"
+            child.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(" +
+                             repr({"psram": metrics}) + "))\nraise SystemExit(9)\n")
+            child.chmod(0o755)
+            result = heap.run(child, "psram")
+        self.assertEqual(result["rc"], 9)
+        verdicts = heap.psram_checks({"psram": result})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(heap.report("host child", verdicts))
+        self.assertNotIn("ok  ", output.getvalue())
+        self.assertTrue(all(heap.psram_checks({"psram": result | {"rc": 0}}).values()))
+
+    def test_failed_or_unrecorded_classic_child_cannot_pass(self):
+        for status in (None, 9):
+            with self.subTest(status=status):
+                verdicts = heap.checks({"stall": stall(0, heap.FX_IMAGE) | {"rc": status}}, fixed=True)
+                self.assertFalse(verdicts[PURGE])
+                self.assertFalse(verdicts[RELEASE])
+
+    def test_curtain_heap_pressure_result_names_the_exoy_fixture(self):
+        metrics = {"largest_playing": 23540, "largest_low": 19444, "low_decoder_allocs": 1,
+                   "low_file_opens": 1, "low_min_largest": 15360, "low_frames": 1, "purges": 0}
+        answer = SimpleNamespace(stdout=json.dumps({"curtain": metrics}), stderr="", returncode=0)
+        with patch.object(heap.subprocess, "run", return_value=answer) as child:
+            result = heap.run("unused", "curtain")
+        argv = child.call_args.args[0]
+        raw = Path(argv[1]).read_bytes()
+        self.assertEqual((int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")), (30, 16))
+        self.assertEqual(Path(argv[2]).name, "exoy-presets.json")
+        raw = Path(argv[4]).read_bytes()
+        self.assertEqual((int.from_bytes(raw[6:8], "little"), int.from_bytes(raw[8:10], "little")), (8, 8))
+        verdicts = heap.checks({"curtain": result}, fixed=True)
+        selected = {label: ok for label, ok in verdicts.items() if "23,540" in label}
+        self.assertEqual(len(selected), 1)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertTrue(heap.report("host fixture", selected))
+        self.assertIn("Exoy 30x16 fixture at curtain heap pressures", output.getvalue())
 
     def test_an_abort_fails_the_patched_source_and_marks_the_unpatched_one(self):
         aborted = {"lowload": {"rc": -6}}
@@ -79,7 +146,7 @@ class ConfiguredSource(unittest.TestCase):
             result = heap.variant(self.paths, broken, self.work / f"unconditional-{model}", ("offband",), model)
             self.assertEqual(result["offband"]["offband"]["decoder_live_on"], 0, model)
 
-    def test_the_curtain_loads_a_gif_at_its_heap_low_where_a_5_kb_file_reserve_refused(self):
+    def test_exoy_fixture_loads_at_curtain_heap_low_where_a_5_kb_file_reserve_refused(self):
         result = heap.variant(self.paths, self.source, self.work / "configured-curtain", ("curtain",))["curtain"]["curtain"]
         self.assertEqual((result["largest_playing"], result["low_decoder_allocs"]), (23540, 1))
         self.assertGreaterEqual(result["low_min_largest"], 15360)

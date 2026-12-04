@@ -1,9 +1,15 @@
 """The committed look GIFs: the size each lamp's Image effect plays unscaled, the frame count, looping, and never pale."""
+import base64
+import contextlib
 import glob
+import io
 import json
 import os
 import re
 import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +51,63 @@ def glorb_fade(colour, bri):
 def read(path):
     with open(os.path.join(ROOT, path), "rb") as f:
         return f.read()
+
+
+class Generator(unittest.TestCase):
+    def generate(self, rendered, *, decoded=b"\xff\x00\x00", status=0, diagnostic=b""):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            argv = ["mkgifs.py", "--chrome", "unused", "--magick", "unused",
+                    "--out", directory, "--rows-out", directory]
+            answer = SimpleNamespace(stdout=decoded, returncode=status, stderr=diagnostic)
+            with patch.object(mkgifs, "render", return_value=rendered), \
+                    patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                    patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    self.assertRaises(SystemExit) as result:
+                mkgifs.main()
+        return result.exception.code, output.getvalue()
+
+    def loop(self, **fields):
+        return {"n": 1, "delay": .1, "L": .1, "w": 1, "h": 1, "lampGamma": 2.8,
+                "rgb": base64.b64encode(b"\xff\x00\x00").decode()} | fields
+
+    def test_empty_rendering_and_empty_frames_cannot_pass(self):
+        for rendered in ({}, {"proof": self.loop(n=0)}, {"proof": self.loop(w=0)},
+                         {"proof": self.loop(h=0)}, {"proof": self.loop(rgb="")}):
+            with self.subTest(rendered=rendered):
+                code, output = self.generate(rendered, decoded=b"")
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("decodes to", output)
+
+
+    def test_matching_decoder_bytes_require_successful_completion(self):
+        for status in (0, 9):
+            with self.subTest(status=status):
+                code, output = self.generate({"proof": self.loop()}, status=status, diagnostic=b"decoder failed")
+                if status:
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("decoder failed", str(code))
+                    self.assertNotIn("decodes to", output)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertIn("decodes to", output)
+
+    def test_decoder_verdict_names_processed_indexed_frames(self):
+        rendered = self.loop(rgb=base64.b64encode(b"\xff\xff\xff").decode())
+        code, output = self.generate({"proof": rendered}, decoded=b"\xff\x73\x73")
+        self.assertEqual(code, 0)
+        self.assertIn("decodes to the processed indexed frames", output)
+        self.assertNotIn("decodes to the rendered frames", output)
+
+    def test_renderer_frames_require_successful_completion(self):
+        rendered = '<pre id="out">' + json.dumps({"proof": self.loop()}) + '</pre>'
+        answer = SimpleNamespace(stdout=rendered.encode(), stderr=b"renderer failed", returncode=9)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                self.assertRaises(SystemExit) as result:
+            mkgifs.render("unused", directory)
+        self.assertNotEqual(result.exception.code, 0)
+        self.assertIn("renderer failed", str(result.exception.code))
 
 
 class SquidGifs(unittest.TestCase):

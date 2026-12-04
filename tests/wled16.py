@@ -2,7 +2,8 @@
 
 Each rule names where WLED v16.0.1 has it (wled00/). Only what the tool reads or writes is modelled: /json/info,
 /json/cfg, /json/state and /json/eff, the file system (upload, read, the editor's delete), the settings PIN and the
-security form, the OTA upload and the restart after it.
+security form, the OTA upload and the restart after it. Config writes default to the fleet partial-config patch;
+partial_config=False selects stock omission rules.
 """
 import copy
 import json
@@ -14,8 +15,6 @@ from types import SimpleNamespace
 import wledlab
 
 PIN, OTA_PASSWORD = "4872", "0123456789abcdef0123456789abcdef"
-# What a GET of a file the lamp lacks serves (wled_server.cpp onNotFound: PAGE_404); curl -s prints it all the same.
-NOT_FOUND = b"<!DOCTYPE html><html><head><title>Not found</title></head><body><h2>404 Not found</h2></body></html>"
 DENIED = "<html><body> <h2>Access Denied</h2>Please unlock OTA in security settings!</body> </html>"
 BLOCK = 4096  # a littlefs block: a file takes whole blocks
 
@@ -34,6 +33,91 @@ def segment(**fields):
             "mY": False, "tp": False, "o1": False, "o2": False, "o3": False, "si": 0, "m12": 0, "bm": 0} | fields
 
 
+def merge_fields(before, fields):
+    out = copy.deepcopy(before)
+    for key, value in fields.items():
+        if value is not None:
+            out[key] = merge_fields(out.get(key, {}), value) if isinstance(value, dict) else copy.deepcopy(value)
+    return out
+
+
+def config_after(before, body, partial_config=True):
+    """Exercised cfg fields; v16.0.1 cfg.cpp:521-534,1073-1076 and 5885-partial-config.patch:32-42."""
+    allowed = {key: value for key, value in body.items() if key != "ota" or not before.get("ota", {}).get("lock")}
+    out = merge_fields(before, allowed)
+    for key in ("mdns", "name", "inv"):  # cfg.cpp:43-58, 33-byte C string buffers.
+        value = (body.get("id") or {}).get(key)
+        if isinstance(value, str):
+            out.setdefault("id", {})[key] = value.encode().split(b"\0", 1)[0][:32].decode("utf-8", "surrogateescape")
+        elif key in (body.get("id") or {}):
+            if key in before.get("id", {}):
+                out["id"][key] = before["id"][key]
+            else:
+                out["id"].pop(key, None)
+    old = before.get("light", {}).get("gc", {"col": 2.2, "bri": 1, "val": 2.2})
+    gc = (body.get("light") or {}).get("gc") or {}
+    number = lambda key, default: gc[key] if type(gc.get(key)) in (int, float) else default
+    value = number("val", old.get("val", 2.2))
+    bri = number("bri", value if partial_config and old.get("bri", 1) != 1 else 1)
+    col = number("col", value if not partial_config or old.get("col", value) != 1 else 1)
+    out.setdefault("light", {})["gc"] = ({"val": value, "bri": value if bri != 1 else 1,
+                                          "col": value if col != 1 else 1} if 0.1 <= value <= 3
+                                         else {"val": 1, "bri": 1, "col": 1})
+    remotes = (body.get("nw") or {}).get("linked_remote")
+    if remotes is not None:
+        out.setdefault("nw", {})["linked_remote"] = [str(item)[:12] for item in (remotes if isinstance(remotes, list) else [remotes])]
+    elif not partial_config:  # cfg.cpp:65-82; the fleet patch keeps an omitted list.
+        out.setdefault("nw", {})["linked_remote"] = []
+    return out
+
+
+def segment_fields(state, writes, inactive, default_segment, max_segments=32, untaken=()):
+    """json.cpp:72-83,184-191,487; inactive slots survive until the batch-deletion purge."""
+    slots = dict(inactive) | {seg["id"]: copy.deepcopy(seg) for seg in state["seg"]}
+    size, deleted = max(slots, default=-1) + 1, 0
+    for index, request in enumerate(writes):
+        sid = request.get("id", index)
+        if sid >= max_segments:
+            continue
+        fields = {key: value for key, value in request.items() if key not in untaken}
+        if sid >= size:
+            if fields.get("stop", 0) <= 0:
+                continue
+            sid, size = size, size + 1
+            slots[sid] = default_segment() | {"id": sid}
+        seg = slots.setdefault(sid, default_segment() | {"id": sid, "stop": 0})
+        if fields.get("stop") == 0:
+            deleted += seg.get("stop", 0) != 0
+            seg["stop"] = 0
+            continue
+        if "n" not in fields and "n" not in untaken and any(key in fields and fields[key] != seg.get(key) for key in ("start", "stop")):
+            seg.pop("n", None)
+        previous_bri = seg.get("bri", 255)
+        seg.update(copy.deepcopy(fields), id=sid)
+        if "bri" in fields:
+            seg["bri"] = fields["bri"] or previous_bri
+            seg["on"] = fields.get("on", fields["bri"] > 0)
+        if "c3" in fields:
+            seg["c3"] = max(0, min(31, fields["c3"]))
+    if size > 3 and deleted >= size // 2:
+        kept = [seg for sid, seg in sorted(slots.items()) if sid == 0 or seg.get("stop", 0) > 0]
+        slots = {sid: seg | {"id": sid} for sid, seg in enumerate(kept)}
+    state["seg"] = [seg for _, seg in sorted(slots.items()) if seg.get("stop", 0) > seg.get("start", 0)]
+    inactive.clear()
+    inactive.update({sid: seg for sid, seg in slots.items() if seg.get("stop", 0) <= seg.get("start", 0)})
+
+
+def recall_fields(state, preset, inactive=None, default_segment=segment, max_segments=32):
+    """presets.cpp:196-201 calls json.cpp:378-383,462-489; named segments update, unmentioned ones remain."""
+    if "bri" in preset:
+        state["on"] = preset["bri"] > 0
+        if preset["bri"] > 0:
+            state["bri"] = preset["bri"]
+    if "on" in preset:
+        state["on"] = preset["on"]
+    segment_fields(state, preset.get("seg", []), inactive if inactive is not None else {}, default_segment, max_segments)
+
+
 class Wled16:
     """One controller. `requests` lists what the tool sent, in order: ("GET" | "POST" | "UPLOAD" | "SET" | "OTA", path,
     body). `writers` are other writers (the house controller's rules): each is called with the lamp and the tool's body after
@@ -47,14 +131,15 @@ class Wled16:
     (top-level cfg keys a /json/cfg body does not set)."""
 
     def __init__(self, presets, vid=2611300, release="ESP32", mac="00005e005301", pin=PIN, ota_lock=True,
-                 fs_total=240 * BLOCK, files=None, effects=None):
+                 fs_total=240 * BLOCK, files=None, effects=None, partial_config=True):
+        self.partial_config = partial_config
         self.ver, self.vid, self.release, self.mac, self.uptime = "16.0.1", vid, release, mac, 5000
         self.pin, self.ota_lock, self.ota_password = pin, ota_lock, OTA_PASSWORD
         self.correct_pin = not pin  # wled.h: correctPIN is true when no PIN is set
         self.fs_total = fs_total
         self.files = {"/presets.json": json.dumps(presets, separators=(",", ":")).encode()} | (files or {})
         self.cfg = {"vid": vid, "id": {"name": "TycMoon"}, "nw": {"espnow": True, "linked_remote": []},
-                    "def": {"ps": 0, "on": False, "bri": 255},
+                    "def": {"ps": 0, "on": False, "bri": 255}, "light": {"gc": {"col": 2.2, "bri": 1, "val": 2.2}},
                     "ota": {"lock": ota_lock, "lock-wifi": ota_lock, "aota": False, "same-subnet": True},
                     "um": {"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}}
         self.eff = effects or ["Solid", "Blink", "Breathe"]
@@ -75,7 +160,7 @@ class Wled16:
         if path == "/json/info":
             return self.info()
         if path == "/json/cfg":
-            return copy.deepcopy(self.cfg)
+            return json.loads(json.dumps(self.cfg, ensure_ascii=False).encode("utf-8", "surrogateescape"))
         if path == "/json/eff":
             return list(self.eff)
         if path.startswith("/edit?"):  # wled_server.cpp createEditHandler, func=list: behind the PIN, wsec.json left out
@@ -90,10 +175,8 @@ class Wled16:
         if path == "/json/cfg":
             if self.pin and not self.correct_pin:  # wled_server.cpp: a cfg body needs the PIN
                 raise urllib.error.HTTPError(f"http://{host}{path}", 401, "Unauthorized", {}, None)
-            # Models the unpatched v16.0.1 nw-omission bug. Fleet images have the fix; this tests defensive tool behavior.
-            remotes = body.get("nw", {}).get("linked_remote", [])
-            self.cfg = wledlab._merged(self.cfg, {k: v for k, v in body.items() if k != "ota" and k not in self.cfg_drops})
-            self.cfg["nw"]["linked_remote"] = remotes
+            self.cfg = config_after(self.cfg, {k: v for k, v in body.items() if k not in self.cfg_drops}, self.partial_config)
+            self.ota_lock = self.cfg["ota"]["lock"]
             return b'{"success":true}'
         self.deserialize_state(copy.deepcopy(body))
         answer = json.dumps(self.state()).encode() if body.get("v") else b'{"success":true}'
@@ -115,9 +198,11 @@ class Wled16:
         self.files[name] = raw
         return "File Uploaded!"
 
-    def readback(self, host, name, timeout=10):
+    def readback(self, host, name, timeout=10, attempts=4):
         self.arrive("GET", name)
-        return self.files.get(name, NOT_FOUND)
+        if name not in self.files:
+            raise FileNotFoundError(name)  # wled_server.cpp onNotFound: HTTP 404, rejected by readback
+        return self.files[name]
 
     def read_file(self, host, name, timeout=10):
         self.arrive("GET", name)
@@ -174,7 +259,7 @@ class Wled16:
             self.vid = int(re.search(rb"vid=(\d+)", data).group(1))
         self.release = self.first_boot_release or self.release
         self.mac = self.first_boot_mac or self.mac
-        self.cfg = wledlab._merged(self.cfg, {"vid": self.vid} | self.first_boot_cfg)
+        self.cfg = merge_fields(self.cfg, {"vid": self.vid} | self.first_boot_cfg)
         carried = re.search(rb"usermods=([A-Za-z,]*)", data)
         if carried:  # the first boot writes cfg.json anew: a block for each usermod the image carries, no other
             self.cfg["um"] = {name: self.cfg["um"].get(name, {"enabled": True}) for name in carried.group(1).decode().split(",")}
@@ -256,8 +341,13 @@ class Wled16:
         if "transition" in body and (not preset_id or self.playlist < 0):
             self.transition = body["transition"]
         changed |= "nl" in body
+        deleted = 0
         for it, elem in enumerate(body.get("seg", [])):
-            changed |= self.deserialize_segment(elem, it, preset_id)
+            updated = self.deserialize_segment(elem, it, preset_id)
+            changed |= updated
+            deleted += updated and elem.get("stop") == 0
+        if len(self.segs) > 3 and deleted >= len(self.segs) // 2:
+            self.segs = self.segs[:1] + [seg for seg in self.segs[1:] if seg["stop"] > 0]
         if body.get("rb"):
             self.restart()
             return

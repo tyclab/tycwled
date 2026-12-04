@@ -7,6 +7,9 @@ segment colours, palettes, per-LED JSON, realtime input and custom palette files
 """
 import json
 import re
+import shlex
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -51,6 +54,45 @@ class Helpers(unittest.TestCase):
     def test_beat88_follows_strip_now(self):
         source = engine.function(new_side(SHARED / "beat88-strip-now.patch"), "beat88")
         engine.compile_and_run(engine.COLOUR + engine.BEAT_PRELUDE + source + engine.BEAT_DRIVER)
+
+
+class BusWriters(unittest.TestCase):
+    FX = "void WS2812FX::show() { BusManager::setPixelColor(0, 0); bypass(); }\n"
+    BUS = ("void BusDigital::setPixelColor() { if (_pre) return; color_fade(); }\n"
+           "void BusDigital::applyBriLimit() { if (_pre) return; }\n")
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name) / "compiled inputs"
+        (self.root / "nested").mkdir(parents=True)
+        (self.root / "FX_fcn.cpp").write_text('#include "nested/bypass.h"\n' + self.FX)
+        (self.root / "bus_manager.cpp").write_text(self.BUS)
+        self.header = self.root / "nested/bypass.h"
+        self.header.write_text("inline void bypass() {}\n")
+        self.database = self.root / "compile_commands.json"
+        self.entries = [{"directory": str(self.root), "file": name,
+                         "command": shlex.join(["c++", "-MMD", "-MF", "unused.d", "-c", name, "-o", "unused.o"])}
+                        for name in ("FX_fcn.cpp", "bus_manager.cpp")]
+        self.database.write_text(json.dumps(self.entries))
+
+    def test_an_included_nested_header_cannot_bypass_the_bus_writer(self):
+        self.header.write_text("inline void bypass() { PolyBus::setPixelColor(nullptr, 0, 0, 1, 0); }\n")
+        with self.assertRaisesRegex(ValueError, "bypass.h writes NeoPixelBus directly"):
+            engine.only_writer(self.database, self.FX, self.BUS)
+
+    def test_a_missing_compiled_source_cannot_be_skipped(self):
+        self.entries.append({"directory": str(self.root), "file": "missing.cpp",
+                             "command": "c++ -c missing.cpp -o missing.o"})
+        self.database.write_text(json.dumps(self.entries))
+        with self.assertRaises((OSError, subprocess.CalledProcessError)):
+            engine.only_writer(self.database, self.FX, self.BUS)
+
+    def test_the_dependency_scan_does_not_write_build_outputs(self):
+        engine.only_writer(self.database, self.FX, self.BUS)
+        self.assertIn(self.header, engine.raw_sources(self.database))
+        self.assertFalse((self.root / "unused.d").exists())
+        self.assertFalse((self.root / "unused.o").exists())
 
 
 class Configuration(unittest.TestCase):

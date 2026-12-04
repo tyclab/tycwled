@@ -1,5 +1,7 @@
 """install: extra files, the liveview check on animated GIFs, and the look put back afterwards."""
 import copy
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import sys
@@ -11,12 +13,13 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
+from wled16 import config_after, recall_fields, segment_fields  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def segment(fx, name=""):
-    return {"id": 0, "start": 0, "stop": 68, "fx": fx, "sx": 128, "ix": 0, "pal": 0, "bri": 255, "n": name}
+    return {"id": 0, "start": 0, "stop": 68, "on": True, "fx": fx, "sx": 128, "ix": 0, "pal": 0, "bri": 255, "n": name}
 
 
 class Lamp:
@@ -35,7 +38,9 @@ class Lamp:
     the decoder's size comes from the path: at the old end it reads short, fails, and the segment stands still until
     its name changes or it is reset."""
 
-    def __init__(self):
+    def __init__(self, partial_config=True):
+        self.partial_config = partial_config
+        self.inactive_segments = {}
         self.files, self.calls, self.frozen, self.deaf, self.stuck, self.drops, self.mute = {}, [], False, False, False, 0, 0
         self.live_stream, self.restarts, self.nameless = False, 0, False
         # The Image effect's open file: its name, the bytes its handle reads, and whether decoding has failed. Also
@@ -47,7 +52,7 @@ class Lamp:
         # /json/cfg as tycdodeca serves it, cut to what the tests read (cfg.cpp serializeConfig).
         self.cfg = {"id": {"mdns": "tycdodeca", "name": "Exoy"}, "nw": {"espnow": True, "linked_remote": ["00005e00530a"]},
                     "ota": {"lock": True, "lock-wifi": True, "aota": False, "same-subnet": True}, "wifi": {"sleep": False},
-                    "def": {"ps": 0, "on": False, "bri": 128},
+                    "def": {"ps": 0, "on": False, "bri": 128}, "light": {"gc": {"col": 2.2, "bri": 1, "val": 2.2}},
                     "hw": {"led": {"total": 960, "maxpwr": 0, "ins": [{"start": 0, "len": 480, "pin": [16], "maxpwr": 5000, "ledma": 55},
                                                                     {"start": 480, "len": 480, "pin": [12], "maxpwr": 5500, "ledma": 55}]}}}
         # What the radio and the network run with: taken from the stored cfg only when the lamp connects (wled.cpp
@@ -72,8 +77,10 @@ class Lamp:
             raise RuntimeError(f"upload {path} -> lamp{name}: curl exit 52")
         return "ok"
 
-    def readback(self, host, name, timeout=10):
-        return self.files.get(name, b"")
+    def readback(self, host, name, timeout=10, attempts=4):
+        if name not in self.files:
+            raise FileNotFoundError(name)
+        return self.files[name]
 
     def settings_request(self, host, path, fields=None):
         if path.startswith("/edit?"):
@@ -102,7 +109,7 @@ class Lamp:
             info |= {"gamma": self.gamma} if getattr(self, "gamma", None) else {}
             return info | ({"exoy_output": self.exoy_output} if getattr(self, "exoy_output", None) else {})
         if path == "/json/cfg":
-            return copy.deepcopy(self.cfg)
+            return json.loads(json.dumps(self.cfg, ensure_ascii=False).encode("utf-8", "surrogateescape"))
         state = copy.deepcopy(self.state)
         state["seg"] = [{k: v for k, v in seg.items() if k != "n" or v} for seg in state["seg"]]
         return state
@@ -110,24 +117,12 @@ class Lamp:
     def post(self, host, path, body):
         self.calls.append(("post", copy.deepcopy(body)))
         if path == "/json/cfg":
-            # cfg.cpp deserializeConfig: the paired remotes are cleared before the body is looked at, and a body
-            # that names the outputs replaces them all.
-            self.cfg["nw"]["linked_remote"] = body.get("nw", {}).get("linked_remote", [])
-            # CJSON keeps a setting the body does not name: the ESP-NOW switch and the Wi-Fi sleep mode.
-            self.cfg["nw"]["espnow"] = body.get("nw", {}).get("espnow", self.cfg["nw"]["espnow"])
-            self.cfg["wifi"]["sleep"] = body.get("wifi", {}).get("sleep", self.cfg["wifi"]["sleep"])
-            self.cfg["id"].update(body.get("id", {}))
-            led = body.get("hw", {}).get("led", {})
-            self.cfg["hw"]["led"].update(copy.deepcopy(led))
-            # CJSON for the colour gamma, the realtime switches and the usermods' settings
-            self.cfg = wledlab._merged(self.cfg, {k: body[k] for k in ("light", "if", "um") if k in body})
-            # cfg.cpp deserializeConfig: the OTA switches are heard only with the OTA lock off.
-            if not self.cfg["ota"]["lock"]:
-                self.cfg["ota"].update({k: v for k, v in body.get("ota", {}).items() if k in wledlab.OTA_SWITCHES})
+            self.cfg = config_after(self.cfg, body, self.partial_config)
         elif body.get("rb"):
             # A restart: the lamp connects with what its cfg holds, boots into its "def" state with no preset and
             # forgets the settings PIN's session.
             self.restarts += 1
+            self.inactive_segments.clear()
             self.running, self.open = self.connect_settings(), False
             boot = self.cfg["def"]
             self.state = {"on": boot["on"], "bri": boot["bri"], "ps": -1, "pl": -1, "transition": 7, "seg": [segment(0)]}
@@ -138,11 +133,9 @@ class Lamp:
             self.state.update(on=body.get("on", self.state["on"]), bri=body.get("bri", self.state["bri"]))
             if "playlist" in preset and not self.stuck:
                 playlist, preset = body["ps"], presets[str(preset["playlist"]["ps"][0])]
-            if "seg" in preset:
-                # A preset is applied as a state body of its own (presets.cpp, json.cpp deserializeState): its "on"
-                # wins over the recall's.
-                self.state.update(on=preset.get("on", True), ps=body["ps"] if playlist < 0 else presets[str(playlist)]["playlist"]["ps"][0],
-                                  seg=copy.deepcopy(preset["seg"]))
+            recall_fields(self.state, preset, self.inactive_segments, lambda: segment(0))
+            if any(key in preset for key in ("seg", "on", "bri")):
+                self.state["ps"] = body["ps"] if playlist < 0 else presets[str(playlist)]["playlist"]["ps"][0]
             self.state["pl"] = playlist
             self.drew(changed)
             if self.intrusions and self.intrusions[0][0] == body["ps"]:
@@ -152,22 +145,10 @@ class Lamp:
             changed = self.look()
             if any("fx" in seg for seg in body["seg"]):
                 self.state["pl"] = -1
-            segs = copy.deepcopy(self.state["seg"])
-            for n, write in enumerate(body["seg"]):
-                old = next((seg for seg in segs if seg.get("id") == write.get("id", n)), None)
-                if old is None:
-                    if write.get("stop", -1) > 0:
-                        segs.append(copy.deepcopy(write))
-                elif write.get("stop") == 0:
-                    segs.remove(old)
-                else:
-                    name = old.get("n", "")
-                    old.update(copy.deepcopy(write))
-                    if self.nameless:
-                        # The names do not take: each segment keeps the GIF it played.
-                        old["n"] = name
+            segment_fields(self.state, body["seg"], self.inactive_segments, lambda: segment(0),
+                           untaken={"n"} if self.nameless else ())
             self.state.update(on=body.get("on", self.state["on"]), bri=body.get("bri", self.state["bri"]),
-                              ps=body.get("pd", -1), seg=segs, transition=body.get("transition", self.state["transition"]))
+                              ps=body.get("pd", -1), transition=body.get("transition", self.state["transition"]))
             self.drew(changed)
 
     def look(self):
@@ -227,6 +208,38 @@ class Install(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(overrides, f)
         self.args.presets, self.args.file, self.args.cfg = None, [], path
+
+    def test_a_missing_empty_file_still_needs_an_upload(self):
+        path = os.path.join(os.path.dirname(self.presets), "empty.txt")
+        with open(path, "wb"):
+            pass
+        self.args.file, self.args.presets = [path], None
+        def readback(host, name, timeout=10, attempts=4):
+            if name not in self.lamp.files:
+                raise FileNotFoundError(name)
+            return self.lamp.files[name]
+        with patch.object(wledlab, "readback", side_effect=readback), redirect_stdout(io.StringIO()):
+            wledlab._cmd_install(self.args)
+        self.assertIn(("upload", "/empty.txt"), self.lamp.calls)
+        self.assertEqual(self.lamp.files["/empty.txt"], b"")
+
+    def test_ledmap_and_palette_uploads_require_matching_readback(self):
+        for kind in ("ledmap", "palette"):
+            with self.subTest(kind=kind):
+                path = os.path.join(os.path.dirname(self.presets), kind + ".json")
+                with open(path, "w") as stream:
+                    stream.write('{"map":[0]}' if kind == "ledmap" else '{"palette":[0,255,0,0]}')
+                args = SimpleNamespace(**vars(self.args))
+                args.presets, args.file, args.written = None, [], []
+                args.ledmap = path if kind == "ledmap" else None
+                args.palette = [path] if kind == "palette" else None
+                get = self.lamp.get
+                with patch.object(wledlab, "upload", return_value="Access Denied"), \
+                        patch.object(wledlab, "get", side_effect=lambda host, route:
+                                     get(host, route) | ({"cpalcount": 1} if route == "/json/info" else {})), \
+                        redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    wledlab._cmd_install(args)
+                self.assertEqual(args.written, [])
 
     def test_cfg_the_lamp_does_not_hold_is_written_with_its_remotes_and_read_back(self):
         outputs = [dict(o, maxpwr=6000) for o in self.lamp.cfg["hw"]["led"]["ins"]]
@@ -351,7 +364,8 @@ class Install(unittest.TestCase):
         self.assertEqual((self.lamp.restarts, self.lamp.running["nw.espnow"]), (1, True))
 
     def test_a_remote_list_the_write_dropped_fails_the_install(self):
-        # A body without the lamp's remotes makes WLED 16 clear them; the read-back must catch that.
+        # Stock v16.0.1 clears omitted remotes; the read-back must catch that.
+        self.lamp.partial_config = False
         self.cfg_file({"id": {"name": "TycMoon"}})
         with patch.object(wledlab, "cfg_payload", lambda overrides, lamp: copy.deepcopy(overrides)), \
                 self.assertRaises(SystemExit) as stopped:
@@ -501,7 +515,7 @@ class Install(unittest.TestCase):
         self.assertEqual((self.lamp.state["pl"], self.lamp.state["on"], self.lamp.state["bri"]), (20, True, 100))
 
     def test_a_file_that_reads_back_differently_stops_before_the_presets(self):
-        with patch.object(wledlab, "readback", lambda host, name, timeout=10: b"truncated"), self.assertRaises(SystemExit):
+        with patch.object(wledlab, "readback", lambda host, name, timeout=10, attempts=4: b"truncated"), self.assertRaises(SystemExit):
             wledlab._cmd_install(self.args)
         self.assertNotIn(("upload", "/presets.json"), self.lamp.calls)
 

@@ -36,6 +36,44 @@ class VerifyRefusals(unittest.TestCase):
             with self.subTest(presets=presets):
                 self.assertIn("no testable preset", self.refused(presets))
 
+    def test_same_controller_is_refused_before_any_write(self):
+        for target, target_mac in (("reference", "00005e005301"), ("alias", "00:00:5E:00:53:01"),
+                                   ("target", None)):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "presets.json"
+                path.write_text('{"1":{"n":"sample"}}')
+                def get(host, route):
+                    if route == "/json/state":
+                        return {"ps": 1}
+                    return {"ver": "16.0.1", "mac": "00005e005301" if host == "reference" else target_mac,
+                            "leds": {"pwr": 400}}
+                argv = ["wledlab", "verify", "--ref", "reference", "--target", target,
+                        "--presets-file", str(path), "--samples", "1", "--interval", "1", "--current-only"]
+                with patch.object(sys, "argv", argv), patch.object(wledlab, "get", side_effect=get), \
+                        patch.object(wledlab, "post") as post, patch.object(wledlab.time, "sleep"), \
+                        patch.object(wledlab.time, "time", side_effect=itertools.count(0, .6)), \
+                        redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+                    wledlab.main()
+                self.assertNotEqual(result.exception.code, 0)
+                post.assert_not_called()
+
+
+class Calibration(unittest.TestCase):
+    def test_calibration_requires_a_positive_measurement_count(self):
+        for iterations in (0, -1):
+            args = SimpleNamespace(ref="reference", target="target", start=64, preset=None, ref_speed=None,
+                                   iterations=iterations, presets_file=None)
+            with self.subTest(iterations=iterations), patch.object(wledlab, "post") as post, \
+                    patch.object(wledlab.time, "sleep"), redirect_stdout(io.StringIO()) as output:
+                code = 0
+                try:
+                    wledlab.cmd_calibrate_speed(args)
+                except SystemExit as error:
+                    code = error.code
+                self.assertNotEqual(code, 0, output.getvalue())
+                self.assertNotIn("result:", output.getvalue())
+                post.assert_not_called()
+
 
 class AcceptancePolicy(unittest.TestCase):
     def frames(self, blue=False):
@@ -55,7 +93,8 @@ class AcceptancePolicy(unittest.TestCase):
             if route == "/json/state":
                 return {"ps": active.get(host, 1)}
             self.assertEqual(route, "/json/info")
-            return {"ver": "16.0.1", "leds": {"pwr": current, "fps": 42}}
+            return {"ver": "16.0.1", "mac": "00005e005301" if host == "reference" else "00005e005302",
+                    "leds": {"pwr": current, "fps": 42}}
 
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "presets.json"
@@ -83,8 +122,34 @@ class AcceptancePolicy(unittest.TestCase):
             output = io.StringIO()
             with patch.object(sys, "argv", ["wledlab", "--width", str(width), "--height", "1", "rescore", str(path)]), \
                     redirect_stdout(output):
-                wledlab.main()
+                self.rescore_code = 0
+                try:
+                    wledlab.main()
+                except SystemExit as error:
+                    self.rescore_code = error.code
         return output.getvalue()
+
+    def test_rescore_rejects_missing_pairs_and_failed_scores(self):
+        for frames, label in (([], "no paired frames"), (self.frames(True), "FAIL hue")):
+            with self.subTest(label=label):
+                self.assertIn(label, self.rescore(frames))
+                self.assertEqual(self.rescore_code, 1)
+
+    def test_rescore_requires_window_and_checks_gaps_without_it(self):
+        frames = [(t * 100, cells) for t, cells in self.frames()]
+        summary = self.rescore(frames, reference=frames, window=None)
+        self.assertIn("window unavailable", summary)
+        self.assertIn("gap > 2 s", summary)
+        self.assertNotIn("PASS", summary)
+        self.assertEqual(self.rescore_code, 1)
+
+    def test_rescore_rejects_nonfinite_windows(self):
+        for window in (float("nan"), float("inf"), -float("inf")):
+            with self.subTest(window=window):
+                summary = self.rescore(self.frames(), window=window)
+                self.assertEqual(self.rescore_code, 1, summary)
+                self.assertIn("window unavailable", summary)
+                self.assertNotIn("PASS", summary)
 
     def test_equal_current_does_not_hide_a_structural_failure(self):
         for blue, expected in ((False, 0), (True, 1)):
@@ -153,7 +218,7 @@ class VerifySummary(unittest.TestCase):
                     if preset == 3:
                         raise OSError("private-diagnostic")
                     return {"ps": 0 if preset == 2 and host == target else preset}
-                return {"ver": "16.0.1-private-build", "wifi": {"bssid": bssid},
+                return {"ver": "16.0.1-private-build", "mac": "00005e005301" if host == ref else "00005e005302", "wifi": {"bssid": bssid},
                         "leds": {"pwr": 800 if preset == 4 and host == target else 400,
                                  "fps": 42, "maxpwr": "private-invalid-number"}}
 

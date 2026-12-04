@@ -210,16 +210,23 @@ def run(exe, scenario, env=None):
 
 def checks(results, fixed, reference_squid=None):
     """Named verdicts. fixed: the image patches are in the source; reference_squid: the image look's bytes without them."""
-    r = {name: results.get(name, {}) for name in SCENARIOS}
+    completed = {name: results.get(name, {}).get("rc") == (-6 if not fixed and name == "lowload" else 0)
+                 for name in SCENARIOS}
+    r = {name: results[name] if completed[name] else {} for name in SCENARIOS}
     get = lambda scenario, key, default=None: r[scenario].get(  # noqa: E731
         "stall" if scenario == "stall35" else scenario.split("@")[0], {}).get(key, default)
     phases = r["cycle"].get("phases", [])
-    squid = [p["dram_delta"] for p in phases if p["phase"] == "squid_end"]
+    ends = {name: [p for p in phases if p["phase"] == name] for name in ("squid_end", "ps6_end", "ps7_end")}
+    complete = {name: sorted(p.get("cycle", 0) for p in entries) == list(range(1, 7))
+                for name, entries in ends.items()}
+    squid = [p["dram_delta"] for p in ends["squid_end"]]
     held = [p for p in r["stall"].get("phases", []) if p["phase"] == "stall_held"]
     out = {
-        "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": bool(phases) and all(
-            p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in phases if p["phase"] in ("ps6_end", "ps7_end")),
-        "the GIF look holds the same bytes in all six cycles": len(set(squid)) == 1,
+        "every classic heap scenario completed with its expected exit status": all(completed.values()),
+        "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": all(
+            complete[name] and all(p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in ends[name])
+            for name in ("ps6_end", "ps7_end")),
+        "the GIF look holds the same bytes in all six cycles": complete["squid_end"] and len(set(squid)) == 1,
         "every file opened is closed": r["cycle"].get("file_opens", -1) == r["cycle"].get("file_closes"),
         "the theme cycle never trips the heap guard": r["cycle"].get("guard", {}).get("purges") == 0,
         "a moved image segment keeps one decoder and plays on": get("moves", "decoder_live_max") == 1
@@ -261,12 +268,12 @@ def checks(results, fixed, reference_squid=None):
                 get("parkednew", "decoder_allocs_squeezed") == 0 and get("parkednew", "file_opens_squeezed") == 0
                 and get("parkednew", "files_open_squeezed") == 0 and get("parkednew", "decoder_allocs_after", 0) >= 1
                 and get("parkednew", "frames_after", 0) > 0,
-            "largest block under floor + load, a second block takes the decoder: the GIF loads (the curtain's case)":
+            "Exoy 30x16 fixture: a second block takes the decoder while the largest is under floor + load; the GIF loads":
                 get("twoblocks", "decoder_allocs") == 1 and get("twoblocks", "largest_after", 0) >= 15360
                 and get("twoblocks", "frames", 0) > 0 and get("twoblocks", "purges") == 0,
             "the logged collapse (45,580 B in TCP-segment blocks): no purge, the look stays":
                 get("incident", "purges") == 0 and get("incident", "mode_after") == FX_IMAGE,
-            "the curtain (largest 23,540 B playing, at most 19,444 B low): a GIF step at the low loads, floor kept":
+            "Exoy 30x16 fixture at curtain heap pressures (largest 23,540 B playing, at most 19,444 B low): a GIF step at the low loads, floor kept":
                 get("curtain", "largest_playing") == 23540 and get("curtain", "largest_low", 1 << 30) <= 19444
                 and get("curtain", "low_decoder_allocs") == 1 and get("curtain", "low_file_opens") == 1
                 and get("curtain", "low_min_largest", 0) >= 15360 and get("curtain", "low_frames", 0) > 0
@@ -315,7 +322,9 @@ def checks(results, fixed, reference_squid=None):
 
 def psram_checks(results):
     """Named verdicts in the PSRAM model, where new puts the decoder in PSRAM."""
-    get = lambda key, default=None: results.get("psram", {}).get("psram", {}).get(key, default)  # noqa: E731
+    result = results.get("psram", {})
+    metrics = result.get("psram", {}) if result.get("rc") == 0 else {}
+    get = lambda key, default=None: metrics.get(key, default)  # noqa: E731
     return {
         "PSRAM: largest internal block 20,000 B, room for the file and the floor: the decoder loads in PSRAM, plays":
             get("largest_load", 1 << 30) <= 20000 and get("decoder_allocs_load") == 1 and get("decoder_in_psram") == 1
