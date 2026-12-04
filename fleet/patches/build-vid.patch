@@ -1,9 +1,6 @@
 --- a/wled00/json.cpp
 +++ b/wled00/json.cpp
-@@ -701,10 +701,16 @@
- }
- 
- 
+@@ -704,7 +704,13 @@
 +struct WledBuildIdentity {
 +  char magic[12];
 +  uint32_t vid;
