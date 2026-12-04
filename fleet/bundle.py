@@ -5,6 +5,7 @@
   needs-build  the images a release builds, as a JSON list: those whose source differs from the previous bundle's
   build        bundle.json and bundle.tar.gz of a tag, from the images built and those carried or adopted
   verify       a bundle's files against its manifest, and its tar against both
+  image-vid    the build number read from an image record used by /json/info
   previous     of the tag names on stdin, the newest release of the family before --tag
 
 Every file comes from git at the release's commit. Standard library only, Python 3.11 or newer.
@@ -19,10 +20,12 @@ import os
 import posixpath
 import re
 import subprocess
+import struct
 import sys
 import tarfile
 
 SCHEMA = 1
+FILES_ONLY_EXIT = 3
 TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})")
 # WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
 # FX.cpp at the version's tag). Any other id is a usermod's, and only the image's effect map vouches for it.
@@ -53,6 +56,37 @@ def resolve(repo, rev):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def image_vid(data):
+    """The build number in the loaded record that build-vid.patch makes /json/info read."""
+    if len(data) < 24 or data[0] != 0xE9 or not data[1]:
+        raise BundleError("image has no ESP32 application segments")
+    offset, checksum, vids = 24, 0xEF, []
+    marker = b"WLED-VID-v1\0"
+    for _ in range(data[1]):
+        if offset + 8 > len(data):
+            raise BundleError("image ends inside a segment header")
+        _, length = struct.unpack_from("<II", data, offset)
+        segment = data[offset + 8:offset + 8 + length]
+        if len(segment) != length:
+            raise BundleError("image ends inside a segment")
+        for byte in segment:
+            checksum ^= byte
+        at = segment.find(marker)
+        while at >= 0:
+            if at + len(marker) + 4 > len(segment):
+                raise BundleError("image has a truncated build-number record")
+            vids.append(struct.unpack_from("<I", segment, at + len(marker))[0])
+            at = segment.find(marker, at + 1)
+        offset += 8 + length
+    end = (offset + 16) & ~15
+    if len(data) != end + 32 or data[end - 1] != checksum or data[23] != 1 or \
+            hashlib.sha256(data[:end]).digest() != data[end:]:
+        raise BundleError("image checksum, SHA-256 or length does not match its segments")
+    if len(vids) != 1 or vids[0] <= 0:
+        raise BundleError(f"image needs one positive build-number record; found {vids}")
+    return vids[0]
 
 
 class Tree:
@@ -188,28 +222,29 @@ def load_previous(directory, table):
 
 def plan(table, sources, previous_doc=None, seed=None, base=None):
     """Per image: its source and how the release gets it: "build", "carry" (from the previous bundle) or "adopt"
-    (from the seed, when its source at the seed's commit is the source now)."""
+    (from the seed, when its source at the seed's commit is the source now). Carry and adoption require recorded
+    image build-number evidence; assembly independently checks that evidence against the image bytes."""
     out = {}
     for name in table["images"]:
         now = source(table, name, sources.blobs)
         how, origin = "build", None
         old = (previous_doc or {}).get("images", {}).get(name)
-        if old and old.get("source") == now:
+        if old and old.get("source") == now and old.get("vid_source") == "image-record":
             how, origin = "carry", old
         entry = (seed or {}).get("images", {}).get(name)
         if previous_doc is None and entry:
             at_seed = Sources(Tree(sources.trees[0][0].repo, entry["commit"]), base)
             if source(table, name, at_seed.blobs, strict=False) == now:
-                how, origin = "adopt", entry
+                how, origin = ("adopt" if entry.get("vid_source") == "image-record" else "build"), entry
         out[name] = {"source": now, "how": how, "from": origin}
     return out
 
 
 def check_seed(repo, decisions, commit, stamp=None):
-    """The first bundle starts where the lamps are: on the commit of every image it adopts or a later one, with a
-    stamp above their vids."""
+    """A same-source seed constrains the first tag to its commit or a later one, with a higher stamp, also when a
+    missing build record requires that image to be rebuilt."""
     for name, d in decisions.items():
-        if d["how"] != "adopt":
+        if not d["from"] or d["how"] == "carry":
             continue
         entry = d["from"]
         if not is_ancestor(repo, entry["commit"], commit):
@@ -364,11 +399,15 @@ def build(a):
             if sha256(data) != o["sha256"]:
                 raise BundleError(f"image {name}: {where} is not the image of sha256 {o['sha256']}")
             vid, built_by = o["vid"], o.get("built_by") or o["tag"]
+        actual_vid = image_vid(data)
+        if actual_vid != vid:
+            raise BundleError(f"image {name}: build record reports vid {actual_vid}, expected {vid}")
+        vid = actual_vid
         images[name] = data
         doc["images"][name] = dict(
             put(f"images/{name}.bin", data), release=image["release"], vid=vid, usermods=image["usermods"],
             effects=put(f"images/{name}.effects.json", sources.read(image["effects"])) if image.get("effects") else None,
-            source=d["source"], built_by=built_by)
+            source=d["source"], built_by=built_by, vid_source="image-record")
     doc["lamps"] = lamp_entries(table, sources, images, put)
     manifest = (json.dumps(doc, indent=2) + "\n").encode()
     if os.path.exists(a.out) and os.listdir(a.out):
@@ -397,7 +436,7 @@ def entries(doc):
     return out
 
 
-def verify(directory):
+def verify(directory, files_only=False):
     with open(os.path.join(directory, "bundle.json"), "rb") as f:
         manifest = f.read()
     doc = json.loads(manifest)
@@ -430,6 +469,11 @@ def verify(directory):
                 data = tar.extractfile(m).read()
                 if (data != manifest) if m.name == "bundle.json" else (sha256(data) != listed[m.name]):
                     raise BundleError(f"bundle.tar.gz: {m.name} differs from the manifest")
+    if not files_only:
+        for name, image in doc["images"].items():
+            actual_vid = image_vid(read_file(os.path.join(directory, image["path"])))
+            if actual_vid != image["vid"]:
+                raise BundleError(f"image {name}: build record reports vid {actual_vid}, manifest names {image['vid']}")
     return doc
 
 
@@ -457,6 +501,9 @@ def main(argv=None):
             s.add_argument("--seed-assets", help="the seed's assets as <tag>/<asset>")
     s = sub.add_parser("verify")
     s.add_argument("--bundle", required=True)
+    s.add_argument("--files-only", action="store_true", help="previous planning input: check files only; exits 3 because build numbers are not checked")
+    s = sub.add_parser("image-vid")
+    s.add_argument("--image", required=True)
     s = sub.add_parser("previous")
     s.add_argument("--family", required=True)
     s.add_argument("--tag", required=True)
@@ -478,8 +525,13 @@ def main(argv=None):
         elif a.cmd == "build":
             build(a)
         elif a.cmd == "verify":
-            doc = verify(a.bundle)
-            print(f"{doc['tag']}: {len(entries(doc))} files as the manifest names them")
+            doc = verify(a.bundle, files_only=a.files_only)
+            boundary = "image build numbers not checked (planning input)" if a.files_only else "image build numbers match their compiled records"
+            print(f"{doc['tag']}: {len(entries(doc))} files as the manifest names them; {boundary}")
+            if a.files_only:
+                return FILES_ONLY_EXIT
+        elif a.cmd == "image-vid":
+            print(image_vid(read_file(a.image)))
         elif a.cmd == "previous":
             found = previous(a.family, a.tag, sys.stdin.read().split())
             if found:

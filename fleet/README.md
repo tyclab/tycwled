@@ -41,7 +41,7 @@ new WLED version can migrate its configuration schema on boot.
 Remove a patch only when the fleet's pinned
 release includes its fix.
 
-The Exoy and cube builds apply all five patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
+The Exoy and cube builds apply all six patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
 tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
 repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
 that pin moves.
@@ -52,6 +52,7 @@ that pin moves.
 | [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid) | No upstream issue                                                                                                 |
 | [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels           | No upstream issue or PR                                                                                           |
 | [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                         | None named                                                                                                        |
+| [`build-vid.patch`](patches/build-vid.patch) | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in | Fleet only |
 
 Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
@@ -78,11 +79,12 @@ whose short sha is not the tagged commit, whose commit is not on main, whose sta
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
 release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
 never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
-the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`) or that lack
+the image record there (`vid_source` is not `"image-record"`). An image's
 source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
 build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
-image is built with the stamp as its `vid` (the manifest names the stamp; no tool reads it back from the image) and
-is a release asset with its `.elf`; the others keep their file, `vid` and
+image is built with the stamp as its `vid`, which the tool reads back from the record the image compiles in
+([`build-vid.patch`](patches/build-vid.patch), what `/json/info` reports); it is a release asset with its `.elf`; the others keep their file, `vid` and
 `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
 the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
 file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
