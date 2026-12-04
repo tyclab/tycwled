@@ -1549,9 +1549,10 @@ CHANGED = "changed"
 
 def look_changed(looks):
     """The tool is about to change the lamp's look (power, brightness, segments and preset marker as /json/state reports
-    them): a restart, the end of a playback, an upload that resets the segments. The mark comes before the write, so a
-    write the lamp applied whose answer was lost counts too. Until a restore that took is recorded after this mark, the
-    look counts as not back."""
+    them): a restart, the end of a playback, an upload that resets the segments. A restart's or a playback end's mark
+    comes before its write, so a write the lamp applied whose answer was lost counts too; an upload's comes once curl
+    has returned, whatever the lamp answered. Until a restore that took is recorded after this mark, the look counts
+    as not back."""
     if looks is not None:
         looks.append(CHANGED)
 

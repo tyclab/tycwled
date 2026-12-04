@@ -694,7 +694,7 @@ class Deploy(Rollout):
         lamp = self.moon()
         lamp.stays_down = True
         line = self.deploy(lamp, self.b)
-        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", False))
+        self.assertEqual((line["result"], line["stage"], line["flashed"], line["look"]), ("failed", "flash", False, "left"))
         self.assertIn("did not come back", line["reason"])
         lamp = self.moon()
         lamp.first_boot_cfg = {"id": {"name": "Other"}}
