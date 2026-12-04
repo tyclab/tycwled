@@ -256,7 +256,9 @@ class Wled16:
         with open(path, "rb") as f:
             data = f.read()
         if not self.boots_old:  # an image the bootloader rejects: the old partition boots again
-            self.vid = int(re.search(rb"vid=(\d+)", data).group(1))
+            # build-vid.patch: json.cpp reads the uint32 immediately after the record's 12-byte magic.
+            offset = data.index(b"WLED-VID-v1\0") + 12
+            self.vid = int.from_bytes(data[offset:offset + 4], "little")
         self.release = self.first_boot_release or self.release
         self.mac = self.first_boot_mac or self.mac
         self.cfg = merge_fields(self.cfg, {"vid": self.vid} | self.first_boot_cfg)

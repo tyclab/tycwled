@@ -25,7 +25,7 @@ class FileReadback(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             firmware = os.path.join(directory, "firmware.bin")
             with open(firmware, "wb") as stream:
-                stream.write(image() + b"vid=2612041")
+                stream.write(flash_image(vid=2612041))
             args = SimpleNamespace(expected_vid=2612041, host="lamp", firmware=firmware, mac=None, release=None, cfg_migration=None,
                                    skip_validation=False, snapshot=directory, timeout=1)
             with contextlib.ExitStack() as stack:
@@ -79,6 +79,13 @@ def image(release="ESP32", at=288, hash_ok=True, version=1):
     desc = b"STSW" + version.to_bytes(4, "little") + b"16.0.1".ljust(48, b"\0") + release.encode().ljust(48, b"\0") \
         + (djb2(release) ^ (0 if hash_ok else 1)).to_bytes(4, "little") + bytes([0, 15, 3])
     return b"\xe9" + bytes(at - 1) + desc + bytes(64)
+
+
+def flash_image(release="ESP32", vid=2611150, payload=b"", raw=None):
+    from test_bundle import application_image
+    import struct
+    descriptor = image(release) if raw is None else raw
+    return application_image(descriptor[32:] + struct.pack("<12sI", b"WLED-VID-v1", vid) + payload + b"\0")
 
 
 # The lamp's answer to a refused upload (wled_server.cpp serveMessage: PAGE_msg with head, "</h2>", text and the Back
@@ -309,7 +316,7 @@ class DeclaredUsermods(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32_Ethernet"))
+                f.write(flash_image("ESP32_Ethernet"))
             argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--expected-vid", "2611150", "--release", "ESP32_Ethernet",
                     "--snapshot", snap, "--timeout", "1"]
             if usermods is not None:
@@ -514,7 +521,7 @@ class LookAfterFlash(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32"))
+                f.write(flash_image("ESP32"))
             args = SimpleNamespace(expected_vid=2611150, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=lamp.get), \
@@ -735,7 +742,7 @@ class SpareMigration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(changed.pop("image", image(info["release"])))
+                f.write(flash_image(raw=changed.pop("image", image(info["release"]))))
             args = SimpleNamespace(**{"expected_vid": 2611150, "host": "lamp", "firmware": firmware, "release": None, "mac": None,
                                       "cfg_migration": None, "skip_validation": False, "snapshot": snap, "timeout": 1,
                                       "credentials_file": None} | changed)
@@ -851,7 +858,7 @@ class GammaPlacement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image(info["release"]) + (b"gamma\0source-0.14.4\0" if source_image else b""))
+                f.write(flash_image(info["release"], vid=2611211, payload=b"gamma\0source-0.14.4\0" if source_image else b""))
             args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
@@ -889,7 +896,7 @@ class GammaPlacement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32-S3_8MB_qspi"))
+                f.write(flash_image("ESP32-S3_8MB_qspi", vid=2611211))
             args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
@@ -996,7 +1003,8 @@ class ExoyOriginalBytes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32") + (b"exoy_output\0original-direct\0" if direct_image else b""))
+                f.write(flash_image("ESP32", vid=2611301 if direct_image else 2611290,
+                                    payload=b"exoy_output\0original-direct\0" if direct_image else b""))
             args = SimpleNamespace(expected_vid=2611301 if direct_image else 2611290, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
@@ -1070,7 +1078,7 @@ class ImageRelease(unittest.TestCase):
 
     def test_reads_the_name_where_the_firmware_finds_it(self):
         self.assertEqual(wledlab.image_release(self.write(image("ESP32"))), ("ESP32", 1))
-        self.assertEqual(wledlab.image_release(self.write(image("ESP32-S3_8MB_qspi"))), ("ESP32-S3_8MB_qspi", 1))
+        self.assertEqual(wledlab.image_release(self.write(flash_image("ESP32-S3_8MB_qspi", vid=2611211))), ("ESP32-S3_8MB_qspi", 1))
         self.assertEqual(wledlab.image_release(self.write(image("ESP8266", at=4096))), ("ESP8266", 1))
         self.assertEqual(wledlab.image_release(self.write(image("ESP32", version=2))), ("ESP32", 2))
 
@@ -1128,7 +1136,7 @@ class FailedUpload(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32"))
+                f.write(flash_image("ESP32", vid=2611181))
             args = SimpleNamespace(expected_vid=2611181, host="lamp", firmware=firmware, release="ESP32", mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             answer = SimpleNamespace(returncode=0, stdout=page.decode("utf-8", "replace"), stderr="")

@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import wledlab  # noqa: E402
-from test_flash import image  # noqa: E402
+from test_flash import flash_image  # noqa: E402
 from wled16 import BLOCK, Wled16, segment  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
@@ -144,7 +144,7 @@ class LookAfterRollout(LampCase):
         lamp.boot_writers = [lambda lamp: (lamp.write({"on": False, "bri": 45}), lamp.write(squid))]
         firmware = os.path.join(self.dir, "glorb.bin")
         with open(firmware, "wb") as f:
-            f.write(image("ESP32-S3_8MB_qspi") + b"vid=2611301")
+            f.write(flash_image("ESP32-S3_8MB_qspi", vid=2611301))
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                expected_vid=2611301,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None,
@@ -188,7 +188,7 @@ class LookAfterRollout(LampCase):
         lamp.run = refused
         firmware = os.path.join(self.dir, "moon.bin")
         with open(firmware, "wb") as f:
-            f.write(image("ESP32") + b"vid=2612010")
+            f.write(flash_image("ESP32", vid=2612010))
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                expected_vid=2612010,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)

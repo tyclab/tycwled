@@ -20,9 +20,11 @@ import os
 import posixpath
 import re
 import subprocess
-import struct
 import sys
 import tarfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import wledlab  # noqa: E402
 
 SCHEMA = 1
 FILES_ONLY_EXIT = 3
@@ -59,34 +61,10 @@ def sha256(data):
 
 
 def image_vid(data):
-    """The build number in the loaded record that build-vid.patch makes /json/info read."""
-    if len(data) < 24 or data[0] != 0xE9 or not data[1]:
-        raise BundleError("image has no ESP32 application segments")
-    offset, checksum, vids = 24, 0xEF, []
-    marker = b"WLED-VID-v1\0"
-    for _ in range(data[1]):
-        if offset + 8 > len(data):
-            raise BundleError("image ends inside a segment header")
-        _, length = struct.unpack_from("<II", data, offset)
-        segment = data[offset + 8:offset + 8 + length]
-        if len(segment) != length:
-            raise BundleError("image ends inside a segment")
-        for byte in segment:
-            checksum ^= byte
-        at = segment.find(marker)
-        while at >= 0:
-            if at + len(marker) + 4 > len(segment):
-                raise BundleError("image has a truncated build-number record")
-            vids.append(struct.unpack_from("<I", segment, at + len(marker))[0])
-            at = segment.find(marker, at + 1)
-        offset += 8 + length
-    end = (offset + 16) & ~15
-    if len(data) != end + 32 or data[end - 1] != checksum or data[23] != 1 or \
-            hashlib.sha256(data[:end]).digest() != data[end:]:
-        raise BundleError("image checksum, SHA-256 or length does not match its segments")
-    if len(vids) != 1 or vids[0] <= 0:
-        raise BundleError(f"image needs one positive build-number record; found {vids}")
-    return vids[0]
+    try:
+        return wledlab.image_vid(data)
+    except ValueError as error:
+        raise BundleError(str(error)) from None
 
 
 class Tree:

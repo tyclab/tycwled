@@ -333,8 +333,8 @@ set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory. Flash one lamp
 stop if it does not come back.
 
 ```sh
-python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$(python3 fleet/bundle.py image-vid --image fleet/out/fleet_esp32.bin)" --release ESP32 --credentials-file /path/to/private-couch.json
-python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --expected-vid "$(python3 fleet/bundle.py image-vid --image fleet/out/fleet_glorb.bin)" --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
+python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --release ESP32 --credentials-file /path/to/private-couch.json
+python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
 On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` sets
@@ -352,7 +352,7 @@ to `/update`, waits for the reboot, then fails unless cfg is unchanged apart fro
 `vid`, a new usermod block and a setting new inside a usermod block that stays, at any depth (a
 usermod that gained a setting writes its default on first boot; the flash names each, as in
 `new usermod settings of this image: um.Syslog.heap-low-kb = 20`), presets are byte-identical,
-the saved state is restored, and the reported build number matches `--expected-vid`. A value that changed and a key that went are drift, inside `um`
+the saved state is restored, and the reported build number matches the candidate image's compiled record. A value that changed and a key that went are drift, inside `um`
 as everywhere else.
 A state mismatch still prints `state: DIFFERS from before the flash` and now exits nonzero.
 On a GLORB, also run
