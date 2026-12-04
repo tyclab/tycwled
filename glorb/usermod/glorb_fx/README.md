@@ -2,14 +2,13 @@
 
 Reimplements the six custom effects the GLORB factory presets use (fork fx
 189–193 and 195: Colorwaves, Running, Frizzles, Black Hole, Hiphotic, Tartan) as a
-WLED 16 `custom_usermods` usermod, so the port lamp runs the same algorithms as
-the factory fork instead of stock lookalikes. All twelve factory presets use
-these effects and none other.
+WLED 16 `custom_usermods` usermod. Archived comparisons cover named settings
+and supplied inputs, not all settings or whole-firmware equivalence. All twelve
+factory presets use these six effects.
 
 Slider layouts come verbatim from the fork binary's effect metadata strings.
 Effect bodies start from the stock WLED 0.14.4 (MIT) ancestors and are corrected
-against the decompiled fork functions — the disassembly, the derivation and the
-per-effect confidence are in
+against the decompiled fork functions. Disassembly and comparison boundaries are in
 `glorb/experiments/2026-08-31-reversing/NOTES.md`.
 
 Colorwaves and Running have Sound Reactive branches (`o1`), lifted from the same
@@ -40,14 +39,10 @@ effect list; the presets reference IDs, not names.
 
 ## Instruction cache
 
-The framework's ESP32-S3 SDK is prebuilt for a 16 KB instruction cache, and the
-main loop of this build runs about five times slower with it than with 32 KB.
-Measured on one ESP32-S3 board on 2026-11-21:
-
-| Image                                                                          |           16 KB |               32 KB |
-| ------------------------------------------------------------------------------ | --------------: | ------------------: |
-| `fleet_glorb`, two flashes of the same source, eight reads each                | 629–663 loops/s | 3,010–3,055 loops/s |
-| Instrumented build with stage timers, the cache switched every 8 s in one boot |     549 loops/s |       3,022 loops/s |
+The prebuilt ESP32-S3 SDK uses a 16 KB instruction cache. The retained UART
+record from the 2026-11-21 bench S3 reports 549.3 loops/s at 16 KB and 3,022.2
+at 32 KB, switching cache size every 8 s in one instrumented boot. These are
+instrumented-build results, not a benchmark of the present fleet image.
 
 In the instrumented build a call repeated at once took 84 µs instead of 278 µs
 with 16 KB and the same time with 32 KB, which is why the cause is read as code
@@ -99,4 +94,4 @@ OTA in both directions worked on the bench board with the build of this change
 as first merged (bench stamp 2611222): from release 2611202 (16 KB layout) to it
 and from it back to 2611202, each with one CPU reset and an answer 5 s later.
 The build with the later check fixes (2611224) was installed over the air once,
-on 2611200. Not tested: the lamps on the wall.
+on 2611200. These receipts concern those bench builds, not present wall-lamp behavior.

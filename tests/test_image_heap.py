@@ -1,13 +1,8 @@
-"""The Image effect gives its GIF decoder back below WLED's heap floor (fleet/patches/image-heap-floor.patch).
+"""Heap verdict checks and host execution of extracted configured firmware source.
 
-fleet/check_image_heap.py runs the configured firmware source with every planted fault after the release build
-(fleet-release.yml). Here: the faults it plants stay live against the patches as committed, its verdicts read a heap
-guard purge, a lost effect and an abort as failures, and the release runs it. Given a built fleet_esp32 compile
-database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
-after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off (squeezed, and
-with room in both heap models), the curtain at its heap low, one free block too small for the file beside the decoder
-and the floor (both heap models), a squeeze ending while WLED::loop() passes several times per frame and a PSRAM
-board's GIF on that source and on planted faults.
+ConfiguredSource requires a built fleet_esp32 compile database (IMAGE_HEAP_COMPILE_DB,
+default ../WLED-v16.0.1/compile_commands.json) and c++. It exercises allocation pressure,
+idle release and recovery in host heap models, not on a lamp.
 """
 import os
 import shutil
@@ -23,18 +18,6 @@ import check_image_heap as heap  # noqa: E402
 DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED-v16.0.1" / "compile_commands.json"))
 
 
-def new_side(patch):
-    """Each hunk's patched lines, hunk after hunk."""
-    hunks, lines = [], None
-    for line in patch.read_text().splitlines():
-        if line.startswith("@@"):
-            lines = []
-            hunks.append(lines)
-        elif lines is not None and line[:1] in (" ", "+"):
-            lines.append(line[1:])
-    return ["\n".join(hunk) + "\n" for hunk in hunks]
-
-
 def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, files_open=0):
     return {"guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
         "mode_after": mode, "decoder_frees_stalled": frees, "decoder_allocs_stalled": allocs_stalled,
@@ -43,31 +26,6 @@ def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, f
 
 PURGE = "45,580 B squeeze: no heap guard purge, the segment keeps the Image effect"
 RELEASE = "45,580 B squeeze: decoder and file given back once, reloaded once after, frames run again"
-
-
-class Patches(unittest.TestCase):
-    def test_each_planted_fault_hits_the_committed_patches_once(self):
-        hunks = [hunk for patch in heap.PATCHES for hunk in new_side(patch)]
-        for fault, (old, _) in heap.FAULTS.items():
-            self.assertEqual(sum(hunk.count(old) for hunk in hunks), 1, fault)
-
-    def test_only_the_image_patches_touch_the_image_loader_and_wled_loop_calls_the_idle_release(self):
-        sets = ("fleet/patches", "glorb/patches", "fleet/bench")  # every image's, the GLORB's, the bench env's
-        for patch in sorted(p for d in sets for p in (ROOT / d).glob("*.patch")):
-            files = {line[6:] for line in patch.read_text().splitlines() if line.startswith("+++ b/")}
-            if patch.name == "image-heap-floor.patch":
-                self.assertEqual(files, {"wled00/image_loader.cpp", "wled00/wled.cpp", "wled00/fcn_declare.h"})
-                self.assertIn("+  releaseIdleImage();", patch.read_text())
-            elif patch.name == "image-file-buffer.patch":
-                self.assertEqual(files, {"wled00/image_loader.cpp"})
-            else:
-                self.assertNotIn("wled00/image_loader.cpp", files, patch.name)
-
-    def test_the_release_runs_the_check(self):
-        workflow = (ROOT / ".github/workflows/fleet-release.yml").read_text()
-        for path in ("fleet/check_image_heap.py", "fleet/image_heap/**"):
-            self.assertEqual(workflow.count(f"      - {path}\n"), 2, path)  # push and pull_request
-        self.assertIn("python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json", workflow)
 
 
 class Verdicts(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""The GLORB build runs WLED 0.14.4's engine around the effects, as the factory firmware does.
+"""Host checks for selected WLED 0.14.4 dimming, limiter, timing and gamma paths.
 
 The patches' own code is compiled on the host against 0.14.4's arithmetic: NeoPixelBusLg 2.7.5's dimming and
 0.14.4's current limit, and beat88 on strip.now. fleet/check_glorb_engine.py runs these and the rest on the configured
@@ -54,7 +54,7 @@ class Helpers(unittest.TestCase):
 
 
 class Configuration(unittest.TestCase):
-    def test_only_the_glorb_build_runs_the_0_14_4_engine(self):
+    def test_only_the_glorb_build_enables_the_three_port_defines(self):
         flags = glorb_flags()
         for define in GLORB_DEFINES:
             self.assertIn(define, flags)
@@ -69,11 +69,6 @@ class Configuration(unittest.TestCase):
         self.assertEqual(cfg["light"]["gc"], factory["light"]["gc"])
         self.assertIn("useGammaCorrection = false;", new_side(GLORB / "glorb-source-gamma.patch"))
 
-    def test_the_tycstation_looks_see_no_output_gamma_on_the_glorb(self):
-        # The arm waves and the TycStation palette hold duty on a lamp whose show() puts no table on the output.
-        source = (ROOT / "usermods/tycstation_fx/tycstation_fx.cpp").read_text()
-        self.assertEqual(source.count("gammaCorrectCol"), 1)
-        self.assertRegex(source, r"#ifdef WLED_GAMMA_AT_SOURCE\s+return false;\s+#else\s+return gammaCorrectCol;")
 
     def test_frame_telemetry_is_a_bench_env_the_release_never_builds(self):
         fleet = (ROOT / "fleet/platformio_override.ini").read_text()

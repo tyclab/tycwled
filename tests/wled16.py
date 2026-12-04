@@ -90,7 +90,7 @@ class Wled16:
         if path == "/json/cfg":
             if self.pin and not self.correct_pin:  # wled_server.cpp: a cfg body needs the PIN
                 raise urllib.error.HTTPError(f"http://{host}{path}", 401, "Unauthorized", {}, None)
-            # cfg.cpp deserializeConfig: the paired remotes are cleared before "nw" is read; the rest is kept unless named
+            # Models the unpatched v16.0.1 nw-omission bug. Fleet images have the fix; this tests defensive tool behavior.
             remotes = body.get("nw", {}).get("linked_remote", [])
             self.cfg = wledlab._merged(self.cfg, {k: v for k, v in body.items() if k != "ota" and k not in self.cfg_drops})
             self.cfg["nw"]["linked_remote"] = remotes

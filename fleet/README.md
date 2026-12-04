@@ -208,8 +208,8 @@ the filesystem, but a new WLED version can migrate its configuration schema on b
 
 `squid/` holds the looks the other lamps show with the curtain's themes, as animated GIFs for the
 Image effect, one per lamp shape: `squid-arms-<size>.gif`, the squid's arm waves, and
-`tycstation-<size>.gif`, the TycStation look: the website's gradient (`--blue`, `--violet` between,
-`--red`) running out and back along the lamp (operator, 2026-11-23: "THeme of tycstation follfolws the
+`tycstation-<size>.gif`, using mixed website RGB anchors (`--blue`, `--violet`, `--red`).
+These sources do not implement pure blue/red lamp anchors (operator, 2026-11-23: "THeme of tycstation follfolws the
 website theme", "red blue"). The arm waves come in `300x1` (the couch strip as one 300-LED segment),
 `links-20x6` and `rechts-20x6` (a GLORB's raster, one file per ball), `8x8` (the Moon) and `30x16` (an Exoy lamp's 30×16 matrix: X is the edge, so
 every edge shows one colour along its 16 LEDs and the waves run through the edges in wire order);
@@ -234,23 +234,14 @@ on TycGlorbLinks (`squid-arms-links-20x6.gif`), which is the same file seen in a
 glorbs ship window side", "clour should rotate in the other direction on left one"). TycStation is one
 file for both balls.
 
-The GLORBs' arm waves are timed for the lamp as it plays them (`LOOK.glorb`). The Image effect shows
-a GIF frame only when WLED draws and at Speed 128 shows the next one on the first draw at least one
-frame delay after the last; a 50 ms frame therefore showed for 46 or 69 ms on 23 ms draws. The file's
-2 cs delay is under one draw, so each frame shows for exactly one: a wave takes 172 frames (half the
-other lamps' speed) and the loop is one turn of the colour, 10 waves, 1720 frames (about 510 kB of the
-ball's 4 MB filesystem). The waves were made for draws every 1000 / fps ms (fps 42: 23 ms, a wave 4 s,
-the loop 40 s); since the GLORB build runs the factory's timing (README, GLORB facts) it draws once
-more than that has passed, every 24 ms, so a wave takes 4.1 s and the loop 41 s. The waves were drawn
-for WLED 16's output scaling, which at brightness 45 kept an LED's brightest channel odd, 23 levels:
-the level is set in light, never below a quarter of the crest, and every LED moves by at most one of
-those 2-count steps a frame. The GLORB build now scales as the factory does, 46 levels at 45 one count
-apart, so a frame still moves each LED by at most one of the reviewed steps of light (2/255 of a
-channel's full light), now in at most two smaller ones. One colour table for the loop would round the
-levels by more than a step, so the file carries one table per frame (`frameTables` in draw.js; WLED's
-decoder reads them).
+The GLORB files store 20 ms frame delays and 1,720 frames: 10 waves and one
+colour turn. Playback depends on Image speed, render scheduling and lateness
+compensation; these file values do not establish an on-lamp period. At modeled
+brightness 45, successive decoded frames differ by at most two channel counts
+under `(v * (bri + 1)) >> 8` scaling (`tests/test_squid_gifs.py`). Each frame has
+its own colour table. This is file arithmetic, not optical measurement.
 
-No look carries white or a pale colour (operator, 2026-11-18: "no white except it is white really
+The GIF writer rejects drawn-value palette entries under the pale rule (operator, 2026-11-18: "no white except it is white really
 selected"). Pale is the lowest channel half the highest or more, tested on the drawn values; the lightshow's
 `isPale` tests the same ratio on duty ([colour contract](colour-contract.md), Words). Canvas and
 CSS mix the website's colours channel by channel and meet slightly below that line between blue and
@@ -260,7 +251,7 @@ every committed GIF.
 
 The looks are drawn values ([colour contract](colour-contract.md), Drawn values). A file holds them where its
 lamp's output table acts on GIF pixels. Where no table does, on the GLORBs, the `20x6` files hold the duty that the
-other lamps' table makes of them, so every lamp hands its LEDs the same duty. Which table that is, on which family,
+other lamps' table makes of them, targeting the same computed pre-brightness values. Which table that is, on which family,
 and where it comes from is in the contract; a lamp whose row there changes needs its file regenerated.
 
 ## TycStation effects
@@ -330,8 +321,8 @@ tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)   # a later
 git tag "$tag" origin/main && git push origin "$tag"
 ```
 
-Pull requests and main pushes that change the build build all three images without publishing. A build takes about
-2.5 minutes from a cold cache and about 1 minute warm. Two builds of the same source are not byte-identical, so the
+Pull requests and main pushes that change the build build all three images without publishing.
+Two builds of the same source are not byte-identical, so the
 manifest's sha256 names the bytes that are flashed.
 
 ## Flash
@@ -373,8 +364,7 @@ An image without a usermod the lamp had takes that usermod's block in `/json/cfg
 and Syslog; `tycstation_fx` writes none): after the flash the lamp must have exactly these, a block
 from before that is not among them may go and the tool names it, and inside a block that stays
 the rule is the same as without the option: a new setting passes and is named, every other value
-is compared. tycpve passes an image's list when its
-`wled_flash_images` entry declares one. Without `--usermods` a block that goes is drift.
+is compared. The bundle image entry supplies its usermod list to `wledlab.py deploy`. Without `--usermods` a block that goes is drift.
 
 The release check is the tool's: on the image file, before anything is written, by
 the firmware's rule (equal names, a trailing `_V4` ignored); the upload tells the
@@ -468,7 +458,8 @@ The white GL-C-618WL took over the curtain: flashed from stock 0.15.3 with
 differ from the black one afterwards are the MQTT client id and topic, which WLED derives from
 the MAC. The black GL-C-618WL became the spare, with four 30-pixel outputs; switching 2D off
 (`/settings/2D`, which drops the matrix) and deleting `ledmap.json` and `tycstation.gif` were
-manual steps an overlay cannot express. Since 2026-11-09 it drives the Exoy lamps.
+manual steps an overlay cannot express. The Exoys use separate DOMRAEM controllers;
+the black GL-C-618WL is outside the deployment inventory.
 The DOMRAEM became the couch controller: [`overlays/couch-domraem.json`](overlays/couch-domraem.json)
 holds every key the swap changed on it (identity, output 1 on GPIO 16, limits, ESP-NOW remotes,
 node and sync settings, AudioReactive options), checked key by key against the live controller;
@@ -577,7 +568,7 @@ A `remote.json` that sends `{"ps": N}` for those buttons gains nothing and loses
 stock handler does: the JSON path skips a preset that is already current (`json.cpp`), and it
 does not end the remote's night mode, which then blocks the brightness buttons (`remote.cpp`).
 
-Presets 1 to 7 are the remote's looks on every lamp. The curtain uses this order:
+The seven non-cube lamps have remote looks in slots 1–7; the cube has slots 1–4. The curtain uses:
 
 | Button | Curtain look                                    |
 | ------ | ----------------------------------------------- |
@@ -692,16 +683,15 @@ LED. WLED 16 applies a non-zero global limit instead of the per-output ones
 (`BusManager::applyABL`), and a global limit that leaves less than 1 mA per LED (WLED's idle
 estimate, 1560 mA here) after the ESP's reserve holds the curtain near black.
 
-Measured on a metering plug: with 4000 mA per output at 15 mA per LED, full white drew about
-118 W at the wall and tripped the Govee 36 V 3 A (108 W) adapter's protection, so the real
-current is about twice that estimate. 30 mA per LED keeps WLED's estimate close to the real
-draw, and three 2.5 A outputs at 5 V cap full white at about 38 W, under half the adapter.
-The controller runs on its own USB supply, so an adapter trip does not reset it.
+The historical plug observation reports about 118 W at full white with 4000 mA
+per output and ledma 15, and a trip of the Govee 36 V 3 A adapter. It does not
+measure LED current or per-panel conversion efficiency. The current settings
+are 2500 mA per output at ledma 30; `3 × 2.5 A × 5 V = 37.5 W` is a nominal
+calculation from those estimator limits, not a measured wall-power ceiling.
+The controller has a separate USB supply.
 
-That test also killed the middle panel's Govee converter board (36 V to 5 V): the stock
-boards are built for Govee's own brightness ceiling, about 39 W per panel at the wall, so
-the per-output limits stay well under that. The middle panel runs on a new board of the same
-kind, and the limits are uniform across the three outputs.
+The middle converter failed during that test and was replaced with the same
+kind of board. No per-board power rating is recorded here.
 
 The curtain boots off at brightness 16 and ignores incoming WLED sync. Realtime input (DDP
 from the lightshow) runs at full brightness (`if.live.maxbri`) through the ledmap
@@ -713,9 +703,9 @@ On the floor plan the window front is 2.78 m: left pane ≈ 0.86 m, balcony door
 frame to frame, right pane ≈ 0.82 m. The left panel extends ≈ 0.4 m past the window and the
 right panel ≈ 0.25 m, both behind the sheers.
 
-The string positions are measured from a straight-on photo with every 5th string and each
-panel's last string lit (`LIT` in [`mkledmap.py`](../curtain/mkledmap.py), px at 4000 px
-wide); the strings between are interpolated. String spacing relative to the door panel:
+Selected strings have recorded photo coordinates (`LIT` in
+[`mkledmap.py`](../curtain/mkledmap.py), px at 4000 px wide); the rest are interpolated.
+The source photo and its geometric uncertainty are not identified here. Spacing relative to the door panel:
 
 | Part                                   | Spacing                                            |
 | -------------------------------------- | -------------------------------------------------- |
@@ -730,9 +720,9 @@ string heights are as built.
 
 ### Ledmap
 
-The ledmap is a 68 × 42 grid of square cells, one door-panel string spacing (32 px) each way,
-so a shape square on the grid is square on the curtain. The strings take columns left to
-right at their measured position, rounded, each at least one column past its neighbour. A
+The 68 × 42 grid approximates square cells using the recorded photo coordinates and
+spacing ratio. Interpolation and rounded coordinates introduce error. Strings take columns
+left to right at their computed position, each at least one column past its neighbour. A
 column stays empty where the rounded positions skip one: every second gap in the left panel's
 outer half (1.4–1.6 spacings; columns 1, 4, 7, 10, 13), and where the wider spacing of the
 left panel's inner half and the right panel adds up to a whole column (23, 48, 60). The

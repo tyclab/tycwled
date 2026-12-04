@@ -210,7 +210,7 @@ def verify(database):
         subprocess.run(["c++", "-std=c++17", "-O2", cpp, "-o", binary], check=True)
         for interval in (50, 280, PERIOD_US, 900, 1550, 5000):
             subprocess.run([binary, str(interval)], check=True)
-    print("GLORB PDM envelope cadence, AGC timestamps, rollover, stall recovery and limiter cadence verified", flush=True)
+    print("Extracted envelope/limiter code passes host clock, rollover and stall cases", flush=True)
 
 
 if __name__ == "__main__":

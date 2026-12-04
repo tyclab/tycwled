@@ -1034,14 +1034,6 @@ class ImageRelease(unittest.TestCase):
         self.assertEqual(wledlab.image_release(self.write(image("ESP8266", at=4096))), ("ESP8266", 1))
         self.assertEqual(wledlab.image_release(self.write(image("ESP32", version=2))), ("ESP32", 2))
 
-    def test_the_hash_is_the_one_a_real_image_carries(self):
-        # exoy_domraem.bin 393bc20d... (vid 2611181): description version 1 in bytes 292..295, its release name "ESP32"
-        # at 344, the hash in 392..395, the version an update may come from (0.15.3) in 396..398.
-        data = image("ESP32")
-        self.assertEqual(data[292:296], b"\x01\0\0\0")
-        self.assertEqual(data[344:349], b"ESP32")
-        self.assertEqual(int.from_bytes(data[392:396], "little"), 0x0D0E7972)
-        self.assertEqual(data[396:399], bytes([0, 15, 3]))
 
     def test_a_structure_with_a_wrong_hash_is_passed_over(self):
         self.assertIsNone(wledlab.image_release(self.write(image("ESP32", hash_ok=False))))

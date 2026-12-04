@@ -3,7 +3,8 @@
 Three effects and one palette for WLED 16.0.1, ported from the squid drawings in
 [`curtain/squid/draw.js`](../../curtain/squid/draw.js) (the patterns only; the squid
 figure stays a GIF for the Image effect). Every effect runs on 1D and 2D segments of
-any size and renders each frame from the time alone, without reading pixels back.
+any size. Pixels depend on time, settings, geometry and optional processed volume,
+without reading previous pixels.
 
 - **Squid Arms** — `armWaves()`: the gradient along the row, blue end to red end, with
   waves running outward from the middle, one period per 2 s; on a matrix every row is the
@@ -27,9 +28,8 @@ Without sound data (no AudioReactive, or it is disabled) the pulse is the drawin
 
 ## Palette
 
-The effects default to palette 0, which draws the mark's gradient exactly from the
-TycStation stops (positions 0, 61, 128: blue, violet, red); so does the TycStation
-palette itself. Any other palette runs end to end. Plankton's specks take the drawn blue,
+Palette 0 and the registered palette use the mixed website RGB anchors at
+positions 0, 61 and 128. Pure blue/red anchors are not implemented. Any other palette runs end to end. Plankton's specks take the drawn blue,
 violet and red; with another palette they take its colours at 0, 1/3 and 2/3.
 
 The usermod registers the mark's gradient ([`draw.js`](../../curtain/squid/draw.js): blue,

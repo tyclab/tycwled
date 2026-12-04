@@ -1,9 +1,8 @@
 # syslog_events — WLED events as RFC3164 syslog
 
 WLED 16 has no syslog. Its only remote log is the compile-time `WLED_DEBUG` +
-`WLED_DEBUG_HOST` stream (raw UDP, not syslog-framed), and a debug build costs
-frame rate. This usermod sends the events worth keeping from a normal build as
-RFC3164 lines over UDP:
+`WLED_DEBUG_HOST` stream (raw UDP, not syslog-framed). This usermod sends selected
+events without enabling `WLED_DEBUG`, as RFC3164 lines over UDP:
 
 | Line                                                                                                | Severity                     | When                                                                |
 | --------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------- |

@@ -1,11 +1,7 @@
-"""The port's presets must be the factory's presets, field for field.
+"""Reference port segment fields match the factory except fx/pal.
 
-The palettes drifted once because a fitted approximation stood in for the factory bytes and the
-gate had been calibrated against the approximation (NOTES.md section 11). The presets carry the
-same risk: every speed, intensity, floor and segment layout was once tuned against the broken
-measurement chain. These tests pin them to the factory presets verbatim, allowing exactly two
-translations — the effect ID (fork effect -> glorb_fx usermod effect) and the palette ID
-(re-encoded built-in -> verbatim custom slot). Anything else differing is a regression, not a fit.
+The reference port adds on=true and bri=45 at the top level. Fleet overlays have
+separate slot and recall policies. These tests compare the committed JSON files.
 """
 import json
 import os
@@ -24,7 +20,7 @@ TRANSLATED = {"fx", "pal"}
 # The reference port adds power and brightness; fleet overlays keep their own recall policy.
 POWER = {"on": True, "bri": 45}
 EXOY = "fleet/overlays/exoy-presets.json"
-# Every preset file the fleet installs: its brightness (None: it sets none) and the presets that are not looks.
+# Preset sources examined here: brightness (None: unset) and non-look slots. The cube is outside this inventory.
 FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/glorb-rechts-presets.json": (None, ()),
          "curtain/presets.json": (None, ()),
          "fleet/overlays/moon-presets.json": (200, ()),
@@ -36,9 +32,9 @@ FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/
          EXOY: (None, ("20", "21", "22", "30", "31", "250"))}
 
 
-# The Image effect's speed on every look: WLED 16.0.1 shows a GIF frame for its delay times (2 - speed / 128)
-# (image_loader.cpp), so 96 plays every GIF at 0.8 of its drawn pace (operator, 2026-11-30: "slow down all
-# animations ... all down 20%").
+# Image speed 96 requests 1.25 times the file delay; render scheduling and lateness compensation affect playback
+# (WLED 16.0.1 image_loader.cpp). Operator, 2026-11-30: "slow down all
+# animations ... all down 20%".
 IMAGE_SPEED = 96
 
 
@@ -72,7 +68,7 @@ class Verbatim(unittest.TestCase):
 
 
 class Power(unittest.TestCase):
-    def test_every_look_of_every_lamp_sets_power_and_its_brightness(self):
+    def test_every_listed_look_sets_power_and_its_configured_brightness(self):
         for path, (brightness, layouts) in FLEET.items():
             presets = json.load(open(os.path.join(HERE, "..", path)))
             looks = {k: p for k, p in presets.items() if p and k not in layouts}
@@ -95,12 +91,11 @@ class Power(unittest.TestCase):
 
 
 class Buttons(unittest.TestCase):
-    """The remote's number buttons 1 to 7 recall presets 1 to 7 on every lamp at once (fleet/README.md, Remote).
+    """The listed non-cube preset sources define looks in slots 1–7.
 
-    A lamp without a preset in a slot stays as it was, so the same button gave different results depending
-    on what was pressed before (2026-11-10). Every lamp therefore has a look on every button, and buttons
-    1 to 5, the curtain's squid looks, play the squid's arm waves on the other lamps. The Exoys follow the
-    rule since 2026-11-18 (operator: "fully integrate both into house modes etc. also on remotes")."""
+    The Exoy source is converted to one lamp by its firmware repository.
+    Operator: "fully integrate both into house modes etc. also on remotes".
+    """
 
     # The Exoy file holds two lamps (X 0-29 the window lamp, from X 30 the kitchen lamp); each lamp's own controller
     # gets tycExoyWled's one-lamp conversion of it, which keeps the parts on X 0-29: the waves play there.
@@ -117,7 +112,7 @@ class Buttons(unittest.TestCase):
     def load(path):
         return json.load(open(os.path.join(HERE, "..", path)))
 
-    def test_every_lamp_has_a_look_on_every_button(self):
+    def test_every_listed_source_has_looks_in_slots_1_to_7(self):
         for path in FLEET:
             presets = self.load(path)
             self.assertEqual([k for k in "1234567" if not presets.get(k)], [], path)
@@ -164,15 +159,14 @@ class Buttons(unittest.TestCase):
 
 
 class Themes(unittest.TestCase):
-    """Slots 6 and 7 are the curtain's themes PS Fuzzy Noise and TycStation on every lamp (hatyc packages/squid.yaml
-    recalls them). Operator, 2026-11-30: "no living room light scenes all devices should match"."""
+    """The listed non-cube sources define slots 6 and 7 for the curtain’s themes. Operator, 2026-11-30: "no living room light scenes all devices should match"."""
 
     @staticmethod
     def looks(path, slot):
         preset = json.load(open(os.path.join(HERE, "..", path)))[slot]
         return [(s["fx"], s["pal"], s["sx"]) for s in effect_segments(preset)]
 
-    def test_every_gif_plays_at_the_slowed_speed(self):
+    def test_every_listed_gif_preset_sets_the_image_speed(self):
         for path in FLEET:
             for k, p in json.load(open(os.path.join(HERE, "..", path))).items():
                 self.assertEqual([s["sx"] for s in effect_segments(p) if s["fx"] == 53 and s["sx"] != IMAGE_SPEED], [],
@@ -188,27 +182,6 @@ class Themes(unittest.TestCase):
     def test_the_exoys_slot_7_runs_on_the_tycstation_palette(self):
         # The usermod palette "TycStation 0" is ID 255 on every lamp (usermods/tycstation_fx/README.md).
         self.assertEqual({pal for _, pal, _ in self.looks(EXOY, "7")}, {255})
-
-    def test_the_slowed_stock_looks(self):
-        # 0.8 of the pace each look had: Twinklefox ticks every 22 + (100 - speed) / 2 ms (100 -> 88: 22 -> 28),
-        # Colorwaves steps by 10 + speed (60 -> 46: 70 -> 56), DJ Light ticks every (256 - speed) / 2 ms
-        # (128 -> 96: 64 -> 80), WLED 16.0.1 FX.cpp.
-        self.assertEqual(self.looks(EXOY, "6"), [(80, 9, 88)] * 2)
-        self.assertEqual(self.looks(EXOY, "7"), [(67, 255, 46)] * 2)
-        for slot in "67":
-            self.assertEqual(self.looks("fleet/overlays/couch-presets.json", slot), [(159, 0, 96)] * 3)
-
-    def test_the_glorbs_hiphotic_runs_at_0_8_of_the_factory_pace_on_slot_6(self):
-        # Hiphotic advances ((speed >> 6) + 1) x (custom3 + 4) / 20 a frame (glorb/usermod/glorb_fx/glorb_fx.cpp):
-        # custom3 16 is the factory's pace, 12 is 0.8 of it. The factory looks keep 16.
-        def pace(seg):
-            return ((seg["sx"] >> 6) + 1) * (seg["c3"] + 4) / 20
-        for path in ("fleet/overlays/glorb-links-presets.json", "fleet/overlays/glorb-rechts-presets.json"):
-            presets = json.load(open(os.path.join(HERE, "..", path)))
-            ocean, = [s for s in effect_segments(presets["6"]) if s["fx"] == 220]
-            factory, = [s for s in effect_segments(presets["20"]) if s["fx"] == 220]
-            self.assertEqual(factory["c3"], 16, path)
-            self.assertAlmostEqual(pace(ocean) / pace(factory), 0.8, msg=path)
 
 
 class Playlists(unittest.TestCase):

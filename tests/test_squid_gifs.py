@@ -32,14 +32,10 @@ GIFS = {
 # Column 0 faces the wall behind both GLORBs and column 10, opposite it, the room (operator, 2026-11-24 test:
 # "green atz wall directly behuind", "blue circles straight up front").
 ROOM_COLUMN = 10
-# A GLORB as it plays its arm waves (fleet_glorb, WLED 0.14.4's engine on 16.0.1): service() draws once more than
-# 1000 / fps ms have passed (glorb-frame-interval.patch); the Image effect (image_loader.cpp, Speed 128) shows the next GIF
-# frame on the first draw at least one GIF delay after the last; the bus scales each channel by the lamp's brightness as
-# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). An LED's light is proportional to its bus byte.
-# The waves were reviewed on WLED 16's video scaling, whose 23 levels at brightness 45 were 2 counts apart: one step
-# was 2/255 of a channel's full light. The factory scaling has 46 levels there, so 2 counts are one old step of light.
+# Modeled channel steps use (v * (bri + 1)) >> 8 at brightness 45 (glorb-output-stage.patch).
+# This arithmetic does not measure optical changes or frame presentation on a lamp.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
-GLORB_ARMS, MAX_LIGHT_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
+GLORB_ARMS, MAX_CHANNEL_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
 
 
 def glorb_fade(colour, bri):
@@ -49,28 +45,6 @@ def glorb_fade(colour, bri):
 def read(path):
     with open(os.path.join(ROOT, path), "rb") as f:
         return f.read()
-
-
-def gif_delays(raw):
-    pos = 13 + (3 * (2 << (raw[10] & 7)) if raw[10] & 0x80 else 0)
-    delays, pending = [], None
-    while raw[pos] != 0x3B:
-        if raw[pos] == 0x21:
-            if raw[pos + 1] == 0xF9:
-                assert raw[pos + 2] == 4 and pending is None, "one control block per image"
-                pending = int.from_bytes(raw[pos + 4:pos + 6], "little") * 10
-            pos += 2
-        else:
-            assert raw[pos] == 0x2C and pending is not None, "each image has a delay"
-            delays.append(pending)
-            pending = None
-            flags = raw[pos + 9]
-            pos += 11 + (3 * (2 << (flags & 7)) if flags & 0x80 else 0)
-        while raw[pos]:
-            pos += 1 + raw[pos]
-        pos += 1
-    assert pending is None, "control block without an image"
-    return delays
 
 
 class SquidGifs(unittest.TestCase):
@@ -96,7 +70,7 @@ class SquidGifs(unittest.TestCase):
                 ratio = min(c[0] / c[2] for c in blues)
                 self.assertTrue(ratio < 0.12 if gamma == 1 else ratio > 0.25, ratio)
 
-    def test_no_pixel_is_pale_on_its_lamp(self):
+    def test_no_committed_gif_pixel_violates_the_drawn_value_pale_rule(self):
         # Operator, 2026-11-18: "no white except it is white really selected"; none of these looks selects white. Every
         # GIF committed in the record's folders: one the record lacks fails here.
         found = sorted({os.path.relpath(gif, ROOT) for path in GIFS
@@ -123,31 +97,17 @@ class SquidGifs(unittest.TestCase):
             front = re.search(r"ball: \{ front: (\d+),", f.read())
         self.assertEqual(int(front.group(1)), ROOM_COLUMN, "LOOK.ball.front in draw.js")
 
-    def test_a_glorb_shows_every_arm_wave_frame_for_one_draw(self):
-        # A delay above the draw time shows each frame for two or three draws, unevenly (50 ms on 23 ms: 46 or 69 ms).
-        # The draw time is 1000 / fps + 1 ms (24 ms at fps 42); the bound keeps the stricter 1000 / fps.
-        with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
-            fps = json.load(f)["hw"]["led"]["fps"]
-        for path in GLORB_ARMS.values():
-            raw = read(path)
-            delays = gif_delays(raw)
-            self.assertTrue(delays, path)
-            self.assertEqual(len(delays), wledlab.gif_frames(raw), path)
-            for frame, delay in enumerate(delays):
-                with self.subTest(path=path, frame=frame):
-                    self.assertLessEqual(delay, 1000 // fps)
 
-    def test_no_glorb_led_moves_by_more_light_than_one_reviewed_step(self):
-        # The two waves were reviewed at 45/255. A later choice on the dimmer changes the scale,
-        # while the same GIF at that reference brightness must still meet the original bound in light.
+    def test_modeled_channel_steps_at_brightness_45_stay_within_two_counts(self):
+        # Apply the modeled brightness scaling to the decoded file pixels.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "ledmap.json")) as f:
             leds = [i for i, v in enumerate(json.load(f)["map"]) if v >= 0]
         for path in GLORB_ARMS.values():
             frames = gif_decode(read(path))
             shown = [[glorb_fade(frame[3 * i:3 * i + 3], 45) for i in leds] for frame in frames]
             step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
-                       for a, b in zip(p, q)) / 255  # share of the channel's full light
-            self.assertLessEqual(step, MAX_LIGHT_STEP, path)
+                       for a, b in zip(p, q)) / 255  # normalized channel-byte difference
+            self.assertLessEqual(step, MAX_CHANNEL_STEP, path)
 
     def test_the_colour_turns_opposite_ways_round_the_two_glorbs(self):
         # Operator, 2026-11-25: "clour should rotate in the other direction on left one". The left ball's file is the

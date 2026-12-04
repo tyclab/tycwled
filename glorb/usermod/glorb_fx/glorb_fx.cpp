@@ -24,7 +24,7 @@ static um_data_t* glorb_getAudioData() {
 
 // fork's triangle(hPhase): fold a 16-bit phase into a triangle wave.
 // The fold is a bitwise complement of the DOUBLED value (0x42043453 slli, 0x42043464 xor -1),
-// not 65535-in doubled -- those differ by one, which shifts the palette index at 1 in 128 phases.
+// not 65535-in doubled: the low bit differs, but the palette index after shifting right by eight is identical.
 static inline uint16_t glorb_triwave16(uint16_t in) {
   const uint16_t v = (uint16_t)(in << 1);
   return (in & 0x8000) ? (uint16_t)~v : v;
@@ -140,8 +140,7 @@ static inline uint32_t glorb_nscale8(uint32_t c, uint8_t s) {
 
 // Fork ledmap holes drop writes and read black immediately. WLED 16 maps only
 // at show time, which leaves feedback reservoirs in those 40 cells unless gated.
-// Measured 20-30% extra dim lit cells on blurred effects (Black Hole lit_r 1.29/1.21,
-// Frizzles 1.11); blackhole_model.py reproduces it. This covers normal rendering;
+// This covers normal rendering;
 // realtime mode can bypass mapping when realtimeRespectLedMaps is off.
 static bool glorb_cellMapped(int x, int y) {
   const Segment &seg = SEGMENT;

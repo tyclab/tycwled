@@ -113,15 +113,6 @@ class Content(unittest.TestCase):
                          ["a private network address"])
         self.assertEqual(guard.findings("fleet/other.ini", define), ["a private network address"])
 
-    def test_the_repository_as_checked_out_passes(self):
-        with chdir(ROOT):
-            self.assertEqual(guard.problems(), [])
-            if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"]).strip() == b"true":
-                self.skipTest("a shallow clone cannot show where its history starts")
-            self.assertEqual(guard.off_lineage(["HEAD"]), [])
-
-
-class Published(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

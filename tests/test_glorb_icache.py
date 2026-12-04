@@ -1,7 +1,7 @@
 """The GLORB build runs with a 32 KB instruction cache.
 
-Measured on an ESP32-S3 on 2026-11-21: with the SDK's 16 KB instruction cache the fleet image's main
-loop runs 629-663 times a second, with 32 KB 3,010-3,055 times. The second cache bank's RAM
+The 2026-11-21 summary reports 629-663 loops/s at 16 KB and 3,010-3,055 at 32 KB;
+the original eight-read series is not retained here. The second cache bank's RAM
 (0x40374000-0x40378000) holds code in the stock memory layout, so three things have to change together:
 the linker script, the heap reservation and the switch.
 """

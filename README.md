@@ -1,9 +1,7 @@
 # tycwled
 
-Tools and data for putting the GLORB look back onto WLED 16, plus a way back to
-the factory firmware. Made for our own two lamps, published so other GLORB
-owners can do the same, check our numbers on their lamps, and improve on them.
-Open an issue with what you see, or a pull request with what you changed.
+Tools and data for porting GLORB effect routines to WLED 16, restoring factory
+firmware and configuring the lamp fleet. The repository is public.
 
 ## Process
 
@@ -62,15 +60,12 @@ cd WLED && pio run -e glorb_port
 
 `audioreactive` must stay in `custom_usermods` — two of the fork's effects have
 Sound Reactive branches, and the GLORB has a PDM microphone (`dmType 5`). The
-override also sets `-D I2S_USE_16BIT_SAMPLES`; without it that microphone reads
-silence on the ESP32-S3 and every sound-reactive effect renders black. See the
-PDM entry under GLORB facts.
+override sets `-D I2S_USE_16BIT_SAMPLES`; the recorded GLORB/S3 microphone
+investigation found no usable response with its 32-bit sample configuration.
 
-The override also runs `glorb_fx/icache_32kb.py`, which gives the build a 32 KB
-instruction cache: with the SDK's 16 KB the main loop runs about five times slower
-(`fleet_glorb` on an ESP32-S3 on 2026-11-21: 629–663 loops/s against 3,010–3,055
-with 32 KB). The info page's "Main loop" row shows the rate and the cache size
-read back from the chip. Details and what it does not change:
+`glorb_fx/icache_32kb.py` selects a 32 KB instruction cache. On the 2026-11-21
+bench S3, the retained instrumented UART record reports 549.3 loops/s at 16 KB
+and 3,022.2 at 32 KB. It is not a benchmark of the present fleet image. See
 `glorb/usermod/glorb_fx/README.md`, "Instruction cache".
 
 ### 2. Flash it
@@ -146,11 +141,11 @@ check the IDs (`GET /json/eff`) before running `install` on a new build.
 factory's microphone squelch 4; see the gamma note under "GLORB facts" for why
 only a `fleet_glorb` image may carry that gamma — and reads every key back. An
 override with a `um` block goes out over the lamp's own usermod blocks: such a
-write runs every usermod's settings reader, and Syslog's resets what it lacks. Do not post that file with a bare `curl`: WLED 16
+write runs every usermod's settings reader, and Syslog's resets what it lacks. Do not post that file with a bare `curl`: unpatched WLED 16.0.1
 drops every paired ESP-NOW remote on a `/json/cfg` write that carries no
 `nw` block (`cfg.cpp` clears the list before it looks for one, since
 PR 4654), so `--cfg` sends the lamp's own `espnow` flag and remote list
-along with the overrides. WLED uses `nw.espnow`, `wifi.sleep`, `wifi.txpwr`,
+along with the overrides; fleet images also carry the partial-config fix. WLED uses `nw.espnow`, `wifi.sleep`, `wifi.txpwr`,
 `id.mdns` and `id.inv` only when it connects (`wled.cpp` `initConnection`,
 `initInterfaces`; a `/json/cfg` write stores them and does not reconnect), so
 `--cfg` restarts the lamp once when it changes one of them and then puts back
@@ -234,22 +229,10 @@ August measurement scripts also read the lamp addresses from `REF` and `TARGET`.
 
 A failed verify run is the finding; do not tune by eye on top of it.
 
-Two measurement rules learned the hard way:
-
-- **Current is the only instrument that sees the output stage.** Both firmwares
-  serve the liveview _pre-gamma_, so two lamps can match on every captured
-  metric and still look completely different to the eye. That is exactly what
-  happened: with `gc` set to the factory's 2.8 the port's frames matched the
-  fork's to within 2 % while its current estimate was 0.47 to 0.70 of the
-  fork's (GLORB facts), because WLED 16
-  puts its table on every pixel of an effect's frame at the output and 0.14.4
-  puts none there. So `verify` checks
-  the current ratio, and a ratio far off 1.0 while the frame metrics agree means
-  the two lamps disagree about gamma.
-- **V alone cannot see a washed-out port.** Saturation is its own criterion.
-  `rgbsum_r` is reported as an analogue of draw but never checked: at equal V and
-  saturation a secondary hue sums twice a primary, so it moves with hue drift
-  the hue axis already judges.
+`verify` compares liveview statistics and each firmware’s ABL current estimate.
+A current-ratio difference can come from the modeled output path; it does not
+identify gamma or measure emitted light. Saturation is checked separately from V.
+`rgbsum_r` is a normalized RGB sum, not a current measurement.
 
 ## Layout
 
@@ -257,7 +240,7 @@ Two measurement rules learned the hard way:
   including `analyse`, `calibrate-speed`, `check-ledmap` and `push-frame`).
 - `glorb/usermod/glorb_fx/` — the six decompiled effects as a WLED 16 usermod.
 - `glorb/experiments/2026-08-31-reversing/` — how they were recovered from the
-  firmware image: disassembly, notes, per-effect confidence.
+  firmware image: disassembly and bounded comparison records.
 - `glorb/factory-0.14.4-GLORB.1.3/` — factory `cfg.json`, `presets.json`,
   `ledmap.json`, `palx.json` (rollback set and source of truth for the port).
 - `glorb/wled16-port/` — what to upload: byte-exact `ledmap.json`, translated
@@ -274,7 +257,7 @@ Two measurement rules learned the hard way:
 ## GLORB hardware and rendering
 
 - 80 face LEDs on a 20×6 raster; physical pixels 0/21/62 are non-face and
-  deliberately unmapped — the factory firmware never lights them either. The
+  unmapped in the factory effect map. The
   cfg bus total stays 120. `ledmap1.json` on some lamps is a linear 0..82 map
   for app/sACN streaming; it plays no part in effect rendering.
 - **The built-in palettes are not the same palettes.** WLED regenerated most of
@@ -308,7 +291,7 @@ Two measurement rules learned the hard way:
   0.14.4 keeps its built-ins. WLED's palette editor writes a palette without
   that key (`cpal.htm` `toJSON`), so a port palette saved from it takes the
   gamma at the next load and shows darker; reinstall it with `install`.
-- **`fleet_glorb` runs the factory's 0.14.4 engine around the effects**
+- **`fleet_glorb` adapts selected WLED 0.14.4 timing, gamma, output and envelope paths**
   (in `glorb/patches/`, defines set only in `glorb_port`;
   `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after
   every CI build). A frame starts once more than 1000 / fps ms have passed
@@ -332,36 +315,24 @@ Two measurement rules learned the hard way:
   usermod gates every pixel access on the engine's mapping table to restore
   the fork's topology (`glorb_cellMapped`).
 - Every factory preset is single-segment at `bri 255`, `c3 16`, with `o1/o2/o3`
-  off. Translating a preset means changing its `fx` and `pal` numbers and
-  nothing else.
+  off. The reference port changes segment `fx` and `pal` and adds top-level
+  `on=true` and `bri=45`. Fleet overlays have separate slot and recall policy.
 - The fork's effect metadata strings (slider names, the `2`/`v`/`g` flags) are
   in the firmware image as plain strings; the `g` flag is a UI badge, not
   something the render code reads.
-- The GLORB usermod inside the fork is cloud/MQTT/app integration only — its
-  vtable carries no `setup`/`loop`/`overlay` and it never writes pixels. It is
-  not needed for visual parity.
-- Both firmwares serve the binary WS liveview (0.14 at ~16 Hz, 16 at ~23 Hz),
-  which is what `capture` uses, and both serve it pre-gamma. That the two are in
-  the same space is checkable: gamma raises saturation sharply, and a matching
-  preset measures S = 0.910 on the fork against S = 0.909 on the port.
-- **The S3's PDM microphone is silent unless the build sets
-  `-D I2S_USE_16BIT_SAMPLES`.** With WLED's default 32-bit samples,
-  `/json/info` reports `PDM digital - quiet`, `AGC Gain` stays pinned at exactly
-  `1.00 x` and the sound-reactive effects render black; no pin, gain or squelch
-  value moves it. With 16-bit samples the same mic tracks the room. That is
-  measured on both lamps, but the mechanism is not proven: WLED's 32→16-bit
-  conversion is a float divide (`/ 65536.0f`), not a truncation, so it does not
-  zero samples by itself. The nearest upstream reports are
-  espressif/esp-idf#8660 (low S3 PDM amplitude) and wled/WLED#4583 (same
-  symptom, unresolved). A classic ESP32 is unaffected.
-- **Prove a microphone with AGC gain, never with `peak %`.** `peak %` is
-  reported after AGC, which exists to normalise the common signal away: a
-  known-good mic correlates only -0.299 against an independent sound-level
-  meter while its AGC gain correlates -0.968. AGC is a slow integrator, so it
-  also survives coarse polling. Frame-change proves nothing either — the
-  effects are gated on `sampleAvg > 0.25`, so a panel is static in a quiet room
-  and animates as soon as anything opens the gate, audio or not. Both traps
-  produced false positives here.
+- The debug image’s GLORB usermod vtable identifies JSON state and configuration
+  handlers; its overlay slot points to the base no-op. Effects dispatch through
+  their mode-table function pointers.
+- Liveview reads the rendered frame before the output table; source conversions
+  may already have acted. The archived runs record achieved sampling rates, not
+  guaranteed renderer rates. A historical summary reports saturation 0.910/0.909;
+  those two means do not establish equal colour processing.
+- The recorded GLORB/S3 microphone setup required `I2S_USE_16BIT_SAMPLES` for a
+  usable PDM response. The mechanism was not established. The historical record
+  reports AGC variation with room sound, but the paired samples and alignment
+  needed to reproduce its correlation are not retained at the cited location.
+  The summary also reports peak-percentage/meter correlation −0.299.
+  This does not establish the full microphone transfer or current firmware equivalence.
 - Rollback OTA needs form field `skipValidation=1` (16 rejects unsigned images
   otherwise); the partition table is still factory. `ota.same-subnet` is a
   WLED 16 setting (default true; the factory 0.14.4 cfg has no such key) that
@@ -384,6 +355,6 @@ CI (`.github/workflows/ci.yml`) runs `make lint`, the private-data check on ever
 commit of a pull request, `make test` and a gitleaks
 scan of the full git history on every pull request and push to main.
 
-`check-ledmap` exits nonzero when the measured LED count differs or the target
-does not contain the exact ledmap bytes. It attempts to restore both lamps to
+`check-ledmap` requires a white-fill ABL ratio strictly between 0.9 and 1.1
+and the byte marker `"map":[` in the target file; it does not compare the full map. It attempts to restore both lamps to
 the requested preset even when a measurement or readback fails.
