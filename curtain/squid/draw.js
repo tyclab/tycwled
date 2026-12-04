@@ -254,8 +254,7 @@ const LOOPS = {
       alpha: kf(t, [[0, 0], [3, 0], [5, 1], [11.5, 1], [13.5, 0], [16, 0]]) });
   } },
 
-  // TycStation: the mark where the logo sat, 46 x 40 cells from x 13, y 1, centred on the door (fleet/README.md,
-  // Logo), one still frame in the website's gradient (MARK): no delay, no drift, no sway, no blink.
+  // TycStation: one still frame from the MARK gradient.
   t: { L: 0, delay: 0, stages: ['still'], draw(g) {
     squid(g, { x: 36, y: 15.2, s: .196, sway: 0 });
   } },

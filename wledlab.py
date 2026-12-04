@@ -65,7 +65,7 @@ Recorded knowledge (GLORB, WLED 16.0.1):
     build light.gc = {bri:1,col:1,val:1} gives 0.14's values only where 0.14
     puts no table: what an effect computes from the port's palettes (measured
     on presets 4, 2 and 9: current ratios 1.047, 1.104 and 0.979 against the
-    factory lamp; README, GLORB facts). A segment colour, palettes 2-5, a
+    factory lamp; fleet/colour-contract.md). A segment colour, palettes 2-5, a
     user's palette file and a per-LED colour then leave as written, where
     0.14 puts its table on them (written 128: 128 against 37). What each lamp
     family does: fleet/colour-contract.json.
@@ -2040,7 +2040,7 @@ WLED_DESC_MAGIC = b"STSW"  # WLED_CUSTOM_DESC_MAGIC 0x57535453 as it lies in an 
 # A build that puts the colour gamma on the source and none on the output (fleet_glorb, WLED_GAMMA_AT_SOURCE) reports
 # this as /json/info "gamma" and carries the string in its image. An image without it is taken for stock WLED 16,
 # whose show() puts gc.col's table on the whole frame (not on a realtime stream while if.live.no-gc is set), so the
-# factory's 2.8, meant for the source, acts on every effect pixel as well (README, GLORB facts).
+# factory's 2.8, meant for the source, acts on every effect pixel as well (fleet/colour-contract.md).
 SOURCE_GAMMA = "source-0.14.4"
 OUTPUT_GAMMA_OFF = {"bri": 1, "col": 1, "val": 1}
 # An Exoy image that sends the original firmware's limited wire bytes reports /json/info "exoy_output" with this value

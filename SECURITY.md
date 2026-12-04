@@ -27,6 +27,5 @@ never commit a lamp's live cfg, a recording, a device backup or an API token.
 capture; a capture is still a recording and stays in private storage.
 `.gitignore` excludes `captures/`. The commit hook scans staged content; the
 push hook and CI scan their selected commit ranges. The private-data check rejects
-the patterns in `tools/check_private_lamp_data.py`; compact `linked_remote` addresses
-remain in overlays. Gitleaks scans content and history for credentials. If you find such data in this repository's history, report it
+the patterns in `tools/check_private_lamp_data.py`. Gitleaks scans content and history for credentials. If you find such data in this repository's history, report it
 the same way as any other vulnerability.

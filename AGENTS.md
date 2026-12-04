@@ -1,15 +1,12 @@
 # AGENTS.md — tycwled
 
-Six GLORB routines and selected WLED 0.14.4 paths ported to WLED 16; comparisons
-cover named inputs and observation points. Setup: README; reversing:
-`glorb/experiments/2026-08-31-reversing/NOTES.md`.
+Setup: [README.md](README.md).
 
 - Prove mechanisms offline against factory bytes, disassembly or a model before
   flashing. `make verify` confirms a fix; it is not an iterative search tool and
   can pass on cancelling errors. Never widen tolerances to pass a preset;
   justify any change with offline rescore over saved captures.
-- Factory palettes are byte-exact; reference presets change fx/pal and add on=true,
-  bri=45. Fleet recall policy differs.
+- Factory palettes are byte-exact;
   Preserve the palette, preset and effect-ID tests. Find gamma, topology or
   rounding mechanisms instead of fitting the reference data.
 - Identify a controller from its live MAC/IP before writing; old role labels are
@@ -45,3 +42,6 @@ acceptance uses the documented verify path and records its evidence.
 
 Keep repository-wide instructions here; put task-specific guidance in `docs/agents/`
 and link it from this file. README owns human setup and architecture; plans hold open work only.
+
+Results name their source: code, emulator, host run, bench wire capture, device read or operator judgment.
+Use "exact", "verified" or "measured" only beside the raw file that shows it.

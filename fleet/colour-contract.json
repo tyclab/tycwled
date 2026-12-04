@@ -337,7 +337,7 @@
       "WLED v0.14.4 wled00/wled.h:345 and v0.15.4 wled00/wled.h:399: `gammaCorrectVal _INIT(2.8f)`",
       "WLED v16.0.1 wled00/wled.h:414: `gammaCorrectVal _INIT(2.2f)`",
       "wledlab.py cfg_migrate_015_to_16: no key under light.gc or if.live.no-gc among its changes",
-      "fleet/README.md, Flash and Controller swap, 2026-10-07",
+      "tycwled commit 8a2f624, fleet/README.md:409-481 (retained migration and controller-swap record)",
       "the flash snapshots of 2026-10-05 and 2026-11-17 (private, outside git): /json/cfg before and after"
     ]
   }

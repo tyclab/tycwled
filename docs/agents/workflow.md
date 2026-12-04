@@ -13,6 +13,6 @@ TARGET=<port lamp>` is the acceptance check (~24 min, occupies both lamps, resto
 - `fleet-<YYMMDDN>-<short sha>` tags publish the five-lamp fleet family; the cube and Exoys use
   separate family bundles. tycstation/tyclamps pins and deploys these through `wledlab.py deploy`,
   one lamp at a time (`fleet/README.md`, Release).
-- The curtain effect census of 2026-10-07 (census, scored frames, DDP strobe capture and its
-  tools) is archived outside git in `~/.local/share/tycwled/census-2026-10-07/`; its
-  `ARCHIVED.md` lists the known defects. PR #30 closed it unmerged.
+
+The private curtain census and its known-defects file are at
+`~/.local/share/tycwled/census-2026-10-07/ARCHIVED.md`.
