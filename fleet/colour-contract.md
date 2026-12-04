@@ -189,9 +189,73 @@ A record, not a design:
 
 ## How it is checked
 
-The host checks in `tests/test_colour_contract.py` cover arithmetic, generated files
-and selected usermod functions. `check_colour_contract.py` also tests extracted
-configured firmware paths. Neither is a measurement of a lamp's physical output.
+What is run is listed here, and below it what nothing runs. A row the list does not name is not held.
+
+- `tests/test_colour_contract.py` (`make test`):
+  - **Curves.** The reader evaluates each formula as the file prints it (arithmetic only; `curve()` in
+    `check_colour_contract.py`), and the vectors must be what it gives. The copies of table 2.8 in `mkgifs.py`,
+    `tycstation_core.h` and `wledlab.py` must equal the formula's table, and `wledlab.py`'s inverse `ginv()` must
+    give the lowest written value of each duty in the table-2.8 vector row.
+  - **The squid usermod.** `outputGamma()`, `put()` and the class `TycStationFx` are taken out of
+    `tycstation_fx.cpp` and compiled with the build flags this repository gives each family's `fleet_envs`, against
+    stand-ins that record what they write: `put()` on a strip, called both ways, and on a matrix, with unequal
+    channels, and the palette as `setup()` registers it and as `loop()` loads it again when the lamp's switch has
+    turned. A text check holds that `put()` is the file's only pixel writer. What the lamp's output then does with
+    the frame is taken from the family's rows, not run.
+  - **The GIF generator.** `mkgifs.py`'s `main()` runs from a rendered frame to the file it writes, which is read
+    back, for a look of each family, with one colour table and with one per frame. The frames are written for the
+    test: `draw.js` needs Chromium and is not run.
+  - **Settings.** What a rollout writes to each lamp (its cfg files) is compared with the family's keys, the GIF
+    record in `tests/test_squid_gifs.py` with each family's output table, and every `light.gc.col` and
+    `light.gc.bri` with 1 or `light.gc.val`.
+- `fleet/check_colour_contract.py`, on the configured firmware source of a build (preprocessed with the build's own
+  flags): on `fleet_glorb` the rows of `glorb`, on `fleet_esp32` those of every other family with that family's
+  settings. It takes these out of the build and runs them on the host, joined by stand-ins for the segment, the
+  frame and the bus:
+  - `deserializeConfig()`'s own statements for `light.gc` and `if.live.no-gc`, which read the family's settings
+    from a cfg document, from two opposite starting states. Beyond those starts the check supplies no switch and
+    no exponent itself;
+  - a segment colour (`beginDraw()`), palette 2 (`loadPalette()`), a per-LED colour, a stream pixel through
+    `setRealtimePixel()` and `WS2812FX::setRealtimePixelColor()` down to the frame write, a value in the frame, and
+    a drawn value through the usermod's own `outputGamma()` and `put()`; each then through `show()`'s own gamma
+    decision and paint loop to the bus stand-in. A pixel holds four different written values in R, G, B and W, and
+    every channel the path carries is compared;
+  - `loadCustomPalettes()` on three files: plain, with a non-null `"builtin"`, and with `"builtin": null`.
+
+  Then it plants five to seven faults in the contract per family and eight in the build's own text (seven on
+  `fleet_glorb`), and each must be refused. With `COLOUR_CONTRACT_COMPILE_DB` set to a build's
+  `compile_commands.json`, `make test` runs the same on a build at hand.
+
+- When the check runs: the release workflow runs it on the `fleet_glorb` and the `fleet_esp32` leg of a pull request
+  or a push to main that changes a path the workflow names: the firmware patches and usermods (`fleet/patches/**`,
+  `glorb/patches/**`, `glorb/usermod/**`, `usermods/**`), the build files, the configured checks,
+  `fleet/colour-contract.json` or the workflow itself. A change to this page alone, or to
+  `glorb/wled16-port/effects.json`, starts no run. `fleet_gledopto` has no run of its own:
+  it builds the same source files with other flags, and no run shows that those change nothing here. A tag whose
+  images are all carried builds nothing and so runs no check on that run. The test of the workflow in `make test`
+  reads its text: it holds that both steps exist, under their leg's condition and no other, and are not
+  soft-failed. It cannot show that the command is reached: a line `exit 0` before it passes.
+- Run by nothing here:
+  - the lamps: no tool compares a lamp's `/json/cfg` and `/json/info` with this file after a rollout. The keys under
+    "set by no cfg file here" (the cube's exponent and `if.live.maxbri` among them), every `/json/info` value and
+    the Exoy lamps' image are what a read found on its date;
+  - every `vendor-effect` row, and the Exoy and cube images themselves: `exoy` and `cube` are run as their settings
+    on `fleet_esp32`'s code, which their images are built on, not on their own images with their own patches;
+  - the compiled images: the check runs functions taken out of the source. What joins them on a lamp is stood in
+    for: the blend of a segment into the frame, the bus with its colour order, and the effects and the Image
+    effect's decoder that fill a segment;
+  - the usermod's three effects: only `put()`, `outputGamma()` and the palette's registration run. The registration
+    runs in `make test` only, with the flags of the build's ini files, not on the preprocessed source;
+  - `draw.js`: that it marks each look with its family's `lampGamma` shows only in the committed files, which
+    `tests/test_squid_gifs.py` compares with the record for the arm waves;
+  - that a built-in palette takes no table at load on `fleet_glorb`: the check runs a value in the frame, not a
+    palette's own stops;
+  - a stream with `if.live.mso` on (it then fills the main segment; the check runs WLED's default, off), and what
+    `if.live.maxbri` and `light.gc.bri` do to the brightness: no row uses them;
+  - what the notes above take from WLED's source: the stock effects that use the inverse table, segment opacity,
+    the brightness of a stream, the master brightness and the current limiter after the duty.
+
+  No duty in this file was measured at an LED.
 
 Regenerate these tables after changing the JSON:
 

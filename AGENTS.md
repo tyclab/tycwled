@@ -6,7 +6,7 @@ Setup: [README.md](README.md).
   flashing. `make verify` confirms a fix; it is not an iterative search tool and
   can pass on cancelling errors. Never widen tolerances to pass a preset;
   justify any change with offline rescore over saved captures.
-- Factory palettes are byte-exact;
+- Factory palettes are byte-exact.
   Preserve the palette, preset and effect-ID tests. Find gamma, topology or
   rounding mechanisms instead of fitting the reference data.
 - Identify a controller from its live MAC/IP before writing; old role labels are

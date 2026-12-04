@@ -26,3 +26,20 @@ xtensa-esp32-elf-addr2line -pfiaC -e firmware.elf "$PC"
 
 Use the corresponding ESP32-S3 toolchain for an S3 image. RTC crash records do
 not survive power loss.
+
+## What it cannot see
+
+- Playlist load failures return silently in WLED and never set `errorFlag`. A
+  missing preset names its id only when it was requested over the JSON API;
+  playlists, buttons and timers apply presets without one.
+  `errorFlag` itself is cleared by the next `/json/state` read, so a busy UI can
+  hide a code between two loop passes.
+- A live-override line names the path, not the client: `via websocket`
+  (the WLED web UI while its socket is open), `via HTTP JSON`, `via MQTT`,
+  `via preset` and so on for a JSON `lor`, taken from the JSON buffer's lock
+  holder within 2 s. `via HTTP API` is an `LO=` command (`/win`, MQTT or UDP
+  text API, IR, remote or preset macros); `after live data ended` is WLED
+  clearing "once" when the stream stops. The client IP is not available.
+- ArduinoOTA uploads block the loop and never call the usermod hook; they show
+  up only as `reset=SW` on the next boot.
+- ESP32 family only.

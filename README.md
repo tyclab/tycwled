@@ -16,15 +16,25 @@ curl --fail "http://$LAMP_HOST/tyclamps.json"
 curl --fail "http://$LAMP_HOST/json/eff"
 ```
 
-`audioreactive` must stay in `custom_usermods`.
-
 [Build, release and recovery](fleet/README.md) covers firmware operations.
 [AGENTS.md](AGENTS.md) holds working rules; read the
 [colour contract](fleet/colour-contract.md) before changing colour content.
 
+## Build and flash the GLORB port
+
+```sh
+git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v16.0.1
+fleet/build.sh ../WLED-v16.0.1 glorb_port
+```
+
+`build.sh` needs `pio` and `node` on PATH. `glorb_port` carries neither the fleet's syslog collector nor the
+TycStation effects. `audioreactive` must stay in `custom_usermods`. Upload `fleet/out/glorb_port.bin` at
+`http://<lamp>/update`; OTA leaves presets, palettes and the ledmap in place. If the lamp answers "Access Denied —
+Client is not on local subnet", flash from the lamp's own subnet or clear `ota.same-subnet` first.
+
 ## Install GLORB content
 
-check the IDs (`GET /json/eff`) before running `install` on a new build.
+Check the IDs (`GET /json/eff`) before running `install` on a new build.
 The command below is for a build whose IDs match `glorb/wled16-port/effects.json`.
 For other IDs, supply matching local copies of both the preset file and effect map.
 
@@ -37,15 +47,15 @@ python3 wledlab.py install --host "$LAMP_HOST" \
   --cfg glorb/wled16-port/cfg-overrides.json --credentials-file "$CREDENTIALS_FILE"
 ```
 
-An active playlist that changes or disappears is refused before uploading: stop it first.
+With `--restore`, an active playlist that changes or disappears is refused before uploading: stop it first.
 
-Do not post that file with a bare `curl`: unpatched WLED 16.0.1
+Do not post `glorb/wled16-port/cfg-overrides.json` or any cfg overlay with a bare `curl`: unpatched WLED 16.0.1
 drops every paired ESP-NOW remote on a `/json/cfg` write that carries no
 `nw` block (`cfg.cpp` clears the list before it looks for one, since
 PR 4654), so `--cfg` sends the lamp's own `espnow` flag and remote list
 along with the overrides; fleet images also carry the partial-config fix.
 
-File replacement overwrites when old and new copies fit together; otherwise it deletes
+A `--file` replacement overwrites when old and new copies fit together; otherwise it deletes
 the old copy before upload. The old copy must read whole against the lamp's own file list before either, and when the new bytes
 do not read back, after three tries, the old ones go back and are read back, unless the lamp still holds
 them whole. A copy that would not fit even with the old one gone, with one block kept for the marker

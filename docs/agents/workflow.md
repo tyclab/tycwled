@@ -14,5 +14,4 @@ TARGET=<port lamp>` is the acceptance check (~24 min, occupies both lamps, resto
   separate family bundles. tycstation/tyclamps pins and deploys these through `wledlab.py deploy`,
   one lamp at a time (`fleet/README.md`, Release).
 
-The private curtain census and its known-defects file are at
-`~/.local/share/tycwled/census-2026-10-07/ARCHIVED.md`.
+The 2026-10-07 curtain effect census and its known-defects list are not in git (PR #30, closed unmerged).

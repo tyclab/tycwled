@@ -8,7 +8,8 @@ the `dis_*.txt` files beside this record contain the original instruction excerp
 
 ## 11. Factory palettes and current estimates
 
-The palette table in the private `firmware_gma_83.bin` image
+The palette table in the factory `firmware_gma_83.bin` image
+(public in SNRGY's GLORB-WebInstaller, `bin/GLORB_0_14_4-1_3/`)
 (SHA-256 `ba2decaae3c39ecb4ae4634c4d361d9f65faff67df4d2d2c87fefa68be4dcc79`)
 contains different stops from WLED 16.0.1 for five of the six palettes used by these presets.
 For example, the five red stops for Analogous are 3, 23, 67, 142, 255 in the factory image

@@ -22,7 +22,7 @@ test:
 
 REF ?=
 TARGET ?=
-# acceptance check against the lamps: current ratio within 15 % of the factory lamp plus the structural criteria (see README, Checks)
+# acceptance check against the lamps: current ratio within 15 % of the factory lamp plus the structural criteria (`wledlab.py verify --help`)
 verify:
 	@$(MAKE) --no-print-directory lint >&2
 	@test -n "$(REF)" -a -n "$(TARGET)" || { echo "usage: make verify REF=<factory lamp IP> TARGET=<ported lamp IP>"; exit 2; }

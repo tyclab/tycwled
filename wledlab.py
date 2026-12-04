@@ -65,7 +65,7 @@ Recorded knowledge (GLORB, WLED 16.0.1):
     build light.gc = {bri:1,col:1,val:1} gives 0.14's values only where 0.14
     puts no table: what an effect computes from the port's palettes (measured
     on presets 4, 2 and 9: current ratios 1.047, 1.104 and 0.979 against the
-    factory lamp; fleet/colour-contract.md). A segment colour, palettes 2-5, a
+    factory lamp; glorb/experiments/2026-08-31-reversing/NOTES.md, section 11). A segment colour, palettes 2-5, a
     user's palette file and a per-LED colour then leave as written, where
     0.14 puts its table on them (written 128: 128 against 37). What each lamp
     family does: fleet/colour-contract.json.

@@ -6,7 +6,8 @@ cover specified inputs and software boundaries, not complete lamp behavior.
 
 `audioreactive` must be built in alongside this usermod.
 
-Use the [fleet build](../../../fleet/README.md#build) and
+Build and flash it as in the [README](../../../README.md#build-and-flash-the-glorb-port); the default fleet build
+(`fleet_glorb`) also carries the fleet's syslog collector. Then follow the
 [content installation](../../../README.md#install-glorb-content).
 Read `/json/eff` after flashing and point the port presets at whatever IDs your
 build assigned.

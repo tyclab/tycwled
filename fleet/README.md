@@ -29,11 +29,21 @@ anything but the exact tag.
 Keep the ELF of whatever is on the
 lamps: it decodes their crash lines.
 
-- The couch and Moon use the family build. Update them
-  by rebuilding here on the new WLED tag.
+`fleet_esp32` (couch, Moon) keeps the stock `ESP32` release name, so a stock WLED `ESP32` image still passes OTA
+validation and would silently drop the fleet usermods and patches: never update these lamps with a stock image. A
+new WLED version comes through this repository (the tag pinned in `build.sh` and `bundle-fleet.json`, the patches, a
+release) and reaches the lamps by a release and a flash, not by rebuilding here. OTA retains the filesystem, but a
+new WLED version can migrate its configuration schema on boot.
 
 Remove a patch only when the fleet's pinned
 release includes its fix.
+
+| Patch                                                                                                                    | Fixes                                                                                                                                        | Upstream                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                  | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
+| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid) | No upstream issue                                                                                                 |
+| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels           | No upstream issue or PR                                                                                           |
+| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                         | None named                                                                                                        |
 
 Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
@@ -50,7 +60,26 @@ git tag "$tag" origin/main
 git push origin "$tag"
 ```
 
-A release tags the top of the family's history, and a rollback is a hold where the lamps' pins live.
+A release of the fleet family is one bundle: `bundle.json` names each image, the tool `wledlab.py` and each lamp's
+cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
+and every file it names.
+
+A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
+[`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
+whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
+family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
+release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
+never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
+the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
+build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
+image is built with the stamp as its `vid` (the manifest names the stamp; no tool reads it back from the image) and
+is a release asset with its `.elf`; the others keep their file, `vid` and
+`built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
+the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
+file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
+the lamp's cfg files, merged, ask for a `/json/info` value (`"wledlab"`) its image does not carry. The release is
+created as a draft, gets its assets, and is then published.
 
 A lamp file's
 name is a plain file name, not `tyclamps.json` or `presets.json`, without `cfg.json` or `sec` in it and not starting
@@ -92,6 +121,11 @@ reboot the MAC must always match. Snapshots are private files under `captures/fl
 
 Neither GPIO changes nor lost microphone, Wi-Fi or preset settings are ignored.
 
+A controller with `ota.same-subnet` true and no settings PIN (a factory DOM-WLE-A, or any such controller right
+after the 0.15 migration) refuses an upload from another subnet ("Access Denied", "Client is not on local
+subnet.") and changes nothing: first post `{"ota": {"same-subnet": false}}` with `wledlab.py install --cfg`, or
+flash from the lamp's subnet.
+
 Credentials: [protected maintenance](../README.md#protected-fleet-maintenance).
 
 ## Configuration and wiring
@@ -99,8 +133,8 @@ Credentials: [protected maintenance](../README.md#protected-fleet-maintenance).
 The overlays below rely on #5885's partial-config fix (`patches/5885-partial-config.patch`, in every
 fleet build since 2610050), so apply them only to such a build.
 
-- Preserve the Wi-Fi settings and use the controller's Wi-Fi
-  MAC for the host reservation.
+- On the curtain's GL-C-618WL (`fleet_gledopto`, an Ethernet build run on Wi-Fi), preserve the Wi-Fi settings and
+  use the controller's Wi-Fi MAC for the host reservation.
 
 For the curtain overlay:
 Apply it with
@@ -121,56 +155,104 @@ The old couch ESP32 remains retired. Its retained record reports brownout resets
 that strip and supply; the DOMRAEM record reports none during its stated white and
 strobe trials (`git show 8a2f624:fleet/README.md`, lines 470–475).
 
-The retained curtain record reports about 118 W at the plug, an adapter trip and
-a middle converter failure during its full-white trial. It gives no per-converter
-rating. The controller has a separate USB supply. The original observation and
-estimator calculation remain in `git show 8a2f624:fleet/README.md`, lines 686–694.
+The DOMRAEM is the permanent couch controller. Its per-LED current is
+the 5 V model (`ledma` 55) with an 8 A global limit, the supply's rating: WLED estimates full white
+at 16.8 A and scales it to about 120/255. Operator, 2026-10-07: at this setting the far third no
+longer shows the yellow-green cast it had at full white under the WS2815 model (`ledma` 255,
+12 mA per LED, where the cap never engaged), and raising the limit brings the cast back.
+
+Curtain power:
+
+The global limit `hw.led.maxpwr` is 0, so each output limits itself: 2500 mA at 30 mA per
+LED. WLED 16 applies a non-zero global limit instead of the per-output ones
+(`BusManager::applyABL`), and a global limit that leaves less than 1 mA per LED (WLED's idle
+estimate, 1560 mA here) after the ESP's reserve holds the curtain near black.
+
+The historical plug observation reports about 118 W at full white with 4000 mA
+per output and ledma 15, and a trip of the Govee 36 V 3 A adapter. It does not
+measure LED current or per-panel conversion efficiency. The current settings
+are 2500 mA per output at ledma 30; `3 × 2.5 A × 5 V = 37.5 W` is a nominal
+calculation from those estimator limits, not a measured wall-power ceiling.
+The controller has a separate USB supply.
+
+The middle converter failed during that test and was replaced with the same
+kind of board. No per-board power rating is recorded here.
 
 ## Spares
 
 Putting a spare into
 service needs its role's configuration, a settings PIN and OTA password, and a test of the outputs
 the role uses.
+A spare that becomes a lamp gets a row in
+[`bundle-fleet.json`](bundle-fleet.json) (its image, and as cfg its overlay, then
+[`remotes.json`](remotes.json)) and a place in the rollout repository's lamp list.
 
-Operator: "drop spares, we add them when needed"
+Operator, 2026-12-02: "drop spares, we add them when needed"
 
 ## Content rules and retained quotations
 
-Operator: sync stays off where the lightshow does not need it.
+The dated quotations below retain their original scope; they do not prescribe reapplying a completed change.
 
-Exoy controllers: one controller per
+Operator, 2026-11-06: sync stays off where the lightshow does not need it.
+
+Exoy controllers, operator 2026-11-18: one controller per
 dodecahedron.
 
-Exoy current limit: "set limit back to 6A".
+Each Exoy controller has its own I2S microphone since 2026-11-20 (AudioReactive type 1, SD 26, WS 5, SCK 21,
+`overlays/exoy-*-domraem.json`); sound sync is off.
 
-Exoy boot behavior: "if we have power outage this happens and this an antipatern"
+Exoy current limit: 6000 mA at 55 mA per LED (operator, 2026-11-18: "set limit back to 6A").
 
+Exoy boot behavior, operator 2026-11-19: "if we have power outage this happens and this an antipatern"
+
+Each Exoy lamp boots off with its preset 250 loaded (the ten looks of "Exoy calm cycle" at five minutes each,
+without power).
 It stays dark until someone switches it on and then shows the first of them, not one plain
 colour (operator, 2026-11-17).
 
-Exoy brightness: "exoy brightness is artefact of stupid agent in the beginning. give full brightness range free."
+Exoy brightness, operator 2026-11-19: "exoy brightness is artefact of stupid agent in the beginning. give full brightness range free."
 
-TycStation: "THeme of tycstation follfolws the
+TycStation, operator 2026-11-23: "THeme of tycstation follfolws the
 website theme", "red blue"
+
+The TycStation GIFs and the usermod palette use mixed website RGB anchors (`--blue`, `--violet`, `--red`); pure
+blue/red lamp anchors are not implemented.
 
 Orientation, operator 2026-11-24, with column 0 green, column 10 blue and rows 0 to 2 red: "green atz wall directly behuind", "blue circles straight up
 front", "red bottom blue top half fort both."
 
-GLORB layout: "a
+GLORB layout, operator 2026-11-09: "a
 'front' display and backside ambient"
 
-GLORB motion: "window sided with colour turning animation should 1/2 speed", "No both
+GLORB motion, operator 2026-11-25: "window sided with colour turning animation should 1/2 speed", "No both
 glorbs ship window side", "clour should rotate in the other direction on left one"
 
-White: "no white except it is white really
+White, operator 2026-11-18: "no white except it is white really
 selected"
 
 Completed controller replacement, operator 2026-11-20: "switch over to them and make the other spares"
 
-Theme consistency: "no living room light scenes all devices should
+Theme consistency, operator 2026-11-30: "no living room light scenes all devices should
 match"
 
 One-time speed reduction, operator 2026-11-30: "slow down all animations ... all down 20%"
 
-Remote integration: "fully integrate both into house
+Remote integration, operator 2026-11-18: "fully integrate both into house
 modes etc. also on remotes"
+
+GLORB frames, operator 2026-11-25: "looks good ship it"
+
+GLORB animation request, operator 2026-11-24: "make a better animation
+for glorb"
+
+GIF colour complaint, operator 2026-11-23: "why the fuck is white in
+this?"
+
+Cube pairing request, operator 2026-11-20: "Pair cube"
+
+Superseded microphone-less controllers, operator 2026-11-18: "they don't have mic use
+sound sharing"
+
+Historical curtain slot assignment, 2026-10-07: presets 2 and 3 "PS Fuzzy Noise", the operator's pick of 2026-10-07 (palette
+Ocean, Speed 62, Particles 26, Bounce 104, Friction 67, Scale 5, Collide on, brightness
+28).
