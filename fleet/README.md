@@ -329,12 +329,13 @@ manifest's sha256 names the bytes that are flashed.
 
 tycstation/tyclamps checks the pinned release manifest and deploys the family bundle using
 the controller credentials supplied inside CI. For a manual recovery,
-set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory. Flash one lamp at a time and
-stop if it does not come back.
+set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory and `VID` to the build number the image was
+built with (`WLED_VID` of `fleet/build.sh`, or the image's `vid` in the release's `bundle.json`). Flash one lamp
+at a time and stop if it does not come back.
 
 ```sh
-python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$(python3 fleet/bundle.py image-vid --image fleet/out/fleet_esp32.bin)" --release ESP32 --credentials-file /path/to/private-couch.json
-python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --expected-vid "$(python3 fleet/bundle.py image-vid --image fleet/out/fleet_glorb.bin)" --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
+python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$VID" --release ESP32 --credentials-file /path/to/private-couch.json
+python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --expected-vid "$VID" --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
 On a GLORB whose image puts the colour gamma on the source (`/json/info` `"gamma"`), `flash` sets
