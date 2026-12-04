@@ -843,5 +843,27 @@ class PlaylistSentWhole(Rollout):
         self.assertEqual([(r[0], r[1]) for r in writes(lamp)], [("UPLOAD", "/tyclamps.json")] * 2)
 
 
+class StandaloneFlash(Rollout):
+    def test_standalone_flash_requires_an_expected_build_before_device_access(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        args = SimpleNamespace(host="lamp", firmware=os.path.join(self.b, "images/fleet_esp32.bin"),
+                               mac=None, release=None, cfg_migration=None, skip_validation=False,
+                               snapshot=os.path.join(self.dir, "snapshot"), timeout=1, expected_vid=None)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "expected-vid"):
+            wledlab._cmd_flash(args, None)
+        self.assertEqual(lamp.requests, [])
+
+    def test_returning_to_the_old_build_fails_standalone_flash(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        lamp.boots_old = True
+        args = SimpleNamespace(host="lamp", firmware=os.path.join(self.b, "images/fleet_esp32.bin"),
+                               mac=None, release=None, cfg_migration=None, skip_validation=False,
+                               snapshot=os.path.join(self.dir, "snapshot"), timeout=1, expected_vid=NEW)
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "the lamp runs build .*expected"):
+            wledlab._cmd_flash(args, None)
+
+
 if __name__ == "__main__":
     unittest.main()
