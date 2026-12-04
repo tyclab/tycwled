@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
-from wled16 import config_after, recall_fields  # noqa: E402
+from wled16 import config_after, recall_fields, segment_fields  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -40,6 +40,7 @@ class Lamp:
 
     def __init__(self, partial_config=True):
         self.partial_config = partial_config
+        self.inactive_segments = {}
         self.files, self.calls, self.frozen, self.deaf, self.stuck, self.drops, self.mute = {}, [], False, False, False, 0, 0
         self.live_stream, self.restarts, self.nameless = False, 0, False
         # The Image effect's open file: its name, the bytes its handle reads, and whether decoding has failed. Also
@@ -108,7 +109,7 @@ class Lamp:
             info |= {"gamma": self.gamma} if getattr(self, "gamma", None) else {}
             return info | ({"exoy_output": self.exoy_output} if getattr(self, "exoy_output", None) else {})
         if path == "/json/cfg":
-            return copy.deepcopy(self.cfg)
+            return json.loads(json.dumps(self.cfg, ensure_ascii=False).encode("utf-8", "surrogateescape"))
         state = copy.deepcopy(self.state)
         state["seg"] = [{k: v for k, v in seg.items() if k != "n" or v} for seg in state["seg"]]
         return state
@@ -121,6 +122,7 @@ class Lamp:
             # A restart: the lamp connects with what its cfg holds, boots into its "def" state with no preset and
             # forgets the settings PIN's session.
             self.restarts += 1
+            self.inactive_segments.clear()
             self.running, self.open = self.connect_settings(), False
             boot = self.cfg["def"]
             self.state = {"on": boot["on"], "bri": boot["bri"], "ps": -1, "pl": -1, "transition": 7, "seg": [segment(0)]}
@@ -131,7 +133,7 @@ class Lamp:
             self.state.update(on=body.get("on", self.state["on"]), bri=body.get("bri", self.state["bri"]))
             if "playlist" in preset and not self.stuck:
                 playlist, preset = body["ps"], presets[str(preset["playlist"]["ps"][0])]
-            recall_fields(self.state, preset)
+            recall_fields(self.state, preset, self.inactive_segments, lambda: segment(0))
             if any(key in preset for key in ("seg", "on", "bri")):
                 self.state["ps"] = body["ps"] if playlist < 0 else presets[str(playlist)]["playlist"]["ps"][0]
             self.state["pl"] = playlist
@@ -143,22 +145,10 @@ class Lamp:
             changed = self.look()
             if any("fx" in seg for seg in body["seg"]):
                 self.state["pl"] = -1
-            segs = copy.deepcopy(self.state["seg"])
-            for n, write in enumerate(body["seg"]):
-                old = next((seg for seg in segs if seg.get("id") == write.get("id", n)), None)
-                if old is None:
-                    if write.get("stop", -1) > 0:
-                        segs.append(copy.deepcopy(write))
-                elif write.get("stop") == 0:
-                    segs.remove(old)
-                else:
-                    name = old.get("n", "")
-                    old.update(copy.deepcopy(write))
-                    if self.nameless:
-                        # The names do not take: each segment keeps the GIF it played.
-                        old["n"] = name
+            segment_fields(self.state, body["seg"], self.inactive_segments, lambda: segment(0),
+                           untaken={"n"} if self.nameless else ())
             self.state.update(on=body.get("on", self.state["on"]), bri=body.get("bri", self.state["bri"]),
-                              ps=body.get("pd", -1), seg=segs, transition=body.get("transition", self.state["transition"]))
+                              ps=body.get("pd", -1), transition=body.get("transition", self.state["transition"]))
             self.drew(changed)
 
     def look(self):

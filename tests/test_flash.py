@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
-from wled16 import recall_fields  # noqa: E402
+from wled16 import recall_fields, segment_fields  # noqa: E402
 
 
 class FileReadback(unittest.TestCase):
@@ -445,6 +445,7 @@ class BootingLamp:
         self.state, self.presets, self.vid = copy.deepcopy(state), presets, 2611140
         self.cfg = {"def": {"ps": boot, "on": True, "bri": 128}, "ota": {"lock": False}}
         self.untaken, self.house_rule, self.posts, self.max_segments = set(), None, [], 32
+        self.inactive_segments = {}
 
     def info(self, *args):
         return {"ver": "16.0.1", "vid": self.vid, "release": "ESP32", "mac": "00005e005301",
@@ -464,6 +465,7 @@ class BootingLamp:
 
     def upload(self, cmd, **kw):
         self.vid, boot = 2611150, self.cfg["def"]
+        self.inactive_segments.clear()
         self.state = {"on": boot["on"], "bri": boot["bri"], "ps": -1, "pl": -1, "seg": [segment(0)]}
         if boot["ps"]:
             self.recall(boot["ps"])
@@ -479,17 +481,8 @@ class BootingLamp:
         elif "seg" in body:
             if any("fx" in write for write in body["seg"]):
                 self.state["pl"] = -1
-            for write in body["seg"]:
-                seg = next((seg for seg in self.state["seg"] if seg["id"] == write["id"]), None)
-                if write.get("stop") == 0:
-                    if seg is not None:
-                        self.state["seg"].remove(seg)
-                    continue
-                if seg is None and len(self.state["seg"]) < self.max_segments:
-                    seg = {}
-                    self.state["seg"].append(seg)
-                if seg is not None:
-                    seg.update({k: copy.deepcopy(v) for k, v in write.items() if k not in self.untaken})
+            segment_fields(self.state, body["seg"], self.inactive_segments, lambda: segment(0),
+                           max_segments=self.max_segments, untaken=self.untaken)
             self.state["ps"] = body.get("pd", -1)
 
     def recall(self, ps):
@@ -497,7 +490,7 @@ class BootingLamp:
         if "playlist" in preset:
             pl, ps = ps, preset["playlist"]["ps"][0]
             preset = self.presets[str(ps)]
-        recall_fields(self.state, preset)
+        recall_fields(self.state, preset, self.inactive_segments, lambda: segment(0), self.max_segments)
         self.state.update(ps=ps, pl=pl)
 
 
