@@ -758,11 +758,13 @@ def capture_is_healthy(h, seconds=None, expect_cells=None):
         bad.append("frame size changes mid-capture")
     if expect_cells and h["cells"] != expect_cells:
         bad.append(f"{h['cells']} cells, expected {expect_cells}")
-    if seconds is not None:
+    if seconds is None or seconds <= 0:
+        bad.append("window unavailable")
+    else:
         if h["coverage"] is None or h["coverage"] < 0.9:
             bad.append("window coverage")
-        if h["max_gap"] is None or h["max_gap"] > 2.0:
-            bad.append("gap > 2 s")
+    if h["max_gap"] is None or h["max_gap"] > 2.0:
+        bad.append("gap > 2 s")
     return bad
 
 
@@ -855,10 +857,12 @@ def cmd_rescore(a):
     """Re-run the gate's structural scoring and verdict over captures verify already saved.
     Lets a tolerance change or a new criterion be judged against past runs without
     re-occupying both lamps for 24 minutes. Same criteria and tolerances as verify."""
+    failed = not a.file
     for f in sorted(a.file):
         caps = load_capture(f)
         fr, ft = caps.get("ref") or [], caps.get("tgt") or []
         if not fr or not ft:
+            failed = True
             print(f"{os.path.basename(f):<16} no paired frames"); continue
         fr = [(x[0], x[-1]) for x in fr]; ft = [(x[0], x[-1]) for x in ft]
         secs = (caps.get("meta") or {}).get("window")  # captures before fee96fb did not record it
@@ -868,8 +872,11 @@ def cmd_rescore(a):
                      for r in [capture_is_healthy(h, secs, expect)] if r]
         g = gate_scores(fr, ft)
         bad = [c for c, ok in gate_checks(g, a) if not ok]
+        failed = failed or bool(bad or unhealthy)
         note = f"  capture UNHEALTHY ({','.join(unhealthy)})" if unhealthy else ""
         print(f"{os.path.basename(f):<16} {gate_line(g)}{note}  {'PASS' if not bad and not unhealthy else 'FAIL ' + ','.join(bad)}")
+
+    sys.exit(1 if failed else 0)
 
 
 def simultaneous(ref, target, seconds, preset=None):

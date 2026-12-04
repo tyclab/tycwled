@@ -83,8 +83,26 @@ class AcceptancePolicy(unittest.TestCase):
             output = io.StringIO()
             with patch.object(sys, "argv", ["wledlab", "--width", str(width), "--height", "1", "rescore", str(path)]), \
                     redirect_stdout(output):
-                wledlab.main()
+                self.rescore_code = 0
+                try:
+                    wledlab.main()
+                except SystemExit as error:
+                    self.rescore_code = error.code
         return output.getvalue()
+
+    def test_rescore_rejects_missing_pairs_and_failed_scores(self):
+        for frames, label in (([], "no paired frames"), (self.frames(True), "FAIL hue")):
+            with self.subTest(label=label):
+                self.assertIn(label, self.rescore(frames))
+                self.assertEqual(self.rescore_code, 1)
+
+    def test_rescore_requires_window_and_checks_gaps_without_it(self):
+        frames = [(t * 100, cells) for t, cells in self.frames()]
+        summary = self.rescore(frames, reference=frames, window=None)
+        self.assertIn("window unavailable", summary)
+        self.assertIn("gap > 2 s", summary)
+        self.assertNotIn("PASS", summary)
+        self.assertEqual(self.rescore_code, 1)
 
     def test_equal_current_does_not_hide_a_structural_failure(self):
         for blue, expected in ((False, 0), (True, 1)):

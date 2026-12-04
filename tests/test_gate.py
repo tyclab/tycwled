@@ -178,7 +178,7 @@ class AcceptancePolicy(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(wledlab.capture_is_healthy(good | change, seconds=10, expect_cells=2), [reason])
         self.assertEqual(wledlab.capture_is_healthy(good | {"coverage": None, "max_gap": None},
-                                                  expect_cells=2), [])
+                                                  expect_cells=2), ["window unavailable", "gap > 2 s"])
 
 
 if __name__ == "__main__":
