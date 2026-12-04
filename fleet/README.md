@@ -178,6 +178,55 @@ The controller has a separate USB supply.
 The middle converter failed during that test and was replaced with the same
 kind of board. No per-board power rating is recorded here.
 
+## Remote
+
+The release bundle ships [remotes.json](remotes.json) as the final configuration overlay.
+It enables the three paired ESP-NOW remotes. `wledlab.py remotes` shows the last sender a lamp heard.
+The overlays that write `nw` (the couch, the two Exoy lamps and the HyperCube) carry ESP-NOW on and the
+same three remotes, because a `/json/cfg` write with an `nw` block replaces the lamp's paired list. The
+cube holds presets 1 to 4 (its own looks), so buttons 5 to 7 leave it as it is. No lamp carries a `remote.json`, so WLED
+16.0.1's own handler runs (`remote.cpp`): number button N calls preset N, and on, off, night and
+the brightness buttons act on the whole lamp. A lamp with no preset in that slot stays as it is
+and logs `error: code=12 (preset does not exist)`. The fallback effects named in `remote.cpp`
+are never shown: `handlePresets()` ends in `stateUpdated()`, which reads the effect back from
+the segment before anything applies it (`presets.cpp`, `led.cpp`; on 2026-11-10 the couch's
+segment did not change on the buttons it has no preset for).
+
+A `remote.json` that sends `{"ps": N}` for those buttons gains nothing and loses two things the
+stock handler does: the JSON path skips a preset that is already current (`json.cpp`), and it
+does not end the remote's night mode, which then blocks the brightness buttons (`remote.cpp`).
+
+The seven non-cube lamps have remote looks in slots 1–7; the cube has slots 1–4.
+
+The GLORBs' installed presets are [`overlays/glorb-links-presets.json`](overlays/glorb-links-presets.json)
+and [`overlays/glorb-rechts-presets.json`](overlays/glorb-rechts-presets.json): the same presets, each
+naming its ball's arm-wave file (`tests/test_presets.py` keeps them equal otherwise).
+Every port look (`glorb/wled16-port/presets.json`, the factory's field for field) is preserved:
+original slots 1, 2, 3, 4, 5 and 7 live in 19, 20, 18, 15, 16 and 17 respectively. Anything that
+is not a look (a boot layout, a test pattern) belongs above 7. The couch's boot layout is
+preset 250; in slot 2 it switched the strip off from the remote (2026-11-10).
+
+The curtain and both GLORBs keep their current brightness when a remote button or playlist recalls a
+look. Their saved looks set power on, so an off lamp returns at its last brightness. The couch and
+Moon looks still set their own levels, 45 and 200 respectively.
+
+The Exoys' presets, [`overlays/exoy-presets.json`](overlays/exoy-presets.json) (read from
+tycdodeca on 2026-11-11, whose looks stood at 128; tyclab/tycExoyWled's `wled/mkpresets.py` makes
+each Exoy lamp's presets from it, keeping the parts on X 0–29, the window lamp's columns, where its
+squid looks have their one segment), carry power and no brightness since 2026-11-19 (operator:
+"exoy brightness is artefact of stupid agent in the beginning. give full brightness range free.";
+from 2026-11-11 every look set 45). A recall, a remote button or a playlist step keeps the lamp's
+brightness, and one that turns the lamp on brings back the brightness it had before it was switched
+off (WLED 16.0.1 `json.cpp` `deserializeState`, `led.cpp` `toggleOnOff`), so the remote's brightness
+buttons (6 to 255), the app and Home Assistant set it across the whole range. Every Exoy preset
+but the boot playlist 250 carries `"on": true`, the look as much as the playlist and the test pattern: without a brightness it
+is what switches a lamp that is off back on. A WLED controller that sends sync in group 1 does not
+set their brightness: both overlays set `if.sync.recv.bri` false (the curtain and the couch receive
+no sync at all). This holds while the lamp receives colour, effect or palette by sync: with all four
+off WLED takes the sender's brightness anyway (`udp.cpp`, `someSel`).
+
+`tests/test_presets.py` checks each lamp’s recall behaviour. The family bundles carry the files to tycstation/tyclamps.
+
 ## Spares
 
 Putting a spare into

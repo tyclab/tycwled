@@ -128,6 +128,89 @@ A failed verify run is the finding; do not tune by eye on top of it.
 For saved captures, use `python3 wledlab.py rescore --help`.
 [Retained result table](glorb/experiments/acceptance.md).
 
+## GLORB facts
+
+- 80 face LEDs on a 20×6 raster; physical pixels 0/21/62 are non-face and
+  unmapped in the factory effect map. The
+  cfg bus total stays 120. `ledmap1.json` on some lamps is a linear 0..82 map
+  for app/sACN streaming; it plays no part in effect rendering.
+- **The built-in palettes are not the same palettes.** WLED regenerated most of
+  its built-in gradients from cpt-city `.c3g` sources after 0.14 and stores them
+  brighter. Analogous 18, red channel, is `3,23,67,142,255` in the fork and
+  `38,86,139,196,255` in WLED 16 — roughly the fork's values with a 2.2 gamma
+  removed. Of the six palettes the factory presets use, only Atlantica 51 is
+  byte-identical, and Atlantica was the only preset that matched before this was
+  found. So the port ships the factory stops verbatim as custom palettes
+  200–195; WLED loads a custom palette through the same
+  `loadDynamicGradientPalette` as a built-in gradient, so identical stops give
+  an identical `CRGBPalette16`.
+- **On the GLORB build the table sits at the source, never at the output.**
+  The other lamp families differ: what a colour value means on each, and where
+  its curve acts, is in the [colour contract](fleet/colour-contract.md). WLED
+  0.14.4 gamma-corrects user-set colours, palettes 2-5, per-LED JSON colours,
+  realtime input (unless `no-gc`) and custom palette files at load, never
+  rendered effect output; stock WLED 16 gamma-corrects the whole frame in
+  `show()`, a realtime stream only while `if.live.no-gc` is false. On a
+  stock 16 build the factory's `gc 2.8` therefore acted on every effect pixel as well
+  (current ratios on presets 4/2/9 0.473/0.588/0.699, 1.047/1.104/0.979 at
+  `gc` 1.0). `fleet_glorb` (`WLED_GAMMA_AT_SOURCE`) puts the gamma where
+  0.14.4 does, as `gc.col`/`gc.val` say, forces the output gamma off and
+  inverts none, so `cfg-overrides.json` carries the factory's `gc` exactly,
+  and `if.live.no-gc` (the factory's too), which keeps realtime streams out of
+  that gamma. Such an image reports `"gamma": "source-0.14.4"` in `/json/info`:
+  `install --cfg` refuses those overrides on a lamp that does not (their
+  `"wledlab"` block asks for it), and `flash` sets such a lamp's `gc` to 1
+  before it puts on an image without that string. The six port palettes name
+  their factory palette (`"builtin"`), which keeps their stops as they are, as
+  0.14.4 keeps its built-ins. WLED's palette editor writes a palette without
+  that key (`cpal.htm` `toJSON`), so a port palette saved from it takes the
+  gamma at the next load and shows darker; reinstall it with `install`.
+- **`fleet_glorb` adapts selected WLED 0.14.4 timing, gamma, output and envelope paths**
+  (in `glorb/patches/`, defines set only in `glorb_port`;
+  `fleet/check_glorb_engine.py` runs the configured code against 0.14.4 after
+  every CI build). A frame starts once more than 1000 / fps ms have passed
+  (0.14.4 `nowUp > next_time`): 24 ms at fps 42, as the factory image recorded
+  on the bench (24.00 ms mean in all 24 recordings of the 12 presets; every one
+  of the six effects returns `FRAMETIME`), where WLED 16 drew every 23 ms. The
+  gamma is 0.14.4's (above). Each channel leaves as
+  NeoPixelBusLg dims it, (v × (bri + 1)) >> 8 of the colour before brightness,
+  with 0.14.4's current limit, instead of WLED 16's video scaling (rounded, the
+  lowest bit kept on every channel above a quarter of the brightest, which at
+  brightness 45 lit 14 % more LEDs). AudioReactive's limiter runs once per
+  429 µs microphone step, as 0.14.4 runs it once per main-loop pass. WLED 16's
+  built-in palette tables (0, 6, 11, 12 and 13-71) still differ from 0.14.4's;
+  the ported factory presets use none of them: they name the custom palettes 200–195.
+- **Unmapped raster cells are part of the algorithm.** The ledmap sends 40 of
+  the 120 raster cells to -1, and 0.14.4 maps every effect pixel access through
+  the ledmap immediately — writes to those cells are dropped and reads come
+  back black, so they drain the fade/blur feedback loop. WLED 16 renders into
+  a full segment buffer and maps only at show, which kept those cells alive as
+  blur reservoirs and lit 20-30% extra dim cells on the blurred effects. The
+  usermod gates every pixel access on the engine's mapping table to restore
+  the fork's topology (`glorb_cellMapped`).
+- Every factory preset is single-segment at `bri 255`, `c3 16`, with `o1/o2/o3`
+  off. The reference port changes segment `fx` and `pal` and adds top-level
+  `on=true` and `bri=45`. Fleet overlays have separate slot and recall policy.
+- The fork's effect metadata strings (slider names, the `2`/`v`/`g` flags) are
+  in the firmware image as plain strings; the `g` flag is a UI badge, not
+  something the render code reads.
+- The debug image’s GLORB usermod vtable identifies JSON state and configuration
+  handlers; its overlay slot points to the base no-op. Effects dispatch through
+  their mode-table function pointers.
+- Liveview reads the rendered frame before the output table; source conversions
+  may already have acted. The archived runs record achieved sampling rates, not
+  guaranteed renderer rates. A historical summary reports saturation 0.910/0.909;
+  those two means do not establish equal colour processing.
+- The recorded GLORB/S3 microphone setup required `I2S_USE_16BIT_SAMPLES` for a
+  usable PDM response. The mechanism was not established. The historical record
+  reports AGC variation with room sound, but the paired samples and alignment
+  needed to reproduce its correlation are not retained at the cited location.
+  The summary also reports peak-percentage/meter correlation −0.299.
+  This does not establish the full microphone transfer or current firmware equivalence.
+- `ota.same-subnet` is a
+  WLED 16 setting (default true; the factory 0.14.4 cfg has no such key) that
+  blocks cross-VLAN OTA while no settings PIN is set; `cfg-overrides.json` sets it false.
+
 ## GLORB factory-file rules
 
 - Custom palettes are the factory stops verbatim, ≤18 stops, first index 0, last 255, committed file = generator output
