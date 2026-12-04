@@ -100,17 +100,18 @@ with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never ser
 
 Deployment uses the family bundles pinned in tycstation/tyclamps.
 For a manual recovery,
-set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory and `VID` to the build number the image was
-built with (`WLED_VID` of `fleet/build.sh`, without it the build day as `YYMMDD0`, or the image's `vid` in the
-release's `bundle.json`). Flash one lamp at a time and stop if it does not come back.
+set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory. Flash one lamp at a time and stop if it does not
+come back.
 
 ```sh
-python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$VID" --release ESP32 --credentials-file /path/to/private-couch.json
-python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --expected-vid "$VID" --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
+python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --release ESP32 --credentials-file /path/to/private-couch.json
+python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
-`flash` fails when the lamp reports another build number than `--expected-vid` after the upload. When the
-lamp reported that number before the upload too, the check cannot show which image booted; the flash prints so.
+`flash` reads the build number from the record the image compiles in ([`build-vid.patch`](patches/build-vid.patch)),
+refuses before the upload when `--expected-vid` names another, and fails when the lamp reports another number after
+the upload. When the lamp reported that number before the upload too, the check cannot show which image booted; the
+flash prints so.
 
 On a GLORB, also run
 `install --effects glorb/wled16-port/effects.json` afterwards with the same

@@ -376,6 +376,7 @@ class ImageIdentity(unittest.TestCase):
             with open(os.path.join(directory, "WLED-v16.0.1", "wled00", "wled.h"), "w") as f:
                 f.write("#define VERSION 2612010\n")
             shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(work, "fleet", "bundle.py"))
+            shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(work, "wledlab.py"))
             for path in ("pip", "fleet/build.sh"):
                 with open(os.path.join(work, path), "w") as f:
                     f.write("#!/usr/bin/env sh\nexit 0\n")
@@ -515,6 +516,7 @@ int main() {
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
                 os.makedirs(os.path.join(directory, "fleet"))
                 shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(directory, "fleet", "bundle.py"))
+                shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(directory, "wledlab.py"))
                 with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                     payload = {m.name: tar.extractfile(m).read() for m in tar}
                 doc = json.loads(payload["bundle.json"])

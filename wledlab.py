@@ -2077,6 +2077,38 @@ def cfg_requirements(overrides):
     return needs.get("info", {}), body
 
 
+def image_vid(data):
+    """The build number in the loaded record that build-vid.patch makes /json/info read."""
+    if len(data) < 24 or data[0] != 0xE9 or not data[1]:
+        raise ValueError("image has no ESP32 application segments")
+    offset, checksum, vids = 24, 0xEF, []
+    marker = b"WLED-VID-v1\0"
+    for _ in range(data[1]):
+        if offset + 8 > len(data):
+            raise ValueError("image ends inside a segment header")
+        _, length = struct.unpack_from("<II", data, offset)
+        segment = data[offset + 8:offset + 8 + length]
+        if len(segment) != length:
+            raise ValueError("image ends inside a segment")
+        for byte in segment:
+            checksum ^= byte
+        at = segment.find(marker)
+        while at >= 0:
+            if at + len(marker) + 4 > len(segment):
+                raise ValueError("image has a truncated build-number record")
+            vids.append(struct.unpack_from("<I", segment, at + len(marker))[0])
+            at = segment.find(marker, at + 1)
+        offset += 8 + length
+    end = (offset + 16) & ~15
+    if len(data) != end + 32 or data[end - 1] != checksum or data[23] != 1 or \
+            hashlib.sha256(data[:end]).digest() != data[end:]:
+        raise ValueError("image checksum, SHA-256 or length does not match its segments")
+    if len(vids) != 1 or vids[0] <= 0:
+        raise ValueError(f"image needs one positive build-number record; found {vids}")
+    return vids[0]
+
+
+
 def image_release(path):
     """(release name, description version) a WLED 16 image declares, found as the firmware finds it (wled_metadata.cpp
     findWledMetadata): the first wled_metadata_t (packed: magic, desc_version, wled_version[48], release_name[48], hash,
@@ -2224,19 +2256,31 @@ def gamma_restore(a, info0, gamma_before):
         return f"; its colour gamma stays 1 ({type(e).__name__}): check it"
 
 
+def flash_build(a):
+    expected = getattr(a, "expected_vid", None)
+    if expected is not None and (type(expected) is not int or expected <= 0):
+        sys.exit("REFUSED: --expected-vid must name a positive build number")
+    try:
+        with open(a.firmware, "rb") as stream:
+            candidate = image_vid(stream.read())
+    except (OSError, ValueError) as error:
+        sys.exit(f"REFUSED: image build cannot be verified: {error}")
+    if expected is not None and candidate != expected:
+        sys.exit(f"REFUSED: image build {candidate} differs from --expected-vid {expected}")
+    a.expected_vid = candidate
+
+
 def cmd_flash(a):
     if not os.path.isfile(a.firmware):
         sys.exit(f"REFUSED: no firmware file at {a.firmware}; the lamp was not asked anything")
-    if not isinstance(getattr(a, "expected_vid", None), int) or a.expected_vid <= 0:
-        sys.exit("REFUSED: --expected-vid must name the positive build number expected after the upload")
+    flash_build(a)
     session = settings_access(a.host, a.credentials_file) if getattr(a, "credentials_file", None) else contextlib.nullcontext()
     with session as access:
         _cmd_flash(a, access)
 
 
 def _cmd_flash(a, access):
-    if not isinstance(getattr(a, "expected_vid", None), int) or a.expected_vid <= 0:
-        sys.exit("REFUSED: --expected-vid must name the positive build number expected after the upload")
+    flash_build(a)
     info0, cfg0 = get(a.host, "/json/info"), get(a.host, "/json/cfg")
     try:
         pre0 = readback(a.host, "/presets.json")
@@ -2392,7 +2436,7 @@ def _cmd_flash(a, access):
     if info0.get("vid") == a.expected_vid:
         print(f"  running build: {running}, as before the upload: the number cannot show which image booted")
     else:
-        print(f"  running build: {running} matches requested vid {a.expected_vid}")
+        print(f"  running build: {running} matches the candidate image record")
 
 
 # ----------------------------------------------------------------------------- deploy
@@ -2462,6 +2506,13 @@ def read_bundle(directory, lamp):
     if type(part["vid"]) is not int or part["vid"] <= 0:
         raise DeployEnd("failed", f"bundle.json names no positive build number for lamp {lamp!r}'s image "
                                   f"({part['vid']!r})", "refusal")
+    try:
+        with open(part["image"], "rb") as stream:
+            candidate = image_vid(stream.read())
+    except (OSError, ValueError) as error:
+        raise DeployEnd("failed", f"image build cannot be verified: {error}", "refusal") from None
+    if candidate != part["vid"]:
+        raise DeployEnd("failed", f"image build {candidate} differs from manifest {part['vid']}", "refusal")
     for _, name in part["files"]:
         refusal = lamp_file_refusal(name)
         if refusal:
@@ -2777,7 +2828,7 @@ def main():
     s.add_argument("--restore", action="store_true", help="after the presets are verified, put back the power, brightness and segments the lamp had before")
     s = sub.add_parser("flash", help="OTA a firmware image, prove cfg/presets unchanged and saved state restored")
     s.add_argument("--host", required=True); s.add_argument("--firmware", required=True, help="firmware.bin")
-    s.add_argument("--expected-vid", type=int, required=True, help="build number the lamp must report after the upload")
+    s.add_argument("--expected-vid", type=int, help="also require the candidate image record to match this build number")
     s.add_argument("--release", help="release name the lamp must report afterwards")
     s.add_argument("--mac", help="refuse upload unless the controller has this Wi-Fi MAC")
     s.add_argument("--cfg-migration", choices=["0.15-to-16.0.1"], help="verify the source-reviewed migration of a 0.15.1/0.15.3/0.15.4 classic ESP32; all other cfg fields stay strict")

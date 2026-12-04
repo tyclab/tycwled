@@ -12,6 +12,7 @@ on:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
       - fleet/bundle.py
+      - wledlab.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
@@ -30,6 +31,7 @@ on:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
       - fleet/bundle.py
+      - wledlab.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
