@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "glorb/usermod/glorb_fx/glorb_fx.cpp"
 VECTORS = [
@@ -112,5 +113,10 @@ class Arithmetic(unittest.TestCase):
                                     capture_output=True, check=True, timeout=10)
             return [tuple(map(int, line.split())) for line in result.stdout.splitlines()]
 
+    def test_empty_vectors_are_refused(self):
+        with patch.dict(globals(), VECTORS=[]), self.assertRaisesRegex(AssertionError, "26 stored vectors"):
+            self.test_original_captured_vectors()
+
     def test_original_captured_vectors(self):
+        self.assertEqual(len(VECTORS), 26, "26 stored vectors are required")
         self.assertEqual(self.render(), [row[4] for row in VECTORS])
