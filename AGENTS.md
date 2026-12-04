@@ -19,8 +19,8 @@ cover named inputs and observation points. Setup: README; reversing:
   Publish only the verify summary. Keep raw captures, diagnostics and device backups private. Keep wledlab.py
   standard-library-only and preserve the fleet build's required usermods.
 - Main is PR-only with merge commits. Preserve that merge policy, hooks and CI.
-  Keep private addresses, personal/employer details and credentials out of this private
-  repository; use the repo-local identity or a GitHub noreply address.
+  Keep private addresses, personal/employer details and credentials out of this
+  public repo; use the repo-local identity or a GitHub noreply address.
 
 Before describing or changing colour values (gamma, palettes, GIFs, preset colours,
 realtime streams or `light.gc`), read the [colour contract](fleet/colour-contract.md).

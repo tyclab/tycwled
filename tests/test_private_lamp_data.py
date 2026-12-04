@@ -28,15 +28,35 @@ STAMP = dict(ip=LAN, ver="16.0.1", fps=42, wifi=dict(bssid=MAC, rssi=-60, channe
 CAPTURE = json.dumps(dict(meta=dict(ref=STAMP, tgt=STAMP), ref=FRAMES, tgt=FRAMES)).encode()
 STRUCTURE = json.dumps(dict(ref=FRAMES, tgt=FRAMES)).encode()
 CENSUS = json.dumps(dict(meta=STAMP, frames=FRAMES)).encode()
+STROBE = json.dumps(dict(meta=dict(maxb=255, phases=[["on", "off"]]), frames=FRAMES)).encode()
 BACKUP = json.dumps({"id": dict(mdns="wled-" + MAC.replace(":", "")[6:], name="Lamp"),
                      "nw": dict(ins=[dict(ssid="home network", pskl=12)], linked_remote=[]),
                      "ap": dict(ssid="WLED-AP"), "if": dict(ntp=dict(lt=12.5, ln=34.5))}).encode()
+SUMMARY = f"ref {LAN} target {LAN}\npreset  1 PASS\n".encode()
 FACTORY = json.dumps({"nw": dict(ins=[dict(ssid="", pskl=0)]), "ap": dict(ssid="WLED-AP"),
                       "if": dict(ntp=dict(lt=0.0, ln=0.0))}).encode()
 PATH_ONLY = "a raw capture or device backup"
 
 
+def purged(path):
+    """Content of the kind the purged file at this path held."""
+    name = path.rsplit("/", 1)[-1]
+    data = (SUMMARY if name.endswith(".log") else BACKUP if name == "cfg.json" else STRUCTURE if name.startswith("struct-")
+            else STROBE if name.startswith("strobe-") else CENSUS if "/frames/" in path
+            else CAPTURE if name.startswith("verify-") else b'{"map":[0,1]}')
+    return gzip.compress(data) if name.endswith(".gz") else data
+
+
 class Content(unittest.TestCase):
+    def test_every_purged_path_is_refused(self):
+        paths = (ROOT / "tests" / "purged_paths.txt").read_text().split()
+        self.assertEqual(len(paths), 248)
+        by_content = 0
+        for path in paths:
+            self.assertTrue(guard.findings(path, purged(path)), path)
+            by_content += bool(guard.findings("renamed/" + path.replace("/", "-") + ".dat", purged(path)))
+        # All but the backup's ledmap and presets, which equal the published files, are refused under any name.
+        self.assertEqual(by_content, 246)
 
     def test_a_recording_is_refused_under_any_name_and_compression(self):
         archive, tarball = io.BytesIO(), io.BytesIO()
@@ -93,8 +113,6 @@ class Content(unittest.TestCase):
                          ["a private network address"])
         self.assertEqual(guard.findings("fleet/other.ini", define), ["a private network address"])
 
-
-class Published(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
@@ -179,6 +197,10 @@ class Published(unittest.TestCase):
                 refused = self.check(**env)
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn("The rewritten history is not in this clone", refused.stderr)
+
+    def test_install_hooks_installs_the_push_hook(self):
+        plan = subprocess.check_output(["make", "--dry-run", "install-hooks"], cwd=ROOT, text=True)
+        self.assertRegex(plan, "pre-commit install .*--hook-type pre-push")
 
 
 if __name__ == "__main__":

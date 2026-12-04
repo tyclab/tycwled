@@ -13,7 +13,8 @@ been triaged.
 
 ## Scope and expectations
 
-This is a private personal tool set, with no SLA or bug bounty. Reports are
+This is a personal tool set, published so other lamp owners can use and check
+it — not a supported product. There is no SLA and no bug bounty. Reports are
 acknowledged on a best-effort basis, target within a week.
 
 ## What must never land in this repository

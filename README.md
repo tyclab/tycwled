@@ -1,7 +1,7 @@
 # tycwled
 
-Private tools and data for porting GLORB effect routines to WLED 16, restoring
-factory firmware and configuring the lamp fleet.
+Tools and data for porting GLORB effect routines to WLED 16, restoring factory
+firmware and configuring the lamp fleet. The repository is public.
 
 ## Process
 
