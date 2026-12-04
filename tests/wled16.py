@@ -45,6 +45,15 @@ def config_after(before, body, partial_config=True):
     """Exercised cfg fields; v16.0.1 cfg.cpp:521-534,1073-1076 and 5885-partial-config.patch:32-42."""
     allowed = {key: value for key, value in body.items() if key != "ota" or not before.get("ota", {}).get("lock")}
     out = merge_fields(before, allowed)
+    for key in ("mdns", "name", "inv"):  # cfg.cpp:43-58, 33-byte C string buffers.
+        value = (body.get("id") or {}).get(key)
+        if isinstance(value, str):
+            out.setdefault("id", {})[key] = value.encode().split(b"\0", 1)[0][:32].decode("utf-8", "surrogateescape")
+        elif key in (body.get("id") or {}):
+            if key in before.get("id", {}):
+                out["id"][key] = before["id"][key]
+            else:
+                out["id"].pop(key, None)
     old = before.get("light", {}).get("gc", {"col": 2.2, "bri": 1, "val": 2.2})
     gc = (body.get("light") or {}).get("gc") or {}
     number = lambda key, default: gc[key] if type(gc.get(key)) in (int, float) else default
@@ -62,7 +71,43 @@ def config_after(before, body, partial_config=True):
     return out
 
 
-def recall_fields(state, preset):
+def segment_fields(state, writes, inactive, default_segment, max_segments=32, untaken=()):
+    """json.cpp:72-83,184-191,487; inactive slots survive until the batch-deletion purge."""
+    slots = dict(inactive) | {seg["id"]: copy.deepcopy(seg) for seg in state["seg"]}
+    size, deleted = max(slots, default=-1) + 1, 0
+    for index, request in enumerate(writes):
+        sid = request.get("id", index)
+        if sid >= max_segments:
+            continue
+        fields = {key: value for key, value in request.items() if key not in untaken}
+        if sid >= size:
+            if fields.get("stop", 0) <= 0:
+                continue
+            sid, size = size, size + 1
+            slots[sid] = default_segment() | {"id": sid}
+        seg = slots.setdefault(sid, default_segment() | {"id": sid, "stop": 0})
+        if fields.get("stop") == 0:
+            deleted += seg.get("stop", 0) != 0
+            seg["stop"] = 0
+            continue
+        if "n" not in fields and "n" not in untaken and any(key in fields and fields[key] != seg.get(key) for key in ("start", "stop")):
+            seg.pop("n", None)
+        previous_bri = seg.get("bri", 255)
+        seg.update(copy.deepcopy(fields), id=sid)
+        if "bri" in fields:
+            seg["bri"] = fields["bri"] or previous_bri
+            seg["on"] = fields.get("on", fields["bri"] > 0)
+        if "c3" in fields:
+            seg["c3"] = max(0, min(31, fields["c3"]))
+    if size > 3 and deleted >= size // 2:
+        kept = [seg for sid, seg in sorted(slots.items()) if sid == 0 or seg.get("stop", 0) > 0]
+        slots = {sid: seg | {"id": sid} for sid, seg in enumerate(kept)}
+    state["seg"] = [seg for _, seg in sorted(slots.items()) if seg.get("stop", 0) > seg.get("start", 0)]
+    inactive.clear()
+    inactive.update({sid: seg for sid, seg in slots.items() if seg.get("stop", 0) <= seg.get("start", 0)})
+
+
+def recall_fields(state, preset, inactive=None, default_segment=segment, max_segments=32):
     """presets.cpp:196-201 calls json.cpp:378-383,462-489; named segments update, unmentioned ones remain."""
     if "bri" in preset:
         state["on"] = preset["bri"] > 0
@@ -70,27 +115,7 @@ def recall_fields(state, preset):
             state["bri"] = preset["bri"]
     if "on" in preset:
         state["on"] = preset["on"]
-    for index, fields in enumerate(preset.get("seg", [])):
-        sid = fields.get("id", index)
-        seg = next((seg for seg in state["seg"] if seg.get("id") == sid), None)
-        if fields.get("stop") == 0:
-            if seg is not None:
-                state["seg"].remove(seg)
-            continue
-        if seg is None:
-            if fields.get("stop", 0) <= 0 or sid >= 32:
-                continue
-            seg = {"id": sid}
-            state["seg"].append(seg)
-        if "n" not in fields and any(key in fields and fields[key] != seg.get(key) for key in ("start", "stop")):
-            seg.pop("n", None)
-        previous_bri = seg.get("bri", 255)
-        seg.update(copy.deepcopy(fields))
-        if "bri" in fields:
-            seg["bri"] = fields["bri"] or previous_bri
-            seg["on"] = fields.get("on", fields["bri"] > 0)
-        if "c3" in fields:
-            seg["c3"] = max(0, min(31, fields["c3"]))
+    segment_fields(state, preset.get("seg", []), inactive if inactive is not None else {}, default_segment, max_segments)
 
 
 class Wled16:
@@ -135,7 +160,7 @@ class Wled16:
         if path == "/json/info":
             return self.info()
         if path == "/json/cfg":
-            return copy.deepcopy(self.cfg)
+            return json.loads(json.dumps(self.cfg, ensure_ascii=False).encode("utf-8", "surrogateescape"))
         if path == "/json/eff":
             return list(self.eff)
         if path.startswith("/edit?"):  # wled_server.cpp createEditHandler, func=list: behind the PIN, wsec.json left out
@@ -316,8 +341,13 @@ class Wled16:
         if "transition" in body and (not preset_id or self.playlist < 0):
             self.transition = body["transition"]
         changed |= "nl" in body
+        deleted = 0
         for it, elem in enumerate(body.get("seg", [])):
-            changed |= self.deserialize_segment(elem, it, preset_id)
+            updated = self.deserialize_segment(elem, it, preset_id)
+            changed |= updated
+            deleted += updated and elem.get("stop") == 0
+        if len(self.segs) > 3 and deleted >= len(self.segs) // 2:
+            self.segs = self.segs[:1] + [seg for seg in self.segs[1:] if seg["stop"] > 0]
         if body.get("rb"):
             self.restart()
             return

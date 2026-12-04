@@ -92,6 +92,43 @@ class FakeConformance(unittest.TestCase):
         from wled16 import Wled16
         return (Lamp(), Wled16({}, pin="", ota_lock=False))
 
+    def test_identity_strings_use_the_firmware_byte_buffer(self):
+        # v16.0.1 cfg.cpp:43-44,55-58: strlcpy into 33 bytes, including the NUL terminator.
+        for lamp in self.lamps():
+            for key in ("mdns", "name", "inv"):
+                for requested, expected in (("T" * 33, "T" * 32), ("é" * 17, "é" * 16),
+                                            ("TycTest", "TycTest"), ("Tyc\0ignored", "Tyc")):
+                    with self.subTest(lamp=type(lamp).__name__, key=key, requested=requested):
+                        lamp.post("lamp.invalid", "/json/cfg", {"id": {key: requested}})
+                        actual = lamp.get("lamp.invalid", "/json/cfg")
+                        self.assertEqual(actual["id"][key], expected)
+                        self.assertEqual(bool(wledlab.cfg_unapplied({"id": {key: requested}}, actual)), requested != expected)
+
+    def test_segment_gaps_deletions_and_followup_allocations_use_internal_slots(self):
+        # v16.0.1 json.cpp:72-83 appends at the next internal index; :487 and FX_fcn.cpp:1884-1895 purge in batches.
+        from test_flash import BootingLamp, segment
+        from test_install import Lamp
+        from wled16 import Wled16
+        writes = ([{"id": 2, "start": 0, "stop": 8, "fx": 0}], [{"id": 1, "stop": 0}],
+                  [{"id": 4, "start": 0, "stop": 8, "fx": 2}], [{"id": 1, "start": 0, "stop": 8, "fx": 1}],
+                  [{"id": 6, "start": 0, "stop": 8, "fx": 3}], [{"id": 1, "stop": 0}, {"id": 2, "stop": 0}],
+                  [{"id": 9, "start": 0, "stop": 8, "fx": 4}])
+        expected = ([0, 1], [0], [0, 2], [0, 1, 2], [0, 1, 2, 3], [0, 1], [0, 1, 2])
+        presets = {str(n): {"seg": fields} for n, fields in enumerate(writes, 1)}
+        for recalled in (False, True):
+            install = Lamp()
+            install.files["/presets.json"] = json.dumps(presets).encode()
+            flash = BootingLamp({"on": True, "bri": 200, "ps": -1, "pl": -1, "seg": [segment(0)]}, presets)
+            current = Wled16(presets, pin="", ota_lock=False)
+            for lamp in (install, flash, current):
+                for number, (fields, ids) in enumerate(zip(writes, expected), 1):
+                    with self.subTest(lamp=type(lamp).__name__, recalled=recalled, step=number):
+                        lamp.post("lamp.invalid", "/json/state", {"ps": number} if recalled else {"seg": fields})
+                        state = lamp.get("lamp.invalid", "/json/state")
+                        self.assertEqual([seg["id"] for seg in state["seg"]], ids)
+                        if number >= 6:
+                            self.assertEqual(state["seg"][1]["fx"], 3)
+
     def test_gamma_switches_read_back_as_the_exponent(self):
         # v16.0.1 cfg.cpp:521-534 parses switches/exponent; :1073-1076 serializes 1 or val.
         cases = (({"col": 1.7, "bri": 2.4, "val": 2.8}, {"col": 2.8, "bri": 2.8, "val": 2.8}),
