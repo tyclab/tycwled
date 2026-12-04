@@ -297,7 +297,9 @@ class DeclaredUsermods(unittest.TestCase):
         # The look's write first reads what the lamp shows (the boot state, or another writer's; and it ends a segment
         # the look lacks), then reads the look back.
         shown = boot_reads[-1] | {"seg": [{"id": 0, "fx": 0}]} if boot_reads else state
-        answers = iter([info, cfg0, state, cfg1, *boot_reads, shown, state if state_after is None else state_after])
+        # The last read is the build the lamp reports once everything else is done (the flash's final comparison).
+        answers = iter([info, cfg0, state, cfg1, *boot_reads, shown, state if state_after is None else state_after,
+                        info | {"vid": 2611150, "uptime": 12, "release": release}])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -343,6 +345,7 @@ class DeclaredUsermods(unittest.TestCase):
             ("post", "lamp", "/json/state", {"on": False, "bri": 16, "tt": 0,
                                              "seg": [{"id": 0, "fx": 0, "n": ""}], "v": True}),
             ("get", "lamp", "/json/state"),
+            ("get", "lamp", "/json/info"),  # the build the lamp reports at the end, compared with --expected-vid
         ])
 
     def test_flash_fails_when_the_saved_state_does_not_come_back(self):
@@ -460,7 +463,7 @@ class BootingLamp:
         state["seg"] = [{k: v for k, v in seg.items() if k != "n" or v} for seg in state["seg"]]
         return state
 
-    def readback(self, host, name, timeout=10):
+    def readback(self, host, name, timeout=10, attempts=4):
         return json.dumps(self.presets).encode()
 
     def upload(self, cmd, **kw):

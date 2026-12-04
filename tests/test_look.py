@@ -427,7 +427,7 @@ class FileReplacement(LampCase):
         `count` times."""
         real, reads = lamp.readback, [0]
 
-        def readback(host, target, timeout=10):
+        def readback(host, target, timeout=10, attempts=4):
             raw = real(host, target, timeout)
             if target != name:
                 return raw
@@ -474,7 +474,7 @@ class FileReplacement(LampCase):
         lamp = self.moon()
         real, first = lamp.readback, [True]
 
-        def readback(host, name, timeout=10):
+        def readback(host, name, timeout=10, attempts=4):
             raw = real(host, name, timeout)
             if name == "/squid-eyes.gif" and first[0]:
                 first[0] = False

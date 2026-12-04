@@ -153,7 +153,7 @@ def put_file(host, name, data, attempts=3, timeout=120):
             except RuntimeError as error:
                 print(f"{name}: upload {attempt + 1} of {attempts} got no answer: {error}")
             try:
-                if readback(host, name, timeout=60) == data:
+                if readback(host, name, timeout=60, attempts=1) == data:
                     return True
             except (OSError, RuntimeError) as error:
                 print(f"{name}: readback {attempt + 1} of {attempts} failed: {error}")
@@ -168,17 +168,34 @@ def upload_presets(host, presets, attempts=3):
     return put_file(host, "/presets.json", compact_presets(presets), attempts, timeout=60)
 
 
-def readback(ip, name, timeout=10):
-    result = subprocess.run(["curl", "-s", "-m", str(timeout), "-w", "%{http_code}", f"http://{ip}{name}"],
-                            capture_output=True)
-    if result.returncode:
-        raise RuntimeError(f"read {name}: curl exit {result.returncode} {result.stderr.decode(errors='replace').strip()}")
-    status = result.stdout[-3:]
-    if status == b"404":
-        raise FileNotFoundError(name)
-    if len(status) != 3 or not status.isdigit() or not 200 <= int(status) < 300:
-        raise RuntimeError(f"read {name}: HTTP status {status!r}")
-    return result.stdout[:-3]
+def readback(ip, name, timeout=10, attempts=4):
+    """The file's bytes. A read that did not complete is read again as get() does (an ESP32 drops the odd request)
+    and raises RuntimeError when none completes; a file the lamp does not hold raises FileNotFoundError at once."""
+    for attempt in range(attempts):
+        result = subprocess.run(["curl", "-s", "-m", str(timeout), "-w", "%{http_code}", f"http://{ip}{name}"],
+                                capture_output=True)
+        status = result.stdout[-3:]
+        if result.returncode:
+            problem = f"curl exit {result.returncode} {result.stderr.decode(errors='replace').strip()}"
+        elif status == b"404":
+            raise FileNotFoundError(name)
+        elif len(status) != 3 or not status.isdigit() or not 200 <= int(status) < 300:
+            problem = f"HTTP status {status!r}"
+        else:
+            return result.stdout[:-3]
+        if attempt < attempts - 1:
+            time.sleep(2)
+    raise RuntimeError(f"read {name}: {problem}")
+
+
+def presets_now(host):
+    """The lamp's presets where they only inform how a look is put back: None when they cannot be read, so the look
+    goes back without them instead of not at all."""
+    try:
+        return presets_of(readback(host, "/presets.json"))
+    except (OSError, RuntimeError) as error:
+        print(f"presets.json could not be read ({type(error).__name__}: {error}); the look is put back without it")
+        return None
 
 
 def read_file(host, name, timeout=10):
@@ -1296,7 +1313,7 @@ def still_whole(host, name, previous, attempts=3):
         return False
     for attempt in range(attempts):
         try:
-            raw = readback(host, name, timeout=60)
+            raw = readback(host, name, timeout=60, attempts=1)
         except (OSError, RuntimeError):
             raw = None
         if raw == previous:
@@ -1708,14 +1725,9 @@ def _cmd_install(a, access=None):
         if access is not None:
             access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
-    if restart_look is not None and not recall:
-        try:
-            restart_presets = readback(a.host, "/presets.json")
-        except FileNotFoundError:
-            restart_presets = None
-        if not restore_look(a.host, restart_look,
-                            change=boot_change(restart_look, booted, presets_of(restart_presets)), looks=looks):
-            raise LookFailure("the look from before the restart did not come back")
+    if restart_look is not None and not recall and not restore_look(
+            a.host, restart_look, change=boot_change(restart_look, booted, presets_now(a.host)), looks=looks):
+        raise LookFailure("the look from before the restart did not come back")
     stop_point()
     info = get(a.host, "/json/info")
     print("rebooted:" if a.reboot else "live:", info["ver"], "matrix", info["leds"].get("matrix"),
@@ -2124,7 +2136,7 @@ def undo_failed_upload(a, info0, state0, answer):
                 return "The lamp did not come back from the restart that undoes the upload's segment reset: check it"
         time.sleep(5)
         outcome, _, _ = put_look_back(a.host, state0, change=boot_change(
-            state0, get(a.host, "/json/cfg").get("def", {}), presets_of(readback(a.host, "/presets.json"))))
+            state0, get(a.host, "/json/cfg").get("def", {}), presets_now(a.host)))
         if outcome and getattr(a, "looks", None) is not None:
             a.looks.append(outcome)
         return (f"The lamp {'restarted by itself' if alone else 'was restarted to undo the segment reset of the upload'}, "
@@ -2197,7 +2209,11 @@ def cmd_flash(a):
 def _cmd_flash(a, access):
     if not isinstance(getattr(a, "expected_vid", None), int) or a.expected_vid <= 0:
         sys.exit("REFUSED: --expected-vid must name the positive build number expected after the upload")
-    info0, cfg0, pre0 = get(a.host, "/json/info"), get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
+    info0, cfg0 = get(a.host, "/json/info"), get(a.host, "/json/cfg")
+    try:
+        pre0 = readback(a.host, "/presets.json")
+    except FileNotFoundError:
+        sys.exit("REFUSED: the lamp has no /presets.json (a booted WLED writes one); nothing uploaded")
     if presets_of(pre0) is None:
         raise ValueError("presets.json was not read as a complete preset object; nothing uploaded")
     if a.mac and info0.get("mac", "").lower() != a.mac.replace(":", "").lower():
@@ -2289,9 +2305,14 @@ def _cmd_flash(a, access):
         print(f"um.Exoy.orig_limit: back to true: the lamp still runs vid {info1.get('vid')}, not the image uploaded")
     if access:
         access.restore_ota()
-    cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
-    if presets_of(pre1) is None:
-        raise ValueError("presets.json after OTA was not read as a complete preset object")
+    cfg1 = get(a.host, "/json/cfg")
+    # The look goes back before a read that failed ends the run: pre1 is only compared, further down.
+    try:
+        pre1, unread = readback(a.host, "/presets.json"), None
+    except (OSError, RuntimeError) as error:
+        pre1, unread = None, f"{type(error).__name__}: {error}"
+    if unread is None and presets_of(pre1) is None:
+        unread = "it does not read as a complete preset object"
     # A dark controller can have its startup playlist loaded, waiting for power. In 16.0.1
     # deserializeState sets brightness before it waits for the strip and applies segments.
     # handlePlaylist can queue the first shuffled entry in between. Unloading the playlist
@@ -2327,16 +2348,22 @@ def _cmd_flash(a, access):
         "unchanged (vid / usermod blocks as the image declares / new usermod settings)" if usermods is not None else \
         "unchanged (vid / new usermod blocks and settings only)"
     print("  cfg:", clean if not drift else "CHANGED",
-          "| presets.json:", "byte-identical" if pre1 == pre0 else "CHANGED")
+          "| presets.json:", "NOT READ" if unread else "byte-identical" if pre1 == pre0 else "CHANGED")
     if a.release and info1.get("release") != a.release:
         sys.exit(f"release is {info1.get('release')!r}, expected {a.release!r}")
+    if unread:
+        sys.exit(f"presets.json could not be read after the flash ({unread}); compare it with the snapshot")
     if drift or pre1 != pre0:
         sys.exit("flash changed more than the firmware; restore from the snapshot")
     if not same:
         raise LookFailure("flash changed more than the firmware; restore from the snapshot")
-    if info1.get("vid") != a.expected_vid:
-        sys.exit(f"the lamp runs build {info1.get('vid')} after the flash; expected {a.expected_vid}")
-    print(f"  running build: {info1['vid']} matches requested vid {a.expected_vid}")
+    running = get(a.host, "/json/info").get("vid")  # read now: the image may have changed since the restart answered
+    if running != a.expected_vid:
+        sys.exit(f"the lamp runs build {running} after the flash; expected {a.expected_vid}")
+    if info0.get("vid") == a.expected_vid:
+        print(f"  running build: {running}, as before the upload: the number cannot show which image booted")
+    else:
+        print(f"  running build: {running} matches requested vid {a.expected_vid}")
 
 
 # ----------------------------------------------------------------------------- deploy
@@ -2403,6 +2430,9 @@ def read_bundle(directory, lamp):
                  "files": [(bundle_file(directory, item), item["name"]) for item in entry.get("files") or []]}
     except (KeyError, TypeError) as error:
         raise DeployEnd("failed", f"bundle.json names no {error} for lamp {lamp!r}", "refusal") from None
+    if type(part["vid"]) is not int or part["vid"] <= 0:
+        raise DeployEnd("failed", f"bundle.json names no positive build number for lamp {lamp!r}'s image "
+                                  f"({part['vid']!r})", "refusal")
     for _, name in part["files"]:
         refusal = lamp_file_refusal(name)
         if refusal:
@@ -2586,7 +2616,7 @@ def _deploy(a, workdir, report, stage, looks):
                         report["flashed"], stage[1] = image.restarted, image.uploaded
                     now = lamp_vid(a.host)
                     if now != lamp["vid"]:
-                        raise DeployEnd("failed", f"the lamp runs build {now} after the flash; the bundle's image is "
+                        raise DeployEnd("failed", f"the lamp runs build {now} after the flash; the bundle names "
                                                   f"{lamp['vid']}", "flash")
                 stop_point()
                 if lamp["effects"]:

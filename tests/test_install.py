@@ -77,7 +77,7 @@ class Lamp:
             raise RuntimeError(f"upload {path} -> lamp{name}: curl exit 52")
         return "ok"
 
-    def readback(self, host, name, timeout=10):
+    def readback(self, host, name, timeout=10, attempts=4):
         if name not in self.files:
             raise FileNotFoundError(name)
         return self.files[name]
@@ -214,7 +214,7 @@ class Install(unittest.TestCase):
         with open(path, "wb"):
             pass
         self.args.file, self.args.presets = [path], None
-        def readback(host, name, timeout=10):
+        def readback(host, name, timeout=10, attempts=4):
             if name not in self.lamp.files:
                 raise FileNotFoundError(name)
             return self.lamp.files[name]
@@ -515,7 +515,7 @@ class Install(unittest.TestCase):
         self.assertEqual((self.lamp.state["pl"], self.lamp.state["on"], self.lamp.state["bri"]), (20, True, 100))
 
     def test_a_file_that_reads_back_differently_stops_before_the_presets(self):
-        with patch.object(wledlab, "readback", lambda host, name, timeout=10: b"truncated"), self.assertRaises(SystemExit):
+        with patch.object(wledlab, "readback", lambda host, name, timeout=10, attempts=4: b"truncated"), self.assertRaises(SystemExit):
             wledlab._cmd_install(self.args)
         self.assertNotIn(("upload", "/presets.json"), self.lamp.calls)
 

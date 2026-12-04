@@ -121,7 +121,7 @@ jobs:
       - name: Build
         env:
           FLEET_ENV: ${{ matrix.env }}
-          # A release's images carry its stamp, which the lamps report as /json/info "vid"; other builds the day's.
+          # A release's images are built with its stamp as VERSION, which a lamp reports as /json/info "vid"; other builds with the day's.
           WLED_VID: ${{ needs.plan.outputs.vid }}
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt

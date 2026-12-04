@@ -198,7 +198,7 @@ class Wled16:
         self.files[name] = raw
         return "File Uploaded!"
 
-    def readback(self, host, name, timeout=10):
+    def readback(self, host, name, timeout=10, attempts=4):
         self.arrive("GET", name)
         if name not in self.files:
             raise FileNotFoundError(name)  # wled_server.cpp onNotFound: HTTP 404, rejected by readback

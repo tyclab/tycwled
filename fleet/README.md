@@ -304,7 +304,8 @@ never published and counts for nothing; a mistyped high stamp on main holds ever
 the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
 source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
 build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
-image carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
+image is built with the stamp as its `vid` (the manifest names the stamp; no tool reads it back from the image) and
+is a release asset with its `.elf`; the others keep their file, `vid` and
 `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
 the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
 file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
@@ -330,8 +331,8 @@ manifest's sha256 names the bytes that are flashed.
 tycstation/tyclamps checks the pinned release manifest and deploys the family bundle using
 the controller credentials supplied inside CI. For a manual recovery,
 set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory and `VID` to the build number the image was
-built with (`WLED_VID` of `fleet/build.sh`, or the image's `vid` in the release's `bundle.json`). Flash one lamp
-at a time and stop if it does not come back.
+built with (`WLED_VID` of `fleet/build.sh`, without it the build day as `YYMMDD0`, or the image's `vid` in the
+release's `bundle.json`). Flash one lamp at a time and stop if it does not come back.
 
 ```sh
 python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$VID" --release ESP32 --credentials-file /path/to/private-couch.json

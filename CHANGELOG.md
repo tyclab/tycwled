@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog]. Fleet bundle tags use `fleet-YYMMDDN-
 
 ## [Unreleased]
 
+- `wledlab.py` no longer reports results it did not check:
+  - `rescore` exits 1 on a missing pair, an unhealthy capture or a failed score, and a capture without a finite,
+    positive window is unhealthy; `verify` refuses the same controller as reference and target;
+    `calibrate-speed` needs a positive `--iterations`; `capture` exits 1 and records `capture.complete: false`
+    when HTTP requests failed.
+  - A file read that does not complete is read again and then an error, never an empty file; a file the lamp does
+    not hold is its own case. Uploads, the preset comparison of `flash` and the install checks no longer pass on
+    bytes that were not read; a look is put back before such an error ends the run.
+  - `flash` needs `--expected-vid` and fails when the lamp reports another build afterwards. When the lamp
+    already reported that number before the upload it says that the number cannot show which image booted.
+  - Install verification refuses an empty effect map and presets it cannot recall, and compares a recalled
+    preset's power, brightness and current-preset marker; a restored look is checked for every segment field
+    the restore writes.
+  - `deploy`'s `current` result gives its reason: the build number and the done marker match, installed files and
+    locks are not checked. A bundle whose image has no positive build number is refused before anything is written.
+- `fleet/bundle.py` refuses a bundle without images or lamps; `fleet/check_image_heap.py` needs every named phase
+  in all six cycles and a child that exited as expected, and names the Exoy fixture it runs at the curtain's heap
+  pressures; `fleet/check_glorb_engine.py` scans the included headers too; `curtain/squid/mkgifs.py` fails on an
+  empty rendering or a failed decoder; `tools/check_private_lamp_data.py` fails on a listed object it cannot read.
+
 - `fleet/colour-contract.json` (page: `fleet/colour-contract.md`) says what a written colour value means on each
   lamp family: the two kinds of value (written value, duty) and the curves between them as formulas, per family the
   `light.gc` and realtime settings, the `/json/info` markers and where the curve acts on each kind of content, nine
