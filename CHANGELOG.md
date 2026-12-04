@@ -279,8 +279,8 @@ bri: 150}`, consumed by the cube family bundle.
   current ratio) over a simultaneous 100 s window per preset; refuses
   unhealthy captures and re-measures them; `rescore` re-runs the same
   criteria offline over saved captures.
-- `glorb/experiments/2026-08-31-reversing/`: the disassembly notes, the
-  offline `blackhole_model.py`, and the [12/12 gate measurements](glorb/experiments/acceptance.md).
+- `glorb/experiments/2026-08-31-reversing/`: disassembly notes and the
+  [historical liveview and ABL results](glorb/experiments/acceptance.md).
 
 ### Fixed
 

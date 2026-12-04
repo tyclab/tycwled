@@ -140,8 +140,7 @@ static inline uint32_t glorb_nscale8(uint32_t c, uint8_t s) {
 
 // Fork ledmap holes drop writes and read black immediately. WLED 16 maps only
 // at show time, which leaves feedback reservoirs in those 40 cells unless gated.
-// Measured 20-30% extra dim lit cells on blurred effects (Black Hole lit_r 1.29/1.21,
-// Frizzles 1.11); blackhole_model.py reproduces it. This covers normal rendering;
+// This covers normal rendering;
 // realtime mode can bypass mapping when realtimeRespectLedMaps is off.
 static bool glorb_cellMapped(int x, int y) {
   const Segment &seg = SEGMENT;

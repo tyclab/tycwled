@@ -5,7 +5,7 @@ per-frame hue spread, hue census, breathing waveform. 100 s per preset, both lam
     PYTHONPATH=. python3 glorb/experiments/2026-08-27-structural/structural.py --offline [preset ...]
 
 --offline re-scores the saved captures/struct-pN.json without touching the lamps (no current reading).
-Importable without side effects (pat.py uses feats/pwr_both)."""
+Importing does not start the sweep."""
 import json, math, os, sys, time, wledlab
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hipsim import W, H, grids
