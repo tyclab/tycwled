@@ -31,13 +31,16 @@ def capture_both(seconds):
 def run(seg, seconds=40):
     for ip in (R,T): wledlab.post(ip,"/json/state",{"on":True,"bri":255,"ps":2})
     time.sleep(1); wledlab.post(T,"/json/state",{"seg":[dict(id=0,**seg)]}); time.sleep(1.5)
+    state=wledlab.get(T,"/json/state")
+    active=next(s for s in state["seg"] if s["id"]==0)
+    accepted={key:active[key] for key in seg}
     fr,ft=capture_both(seconds); time.sleep(3)
     a,b=feats(grids(fr)),feats(grids(ft))
     score=abs(a["fast"]-b["fast"])/10+abs(math.log(a["ratio"]/b["ratio"]))*2+abs(math.log(a["spat_act"]/b["spat_act"]))*2
-    print(f"{seg}: ref {a} | tgt {b} | score {score:.2f}",flush=True)
-    return score
+    print(f"requested {seg}; accepted {accepted}: ref {a} | tgt {b} | score {score:.2f}",flush=True)
+    return accepted,score
 cands=[dict(sx=112,ix=112,c3=54),dict(sx=64,ix=64,c3=54),dict(sx=80,ix=80,c3=54),dict(sx=48,ix=48,c3=54),dict(sx=64,ix=64,c3=40),dict(sx=64,ix=64,c3=70)]
 if len(sys.argv)>1: cands=[json.loads(a) for a in sys.argv[1:]]
-res={json.dumps(c):run(c) for c in cands}
-best=min(res,key=res.get); print("BEST",best,res[best],flush=True)
+res=[run(c) for c in cands]
+best,score=min(res,key=lambda result:result[1]); print("BEST",json.dumps(best),score,flush=True)
 for ip in (R,T): wledlab.post(ip,"/json/state",{"on":True,"bri":255,"ps":2})
