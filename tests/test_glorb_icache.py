@@ -8,6 +8,8 @@ the linker script, the heap reservation and the switch.
 import hashlib
 import importlib.util
 import struct
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -86,10 +88,10 @@ def built(table=OTHER_RECORD + RESERVED, elsewhere=b"UNIQUE-RODATA"):
     return elf(LAYOUT, {0x3C0F0100: table, 0x3C0F0200: elsewhere + bytes(8), 0x40378000: RAM})
 
 
-def packed(source, ram_code=0x40378000):
+def packed(source, ram_code=0x40378000, elsewhere=b"UNIQUE-RODATA"):
     """The image of a built() ELF: read-only data from 0x3c0f0020 on, flash code, RAM code."""
     rodata = bytearray(0x200 - 0x20 - 0xB0 + 64)
-    for address, data in ((0x3C0F0100, OTHER_RECORD + RESERVED), (0x3C0F0200, b"UNIQUE-RODATA" + bytes(8))):
+    for address, data in ((0x3C0F0100, OTHER_RECORD + RESERVED), (0x3C0F0200, elsewhere + bytes(8))):
         at = address - 0x3C0F0020 - 0xB0
         rodata[at:at + len(data)] = data
     return image([(0x3C0F0020, bytes(rodata)), (0x42000020, bytes(64)), (ram_code, RAM)], source)
@@ -163,9 +165,34 @@ class BuiltImage(unittest.TestCase):
         with patch(__name__ + ".load", return_value=script):
             self.assertIn(b"UNIQUE-RODATA", packed(self.elf))
 
+    def test_a_missing_rodata_section_fails_for_its_elf(self):
+        with self.assertRaisesRegex(ValueError, "image differs from its ELF"):
+            self.check(packed(self.elf, elsewhere=b""), self.elf)
+
     def test_ram_code_inside_the_second_bank_fails(self):
         with self.assertRaisesRegex(ValueError, "0x40374000"):
             self.check(packed(self.elf, ram_code=0x40374000), self.elf)
+
+
+class CarvedImage(unittest.TestCase):
+    def test_declared_segment_bytes_must_be_present(self):
+        script = ROOT / "glorb/experiments/2026-08-31-reversing/parse_image.py"
+        header = bytes([0xE9, 1]) + bytes(22)
+        for size in (0, 1, 1024):
+            with self.subTest(available=size), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "image.bin"
+                source.write_bytes(header + struct.pack("<II", 0x3C000000, 1024) + b"x" * size)
+                result = subprocess.run([sys.executable, script, source, root / "segments"],
+                                        capture_output=True, text=True)
+                carved = list((root / "segments").glob("*.bin"))
+                if size == 1024:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual([path.read_bytes() for path in carved], [b"x" * size])
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("segment 0 is truncated", result.stderr)
+                    self.assertFalse(carved)
 
 
 if __name__ == "__main__":
