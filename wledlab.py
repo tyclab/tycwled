@@ -968,6 +968,14 @@ def cmd_verify(a):
         sys.exit(f"REFUSED: {a.presets_file} has no testable preset -- a gate that checks nothing must not pass")
     if a.samples <= 0 or a.interval <= 0:
         sys.exit("REFUSED: --samples and --interval must be positive")
+    if a.ref.lower().rstrip(".") == a.target.lower().rstrip("."):
+        sys.exit("REFUSED: reference and target must be different controllers")
+    identities = [str(get(host, "/json/info").get("mac") or "").replace(":", "").lower()
+                  for host in (a.ref, a.target)]
+    if any(not re.fullmatch(r"[0-9a-f]{12}", mac) or mac == "0" * 12 for mac in identities):
+        sys.exit("REFUSED: controller identity unavailable; reference and target were not sampled")
+    if identities[0] == identities[1]:
+        sys.exit("REFUSED: reference and target must be different controllers")
     window = a.samples * a.interval
     print(f"verify: presets.json sha256 {hashlib.sha256(raw).hexdigest()}")
     print(f"verify: current tolerance {a.tolerance:g}, samples {a.samples}, interval {a.interval:g} s")
