@@ -32,14 +32,10 @@ GIFS = {
 # Column 0 faces the wall behind both GLORBs and column 10, opposite it, the room (operator, 2026-11-24 test:
 # "green atz wall directly behuind", "blue circles straight up front").
 ROOM_COLUMN = 10
-# A GLORB as it plays its arm waves (fleet_glorb, WLED 0.14.4's engine on 16.0.1): service() draws once more than
-# 1000 / fps ms have passed (glorb-frame-interval.patch); the Image effect (image_loader.cpp, Speed 128) shows the next GIF
-# frame on the first draw at least one GIF delay after the last; the bus scales each channel by the lamp's brightness as
-# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). An LED's light is proportional to its bus byte.
-# The waves were reviewed on WLED 16's video scaling, whose 23 levels at brightness 45 were 2 counts apart: one step
-# was 2/255 of a channel's full light. The factory scaling has 46 levels there, so 2 counts are one old step of light.
+# Modeled channel steps use (v * (bri + 1)) >> 8 at brightness 45 (glorb-output-stage.patch).
+# This arithmetic does not measure optical changes or frame presentation on a lamp.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
-GLORB_ARMS, MAX_LIGHT_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
+GLORB_ARMS, MAX_CHANNEL_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
 
 
 def glorb_fade(colour, bri):
@@ -96,7 +92,7 @@ class SquidGifs(unittest.TestCase):
                 ratio = min(c[0] / c[2] for c in blues)
                 self.assertTrue(ratio < 0.12 if gamma == 1 else ratio > 0.25, ratio)
 
-    def test_no_pixel_is_pale_on_its_lamp(self):
+    def test_no_committed_gif_pixel_violates_the_drawn_value_pale_rule(self):
         # Operator, 2026-11-18: "no white except it is white really selected"; none of these looks selects white. Every
         # GIF committed in the record's folders: one the record lacks fails here.
         found = sorted({os.path.relpath(gif, ROOT) for path in GIFS
@@ -137,17 +133,16 @@ class SquidGifs(unittest.TestCase):
                 with self.subTest(path=path, frame=frame):
                     self.assertLessEqual(delay, 1000 // fps)
 
-    def test_no_glorb_led_moves_by_more_light_than_one_reviewed_step(self):
-        # The two waves were reviewed at 45/255. A later choice on the dimmer changes the scale,
-        # while the same GIF at that reference brightness must still meet the original bound in light.
+    def test_modeled_channel_steps_at_brightness_45_stay_within_two_counts(self):
+        # Apply the modeled brightness scaling to the decoded file pixels.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "ledmap.json")) as f:
             leds = [i for i, v in enumerate(json.load(f)["map"]) if v >= 0]
         for path in GLORB_ARMS.values():
             frames = gif_decode(read(path))
             shown = [[glorb_fade(frame[3 * i:3 * i + 3], 45) for i in leds] for frame in frames]
             step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
-                       for a, b in zip(p, q)) / 255  # share of the channel's full light
-            self.assertLessEqual(step, MAX_LIGHT_STEP, path)
+                       for a, b in zip(p, q)) / 255  # normalized channel-byte difference
+            self.assertLessEqual(step, MAX_CHANNEL_STEP, path)
 
     def test_the_colour_turns_opposite_ways_round_the_two_glorbs(self):
         # Operator, 2026-11-25: "clour should rotate in the other direction on left one". The left ball's file is the

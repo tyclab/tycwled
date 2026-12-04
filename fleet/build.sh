@@ -40,7 +40,7 @@ ln -sfn "$repo/usermods/tycstation_fx" "$wled/usermods/tycstation_fx"
 cat "$repo/glorb/usermod/glorb_fx/platformio_override.ini" "$repo/fleet/platformio_override.ini" \
   > "$wled/platformio_override.ini"
 # Upstream CI stamps the build day the same way, so /json/info "vid" tells builds apart.
-# Rebuilding at the same commit with WLED_VID=<vid from a crash line> regains the ELF for its backtrace.
+# Decode crashes with the release ELF; rebuilding the same commit and vid does not recover its exact bytes.
 sed -i -r -e "s/define VERSION .+/define VERSION ${WLED_VID:-$(date +%y%m%d0)}/" "$wled/wled00/wled.h"
 
 args=()

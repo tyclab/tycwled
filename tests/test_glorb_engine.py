@@ -1,4 +1,4 @@
-"""The GLORB build runs WLED 0.14.4's engine around the effects, as the factory firmware does.
+"""Host checks for selected WLED 0.14.4 dimming, limiter, timing and gamma paths.
 
 The patches' own code is compiled on the host against 0.14.4's arithmetic: NeoPixelBusLg 2.7.5's dimming and
 0.14.4's current limit, and beat88 on strip.now. fleet/check_glorb_engine.py runs these and the rest on the configured
@@ -54,7 +54,7 @@ class Helpers(unittest.TestCase):
 
 
 class Configuration(unittest.TestCase):
-    def test_only_the_glorb_build_runs_the_0_14_4_engine(self):
+    def test_only_the_glorb_build_enables_the_three_port_defines(self):
         flags = glorb_flags()
         for define in GLORB_DEFINES:
             self.assertIn(define, flags)

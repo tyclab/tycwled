@@ -27,10 +27,6 @@ NAMES = {"a": "squid-breathing", "b": "squid-ink", "c": "squid-deepsea", "e": "s
 # The looks are drawn values (fleet/colour-contract.md): every lamp gives them the duty that table 2.8 makes of them.
 # A drawn pixel whose channels all stay below this is stored as black: table 2.8 is 0 up to 27.
 BLACK_BELOW = 24
-# From this drawn value on the printed "LEDs on" share counts an LED as lit, in every file: the lowest that table 2.8
-# and then the GLORB build's dimming, (v * (bri + 1)) >> 8, leave above 0 at brightness 160. WLED 16's own fade
-# rounds and lights from 28 there, so the share is low for the other lamps. No preset sets 160 any more.
-ON_LEVEL = 41
 # WLED's table 2.8.
 GAMMA_28 = [int((i / 255) ** 2.8 * 255 + 0.5) for i in range(256)]
 # Pale: the lowest channel is half the highest or more, tested here on drawn values. The lightshow's isPale
@@ -226,13 +222,10 @@ def main():
     ap.add_argument("--rows-out", default=ROWS, help="where the other lamps' GIFs are written (default: fleet/squid/)")
     a = ap.parse_args()
 
-    with open(os.path.join(CURTAIN, "ledmap.json")) as f:
-        ledmap = json.load(f)["map"]
-    leds = [i for i, v in enumerate(ledmap) if v >= 0]
     rendered, bad = render(a.chrome, a.out), 0
     os.makedirs(a.rows_out, exist_ok=True)
     for key, r in rendered.items():
-        name, out, cells = (NAMES[key], a.out, leds) if key in NAMES else (key, a.rows_out, range(r["w"] * r["h"]))
+        name, out = (NAMES[key], a.out) if key in NAMES else (key, a.rows_out)
         raw, n, px = base64.b64decode(r["rgb"]), r["n"], r["w"] * r["h"]
         pixels = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
         pixels = [vivid(c) if max(c) >= BLACK_BELOW else (0, 0, 0) for c in pixels]
@@ -263,16 +256,13 @@ def main():
         path = os.path.join(out, name + ".gif")
         with open(path, "wb") as f:
             f.write(gif(tables, frames, round(r["delay"] * 100), r["w"], r["h"]))
-        on_level = GAMMA_28[ON_LEVEL] if r["lampGamma"] == 1 else ON_LEVEL
-        on = [sum(max(pal[f[p]]) >= on_level for p in cells) / len(cells) for f, pal in zip(frames, shown)]
         check = "not decoded"
         if a.magick:
             got = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120).stdout
             want = b"".join(bytes(pal[i]) for f, pal in zip(frames, shown) for i in f)
             check = "decodes to the rendered frames" if got == want else "DECODE MISMATCH"
             bad += got != want
-        print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, "
-              f"LEDs on {100 * sum(on) / n:.0f} % (min {100 * min(on):.0f}, max {100 * max(on):.0f}), {check}")
+        print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, {check}")
     sys.exit(1 if bad else 0)
 
 

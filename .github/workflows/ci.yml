@@ -48,8 +48,7 @@ jobs:
           python-version: "3.15"
       - name: Require the native test compiler
         run: c++ --version
-      # Offline: the palette emulation against known firmware values and the
-      # fit's residual bounds. Lamp-side checks (make verify) need hardware.
+      # Offline Python and native-host suite. Hardware verification is a separate command.
       - run: make test
 
   renovate-config:

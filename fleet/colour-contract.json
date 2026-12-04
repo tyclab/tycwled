@@ -3,7 +3,7 @@
   "about": "What a written colour value means on each lamp family, and where the family's curve acts. colour-contract.md beside this file explains it. A lamp's curve belongs here: other files link to this one. A row's duty for the written values is the vectors row of its curve. This file records what the lamps run; it chooses no curve (see where_2.8_comes_from).",
   "values": {
     "written value": "the 0 to 255 number of one colour channel in a file, a preset, a palette, a cfg or an API call",
-    "duty": "the 0 to 255 number of one channel that a lamp hands to its LED bus, before the master brightness and the current limiter; an LED's light is proportional to it"
+    "duty": "a computed 8-bit channel value before master brightness and current limiting; this contract does not measure optical output"
   },
   "curves": {
     "none": {
@@ -44,7 +44,7 @@
     "source": "on the value when it enters the frame: a segment colour at each draw, a per-LED colour when it is written, a palette file at load, the usermod at each pixel it writes. Effects then blend values that already carry the curve",
     "nowhere": "no curve: the duty is the written value"
   },
-  "after_the_duty": "Every lamp then applies its master brightness and its current limiter (WLED v16.0.1 wled00/bus_manager.cpp:276; the GLORB build `(v * (bri + 1)) >> 8`, glorb/patches/glorb-output-stage.patch). The rows hold at segment opacity 255: below it WLED 16.0.1 puts the inverse table on the opacity where light.gc.col is not 1 (wled00/FX_fcn.cpp:1456; not in the GLORB build).",
+  "after_the_duty": "Ordinary WLED output applies master brightness and current limiting; vendor-direct paths use the family notes (WLED v16.0.1 wled00/bus_manager.cpp:276; the GLORB build `(v * (bri + 1)) >> 8`, glorb/patches/glorb-output-stage.patch). The rows hold at segment opacity 255: below it WLED 16.0.1 puts the inverse table on the opacity where light.gc.col is not 1 (wled00/FX_fcn.cpp:1456; not in the GLORB build).",
   "drawn": {
     "what": "what curtain/squid/draw.js or usermods/tycstation_fx/tycstation_core.h computes for a look, before any table. As the code stands, every family gives a drawn value the duty that table 2.8 makes of it",
     "curve": "table-2.8",
@@ -136,11 +136,11 @@
         }
       ],
       "observed": {
-        "date": "2026-12-02",
-        "how": "GET /json/cfg and /json/info of both lamps",
-        "info": { "exoy_output": null },
-        "cfg": { "um.Exoy.orig_limit": false },
-        "note": "both lamps run an image without the value (vid 2611290). The cfg files here ask for the image with it and set orig_limit true: install --cfg refuses them on these lamps until that image is on them"
+        "date": "2026-12-03",
+        "how": "GET /json/cfg and /json/info of both lamps at 22:59 UTC",
+        "info": { "exoy_output": "original-direct" },
+        "cfg": { "um.Exoy.orig_limit": true },
+        "note": "both lamps report vid 2612020; their /tyclamps.json markers name exoy-2612020-64756bc"
       },
       "classes": {
         "effect-pixel": {
@@ -332,7 +332,7 @@
     "exoy": "The overlays write 2.8 since 2026-11-18 (commit 893bc4e: \"as TycDodeca ran them\"). The two controllers that drove the lamps from 2026-11-18 to 2026-11-20 read 2.2 as they came, on factory WLED 16.0.1, on 2026-11-17. The factory value of the controllers in service since 2026-11-20 is not recorded.",
     "glorb": "2.8 is the factory firmware's setting (WLED 0.14.4; glorb/factory-0.14.4-GLORB.1.3/cfg.json).",
     "cube": "No file of this repository sets light.gc.val 2.8 on the cube; where it comes from is not recorded here.",
-    "decision": "None is recorded: no commit or file of this repository holds a decision for 2.8 or for 2.2. Which curve the lamps run is the owner's open decision.",
+    "decision": "This repository records no rationale choosing 2.8 over 2.2. The contract records observed settings and makes no decision about changing them.",
     "sources": [
       "WLED v0.14.4 wled00/wled.h:345 and v0.15.4 wled00/wled.h:399: `gammaCorrectVal _INIT(2.8f)`",
       "WLED v16.0.1 wled00/wled.h:414: `gammaCorrectVal _INIT(2.2f)`",

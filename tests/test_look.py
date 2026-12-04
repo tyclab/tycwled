@@ -1,6 +1,7 @@
-"""The look a rollout puts back, against a WLED 16.0.1 controller built from its source (tests/wled16.py): the three red
-runs of 2026-11-30 and the rule the check follows since, red when the rollout left the lamp wrong, green when another
-writer changed the look after the lamp took it back; and the file the lamp has no room for twice."""
+"""Rollout restoration and file-space checks against the handwritten Wled16 Python fake.
+
+The fake in tests/wled16.py is informed by WLED source; it does not compile or boot firmware.
+"""
 import contextlib
 import io
 import json

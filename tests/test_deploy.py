@@ -1,5 +1,4 @@
-"""deploy (contract C3): one lamp onto its part of a release bundle, against a WLED 16.0.1 controller built from its
-source (tests/wled16.py)."""
+"""The real Python deploy command against the handwritten Wled16 fake in tests/wled16.py."""
 import contextlib
 import hashlib
 import io
@@ -557,7 +556,7 @@ class Deploy(Rollout):
                 setattr(lamp, fault, False)
                 self.assertEqual(self.deploy(lamp, self.b)["result"], "latched")
 
-    def test_flashed_means_the_image_went_up_and_the_lamp_restarted_on_it(self):
+    def test_flashed_records_an_accepted_upload_and_restart_even_when_the_old_partition_boots(self):
         lamp = self.moon()
         lamp.boots_old = True  # same build as before, so the build check fails, but the lamp was flashed
         line = self.deploy(lamp, self.b)

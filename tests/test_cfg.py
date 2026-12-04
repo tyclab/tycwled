@@ -1,8 +1,9 @@
 """install --cfg: the /json/cfg body and its read-back check.
 
-WLED 16 clears every paired ESP-NOW remote on a /json/cfg write without an "nw" block
+Unpatched WLED 16.0.1 clears paired ESP-NOW remotes on a /json/cfg write without an "nw" block
 (cfg.cpp runs linked_remotes.clear() before the null check, since PR 4654). The payload
-builder carries the lamp's own espnow flag and remote list; the read-back check reports
+builder carries the lamp's own espnow flag and remote list; fleet images also carry the partial-config fix.
+The read-back check reports
 every override the lamp did not take.
 """
 import glob
@@ -130,7 +131,7 @@ class Overlays(unittest.TestCase):
                 self.assertEqual(cfg["um"]["Syslog"]["hostname"], cfg["id"]["mdns"], path)
             self.assertIs(cfg.get("ota", {}).get("same-subnet"), False, path)
 
-    def test_every_dodeca_output_is_limited_to_at_most_6_a(self):
+    def test_exoy_overlays_configure_a_6000_ma_or_lower_estimator_limit(self):
         # 6000 mA per lamp at 55 mA per LED is the limit of 2026-11-18 (480 LEDs on one supply, fleet/README.md). WLED
         # 16.0.1 scales its estimate by the LED current (255: its 12 mA WS2815 model), and a global limit above 0 takes
         # the place of the per-output ones. Bounds: a lower limit or a higher LED current passes; none (0), a higher
@@ -161,9 +162,9 @@ class Overlays(unittest.TestCase):
             for output in led.get("ins", []):
                 self.assertTrue(output["ledma"] > 0 and max(led["maxpwr"], output["maxpwr"]) > 0, (path, output))
 
-    def test_no_lamp_switches_itself_on_when_power_comes_back(self):
+    def test_examined_overlays_and_boot_presets_do_not_request_power_on(self):
         # Operator, 2026-11-19, on a lamp lit after a power cut: "if we have power outage this happens and this an
-        # antipatern". Every controller boots off, and a boot preset carries no power of its own: the couch's 250 says
+        # antipatern". These overlays request boot-off and no boot preset requests on: the couch's 250 says
         # off, the Exoys' 250 is their calm cycle without "on", which stays dark until someone switches the lamp on
         # (playlist.cpp handlePlaylist returns while bri is 0) and then shows its first look, not one plain colour.
         boot_presets = {"fleet/overlays/couch-domraem.json": "fleet/overlays/couch-presets.json",

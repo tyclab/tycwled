@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""wledlab — measure WLED lamps instead of eyeballing them.
+"""wledlab — capture WLED liveview, compare software estimates and manage lamp content.
 
 Stdlib only. Captures the binary liveview over /ws on both WLED 0.14 and 16
 (HTTP /json/live is the fallback for builds without it). All metrics operate on the *logical* frame
-(raster cells as the effect engine sees them); physical mapping is checked
-separately with `check-ledmap`, because liveview cannot see it.
+(raster cells as the effect engine sees them). `check-ledmap` compares ABL estimates
+and checks a file byte marker; it does not observe the physical mapping.
 
 Subcommands
   capture          record liveview frames from one lamp to a JSON file
@@ -13,9 +13,8 @@ Subcommands
   compare          capture two lamps simultaneously and print metrics side by side
   calibrate-speed  iteratively set the target's `sx` until its stripe drift
                    matches the reference (rate ∝ 10+sx on frame-bound effects)
-  check-ledmap     prove the ledmap is applied: white fill current estimate of
-                   target vs reference (1.0 = same physical LED count, 1.5 =
-                   identity mapping on a 120-cell / 80-LED GLORB)
+  check-ledmap     compare target/reference white-fill ABL estimates and check
+                   that the target file contains the byte marker `"map":[`
   push-frame       push one identical frame to both lamps (per-LED JSON API,
                    inverse gamma for a lamp that gamma-corrects that input:
                    0.14, or fleet_glorb while its gc.col is not 1)
@@ -664,9 +663,8 @@ def structural_stats(frames, step=3):
     Lit = cells that ever exceed 0.05 (excludes ledmap holes without needing the map).
 
     sat and rgbsum are the axes V alone cannot see: two colours with equal V can differ wildly in
-    saturation and in channel sum (white 255,255,255 vs blue 0,0,255 both have V=1). rgbsum is what
-    the LEDs actually draw, measured from the frames -- unlike the lamp's own mA estimate it is
-    computed the same way for both firmwares."""
+    saturation and in channel sum (white 255,255,255 vs blue 0,0,255 both have V=1). rgbsum is the
+    mean normalized RGB-channel sum over the selected liveview samples, not current or emitted light."""
     sub = frames[::step]
     hsvs = [[hsv(c) for c in f[1]] for f in sub]
     n = len(hsvs[0]); lit = [i for i in range(n) if max(fr[i][2] for fr in hsvs) > 0.05]
@@ -931,8 +929,8 @@ def cmd_check_ledmap(a):
         ratio = pt / pr if pr else float("inf")
         count_ok = 0.9 < ratio < 1.1
         print(f"white@{a.bri}: ref {pr} mA, target {pt} mA, ratio {ratio:.2f}")
-        print("OK: same physical LED count written" if count_ok else
-              "SUSPECT: target writes a different number of physical LEDs (identity mapping? wrong ledmap?)")
+        print("OK: ABL estimate ratio is between 0.9 and 1.1" if count_ok else
+              "SUSPECT: ABL estimate ratio is outside the open interval (0.9, 1.1)")
         map_ok = b'"map":[' in readback(a.target, "/ledmap.json")
         print("ledmap.json on target contains exact `\"map\":[`:", map_ok)
         if not (count_ok and map_ok):
@@ -947,9 +945,9 @@ def cmd_check_ledmap(a):
 def cmd_verify(a):
     """Acceptance gate. Per preset: one shared window in which both lamps are captured over
     liveview (structural criteria) while their ABL current estimates are sampled alternately
-    (the output-stage criterion liveview cannot see). Current is measured UNDER liveview load
-    (both lamps stream), and is a first moment -- never the only criterion (--current-only =
-    legacy). A crash on one preset records a FAIL and continues; lamps are always restored."""
+    while both lamps stream. These are software current estimates, not electrical measurements.
+    --current-only omits the structural criteria. A per-preset exception records FAIL and continues;
+    the finalizer attempts to restore both lamps."""
     import hashlib
     with open(a.presets_file, "rb") as f:
         raw = f.read()
@@ -2262,9 +2260,8 @@ def terminate(signum, frame):
     """Notes the signal and nothing else; stop_point() between steps ends the rollout. A step with no child in flight
     (a restart wait, a look, the OTA relock) goes on to its end. A curl child the stopper signals too ends at once: a
     cut image upload fails the flash with the signal named; a cut file upload is one failed try, and put_file tries on.
-    GitLab Runner's Docker executor sends SIGTERM to every process of the job and SIGKILL about 10 to 20 s later, which
-    can cut a longer step such as a restart wait: the look is then not put back, and the OTA lock stays open until the
-    next run's latched call locks it."""
+    A hard kill before cleanup can leave the look unrestored or OTA unlocked. The next run's latched path
+    attempts to restore the locks."""
     STOP.append(signal.Signals(signum).name)
 
 
@@ -2604,7 +2601,7 @@ def main():
     s.add_argument("--start", type=int, default=4, help="first sx to try on the target"); s.add_argument("--iterations", type=int, default=3)
     s.add_argument("--seg", type=int, default=0, help="segment carrying the effect"); s.add_argument("--row", type=int, default=2, help="raster row to track")
     s.add_argument("--presets-file", help="write the final sx into this presets.json"); s.set_defaults(fn=cmd_calibrate_speed)
-    s = sub.add_parser("check-ledmap", help="white fill on both lamps, compare ABL current estimates (1.0 = same LED count)")
+    s = sub.add_parser("check-ledmap", help="compare white-fill ABL estimates and check the target ledmap byte marker")
     s.add_argument("--ref", required=True); s.add_argument("--target", required=True); s.add_argument("--bri", type=int, default=64, help="fill brightness (default 64)")
     s.add_argument("--restore-preset", type=int, default=1, help="preset both lamps end on"); s.set_defaults(fn=cmd_check_ledmap)
     s = sub.add_parser("push-frame", help="push one identical frame to both lamps via the per-LED JSON API")

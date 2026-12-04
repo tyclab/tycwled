@@ -1,13 +1,8 @@
-"""The Image effect gives its GIF decoder back below WLED's heap floor (fleet/patches/image-heap-floor.patch).
+"""Heap verdict checks and host execution of extracted configured firmware source.
 
-fleet/check_image_heap.py runs the configured firmware source with every planted fault after the release build
-(fleet-release.yml). Here: the faults it plants stay live against the patches as committed, its verdicts read a heap
-guard purge, a lost effect and an abort as failures, and the release runs it. Given a built fleet_esp32 compile
-database (IMAGE_HEAP_COMPILE_DB, default ../WLED-v16.0.1/compile_commands.json, as fleet/README.md's Build leaves it
-after `pio run -e fleet_esp32 -t compiledb`) it also runs the 45,580-byte squeeze, the lamp switched off (squeezed, and
-with room in both heap models), the curtain at its heap low, one free block too small for the file beside the decoder
-and the floor (both heap models), a squeeze ending while WLED::loop() passes several times per frame and a PSRAM
-board's GIF on that source and on planted faults.
+ConfiguredSource requires a built fleet_esp32 compile database (IMAGE_HEAP_COMPILE_DB,
+default ../WLED-v16.0.1/compile_commands.json) and c++. It exercises allocation pressure,
+idle release and recovery in host heap models, not on a lamp.
 """
 import os
 import shutil

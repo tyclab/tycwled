@@ -17,10 +17,8 @@ Read for this topic; paths below are relative to the repository root unless stat
 - The six fork effects live at fx 189–193 and 195 (194 is stock Swirl). On the port they are
   auto-assigned 142/169/170/171/220/221 — `glorb/wled16-port/effects.json` pins the mapping and
   `install --effects` asserts it against the lamp; a WLED version bump can renumber them.
-- The GLORB's PDM mic (ESP32-S3) is silent unless `glorb/usermod/glorb_fx/platformio_override.ini`
-  sets `-D I2S_USE_16BIT_SAMPLES`: with 32-bit samples it reads `PDM digital - quiet`, AGC pinned
-  at exactly `1.00 x`, GEQ black. Measured, mechanism unproven — the `/ 65536.0f` downscale is a
-  float divide, not a truncation, so it is not the explanation. Keep the flag across WLED bumps.
+- The recorded GLORB/S3 setup required `I2S_USE_16BIT_SAMPLES` for a usable PDM response.
+  Preserve the flag for that build; the hardware-wide mechanism was not established.
 - Prove a mic with AGC gain correlated against an independent sound meter, with a known-good mic
   as positive control. `peak %` is post-AGC and frame-change is gated on `sampleAvg > 0.25` — both
   produced false positives, and a working mic scores near zero on `peak %`.
@@ -28,7 +26,8 @@ Read for this topic; paths below are relative to the repository root unless stat
 - Liveview shows the frame, the value before `show()`'s output table (WLED 16.0.1 `ws.cpp:231` reads
   `strip.getPixelColor()`). On `fleet_glorb`, whose output has no table, that value is the duty; on a lamp with
   an output table it is what the table then takes. On no lamp does it show the bus bytes that the master
-  brightness and the current limiter make of the duty: only the lamp's current estimate sees those.
+  brightness and the current limiter make of the duty. `leds.pwr` is a firmware current estimate;
+  neither endpoint measures the data line or LED light.
 - Set a preset with `POST /json/state {"ps":N}`; a Home Assistant `light.turn_on` overrides it.
   One measurement job per lamp at a time. WLED silently ignores a JSON POST without
   `Content-Type: application/json` (a bare `curl -d`).
