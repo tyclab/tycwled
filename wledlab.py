@@ -2187,12 +2187,16 @@ def gamma_restore(a, info0, gamma_before):
 def cmd_flash(a):
     if not os.path.isfile(a.firmware):
         sys.exit(f"REFUSED: no firmware file at {a.firmware}; the lamp was not asked anything")
+    if not isinstance(getattr(a, "expected_vid", None), int) or a.expected_vid <= 0:
+        sys.exit("REFUSED: --expected-vid must name the positive build number expected after the upload")
     session = settings_access(a.host, a.credentials_file) if getattr(a, "credentials_file", None) else contextlib.nullcontext()
     with session as access:
         _cmd_flash(a, access)
 
 
 def _cmd_flash(a, access):
+    if not isinstance(getattr(a, "expected_vid", None), int) or a.expected_vid <= 0:
+        sys.exit("REFUSED: --expected-vid must name the positive build number expected after the upload")
     info0, cfg0, pre0 = get(a.host, "/json/info"), get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
     if presets_of(pre0) is None:
         raise ValueError("presets.json was not read as a complete preset object; nothing uploaded")
@@ -2330,6 +2334,9 @@ def _cmd_flash(a, access):
         sys.exit("flash changed more than the firmware; restore from the snapshot")
     if not same:
         raise LookFailure("flash changed more than the firmware; restore from the snapshot")
+    if info1.get("vid") != a.expected_vid:
+        sys.exit(f"the lamp runs build {info1.get('vid')} after the flash; expected {a.expected_vid}")
+    print(f"  running build: {info1['vid']} matches requested vid {a.expected_vid}")
 
 
 # ----------------------------------------------------------------------------- deploy
@@ -2570,7 +2577,7 @@ def _deploy(a, workdir, report, stage, looks):
                     stage[0] = "flash"
                     image = argparse.Namespace(
                         host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
-                        skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks,
+                        skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks, expected_vid=lamp["vid"],
                         snapshot=os.path.join(workdir, "snapshot"), uploaded=False, restarted=False)
                     try:
                         _cmd_flash(image, access)
@@ -2714,6 +2721,7 @@ def main():
     s.add_argument("--restore", action="store_true", help="after the presets are verified, put back the power, brightness and segments the lamp had before")
     s = sub.add_parser("flash", help="OTA a firmware image, prove cfg/presets unchanged and saved state restored")
     s.add_argument("--host", required=True); s.add_argument("--firmware", required=True, help="firmware.bin")
+    s.add_argument("--expected-vid", type=int, required=True, help="build number the lamp must report after the upload")
     s.add_argument("--release", help="release name the lamp must report afterwards")
     s.add_argument("--mac", help="refuse upload unless the controller has this Wi-Fi MAC")
     s.add_argument("--cfg-migration", choices=["0.15-to-16.0.1"], help="verify the source-reviewed migration of a 0.15.1/0.15.3/0.15.4 classic ESP32; all other cfg fields stay strict")

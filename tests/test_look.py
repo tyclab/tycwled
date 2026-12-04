@@ -146,6 +146,7 @@ class LookAfterRollout(LampCase):
         with open(firmware, "wb") as f:
             f.write(image("ESP32-S3_8MB_qspi") + b"vid=2611301")
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               expected_vid=2611301,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None,
                                looks=[])
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()) as printed:
@@ -189,6 +190,7 @@ class LookAfterRollout(LampCase):
         with open(firmware, "wb") as f:
             f.write(image("ESP32") + b"vid=2612010")
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                               expected_vid=2612010,
                                skip_validation=False, snapshot=self.dir, timeout=1, credentials_file=None, usermods=None)
         real_info = lamp.info
 

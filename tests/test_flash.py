@@ -26,7 +26,7 @@ class FileReadback(unittest.TestCase):
             firmware = os.path.join(directory, "firmware.bin")
             with open(firmware, "wb") as stream:
                 stream.write(image() + b"vid=2612041")
-            args = SimpleNamespace(host="lamp", firmware=firmware, mac=None, release=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2612041, host="lamp", firmware=firmware, mac=None, release=None, cfg_migration=None,
                                    skip_validation=False, snapshot=directory, timeout=1)
             with contextlib.ExitStack() as stack:
                 for name in ("get", "post", "readback", "wait_for_restart"):
@@ -267,7 +267,7 @@ class DeclaredUsermods(unittest.TestCase):
                          ["um.Syslog.port: 1515 -> <absent>"])
 
     def parse(self, *options):
-        with patch.object(sys, "argv", ["wledlab.py", "flash", "--host", "lamp", "--firmware", "f.bin", *options]), \
+        with patch.object(sys, "argv", ["wledlab.py", "flash", "--host", "lamp", "--firmware", "f.bin", "--expected-vid", "2611150", *options]), \
                 patch.object(wledlab, "cmd_flash") as flash:
             wledlab.main()
         return flash.call_args.args[0].usermods
@@ -310,7 +310,7 @@ class DeclaredUsermods(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32_Ethernet"))
-            argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--release", "ESP32_Ethernet",
+            argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--expected-vid", "2611150", "--release", "ESP32_Ethernet",
                     "--snapshot", snap, "--timeout", "1"]
             if usermods is not None:
                 argv += ["--usermods", ",".join(usermods)]
@@ -522,7 +522,7 @@ class LookAfterFlash(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2611150, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=lamp.get), \
                     patch.object(wledlab, "post", side_effect=lamp.post), \
@@ -743,7 +743,7 @@ class SpareMigration(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(changed.pop("image", image(info["release"])))
-            args = SimpleNamespace(**{"host": "lamp", "firmware": firmware, "release": None, "mac": None,
+            args = SimpleNamespace(**{"expected_vid": 2611150, "host": "lamp", "firmware": firmware, "release": None, "mac": None,
                                       "cfg_migration": None, "skip_validation": False, "snapshot": snap, "timeout": 1,
                                       "credentials_file": None} | changed)
             with patch.object(wledlab, "get", side_effect=[info | {"vid": 2508020, "uptime": 60}, cfg, {"seg": []}]), \
@@ -806,7 +806,7 @@ class SpareMigration(unittest.TestCase):
     def test_a_missing_firmware_file_is_refused_before_the_lamp_is_asked(self):
         """Also with --skip-validation, where no check opens the file: curl would fail and the tool restart the lamp."""
         with tempfile.TemporaryDirectory() as folder:
-            args = SimpleNamespace(host="lamp", firmware=os.path.join(folder, "firmware.bin"), skip_validation=True,
+            args = SimpleNamespace(expected_vid=2611150, host="lamp", firmware=os.path.join(folder, "firmware.bin"), skip_validation=True,
                                    credentials_file="credentials.json")
             with patch.object(wledlab, "get") as get, patch.object(wledlab, "settings_access") as access, \
                     patch.object(wledlab.subprocess, "run") as upload, self.assertRaises(SystemExit) as stop:
@@ -859,7 +859,7 @@ class GammaPlacement(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image(info["release"]) + (b"gamma\0source-0.14.4\0" if source_image else b""))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), \
@@ -897,7 +897,7 @@ class GammaPlacement(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32-S3_8MB_qspi"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
@@ -934,7 +934,7 @@ class GammaPlacement(unittest.TestCase):
 
     def test_a_lamp_back_on_the_old_image_gets_its_gamma_back_and_says_so(self):
         message, lamp, printed = self.run_flash(("source", 0))  # accepted, but the old partition booted
-        self.assertIsNone(message, printed)
+        self.assertIn("the lamp runs build 2611300 after the flash; expected 2611211", message)
         self.assertEqual(lamp["gc"]["col"], 2.8)
         self.assertIn("light.gc: back to", printed)
         self.assertIn("cfg: unchanged", printed)
@@ -1004,7 +1004,7 @@ class ExoyOriginalBytes(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32") + (b"exoy_output\0original-direct\0" if direct_image else b""))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2611301 if direct_image else 2611290, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
@@ -1046,7 +1046,7 @@ class ExoyOriginalBytes(unittest.TestCase):
 
     def test_a_lamp_back_on_the_old_partition_gets_it_back_and_says_so(self):
         message, lamp, printed = self.run_flash(("old", 0))
-        self.assertIsNone(message, printed)
+        self.assertIn("the lamp runs build 2611301 after the flash; expected 2611290", message)
         self.assertIs(lamp["um"]["Exoy"]["orig_limit"], True)
         self.assertIn("um.Exoy.orig_limit: back to true: the lamp still runs vid 2611301", printed)
         self.assertIn("cfg: unchanged", printed)
@@ -1136,7 +1136,7 @@ class FailedUpload(unittest.TestCase):
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
                 f.write(image("ESP32"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release="ESP32", mac=None, cfg_migration=None,
+            args = SimpleNamespace(expected_vid=2611181, host="lamp", firmware=firmware, release="ESP32", mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             answer = SimpleNamespace(returncode=0, stdout=page.decode("utf-8", "replace"), stderr="")
             with patch.object(wledlab, "get", side_effect=get), \
