@@ -210,7 +210,9 @@ def run(exe, scenario, env=None):
 
 def checks(results, fixed, reference_squid=None):
     """Named verdicts. fixed: the image patches are in the source; reference_squid: the image look's bytes without them."""
-    r = {name: results.get(name, {}) for name in SCENARIOS}
+    completed = {name: results.get(name, {}).get("rc") == (-6 if not fixed and name == "lowload" else 0)
+                 for name in SCENARIOS}
+    r = {name: results[name] if completed[name] else {} for name in SCENARIOS}
     get = lambda scenario, key, default=None: r[scenario].get(  # noqa: E731
         "stall" if scenario == "stall35" else scenario.split("@")[0], {}).get(key, default)
     phases = r["cycle"].get("phases", [])
@@ -220,6 +222,7 @@ def checks(results, fixed, reference_squid=None):
     squid = [p["dram_delta"] for p in ends["squid_end"]]
     held = [p for p in r["stall"].get("phases", []) if p["phase"] == "stall_held"]
     out = {
+        "every classic heap scenario completed with its expected exit status": all(completed.values()),
         "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": all(
             complete[name] and all(p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in ends[name])
             for name in ("ps6_end", "ps7_end")),
@@ -319,7 +322,9 @@ def checks(results, fixed, reference_squid=None):
 
 def psram_checks(results):
     """Named verdicts in the PSRAM model, where new puts the decoder in PSRAM."""
-    get = lambda key, default=None: results.get("psram", {}).get("psram", {}).get(key, default)  # noqa: E731
+    result = results.get("psram", {})
+    metrics = result.get("psram", {}) if result.get("rc") == 0 else {}
+    get = lambda key, default=None: metrics.get(key, default)  # noqa: E731
     return {
         "PSRAM: largest internal block 20,000 B, room for the file and the floor: the decoder loads in PSRAM, plays":
             get("largest_load", 1 << 30) <= 20000 and get("decoder_allocs_load") == 1 and get("decoder_in_psram") == 1

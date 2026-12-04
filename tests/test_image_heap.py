@@ -4,6 +4,8 @@ ConfiguredSource requires a built fleet_esp32 compile database (IMAGE_HEAP_COMPI
 default ../WLED-v16.0.1/compile_commands.json) and c++. It exercises allocation pressure,
 idle release and recovery in host heap models, not on a lamp.
 """
+import contextlib
+import io
 import os
 import shutil
 import sys
@@ -19,7 +21,7 @@ DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED-v16.
 
 
 def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, files_open=0):
-    return {"guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
+    return {"rc": 0, "guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
         "mode_after": mode, "decoder_frees_stalled": frees, "decoder_allocs_stalled": allocs_stalled,
         "decoder_allocs_after": allocs_after, "frames_changed_10s_after": frames}}
 
@@ -42,18 +44,42 @@ class Verdicts(unittest.TestCase):
         phases = [{"phase": name, "cycle": cycle, "dram_delta": 512 if name == "squid_end" else 0,
                    "decoder_live": int(name == "squid_end")}
                   for cycle in range(1, 7) for name in ("squid_end", "ps6_end", "ps7_end")]
-        good = heap.checks({"cycle": {"phases": phases}}, fixed=True)
+        good = heap.checks({"cycle": {"rc": 0, "phases": phases}}, fixed=True)
         self.assertTrue(all(good[label] for label in labels))
         for missing in range(len(phases)):
             with self.subTest(missing=phases[missing]):
                 incomplete = phases[:missing] + phases[missing + 1:]
-                verdicts = heap.checks({"cycle": {"phases": incomplete}}, fixed=True)
+                verdicts = heap.checks({"cycle": {"rc": 0, "phases": incomplete}}, fixed=True)
                 label = labels[1 if phases[missing]["phase"] == "squid_end" else 0]
                 self.assertFalse(verdicts[label])
         for incomplete in ([], [phases[0]], [phases[0]] * 6):
             with self.subTest(phases=incomplete):
-                verdicts = heap.checks({"cycle": {"phases": incomplete}}, fixed=True)
+                verdicts = heap.checks({"cycle": {"rc": 0, "phases": incomplete}}, fixed=True)
                 self.assertFalse(any(verdicts[label] for label in labels))
+
+    def test_failed_children_cannot_pass_with_valid_metrics(self):
+        metrics = {"largest_load": 20000, "decoder_allocs_load": 1, "decoder_in_psram": 1,
+                   "frames_load": 1, "largest_under": heap.MIN_HEAP - 1, "decoder_frees_under": 0,
+                   "decoder_allocs_later": 0, "frames_under": 1, "frames_on": 1, "purges": 0}
+        with tempfile.TemporaryDirectory() as directory:
+            child = Path(directory) / "heap-child"
+            child.write_text("#!/usr/bin/env python3\nimport json\nprint(json.dumps(" +
+                             repr({"psram": metrics}) + "))\nraise SystemExit(9)\n")
+            child.chmod(0o755)
+            result = heap.run(child, "psram")
+        self.assertEqual(result["rc"], 9)
+        verdicts = heap.psram_checks({"psram": result})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(heap.report("host child", verdicts))
+        self.assertNotIn("ok  ", output.getvalue())
+        self.assertTrue(all(heap.psram_checks({"psram": result | {"rc": 0}}).values()))
+
+    def test_failed_or_unrecorded_classic_child_cannot_pass(self):
+        for status in (None, 9):
+            with self.subTest(status=status):
+                verdicts = heap.checks({"stall": stall(0, heap.FX_IMAGE) | {"rc": status}}, fixed=True)
+                self.assertFalse(verdicts[PURGE])
+                self.assertFalse(verdicts[RELEASE])
 
     def test_an_abort_fails_the_patched_source_and_marks_the_unpatched_one(self):
         aborted = {"lowload": {"rc": -6}}
