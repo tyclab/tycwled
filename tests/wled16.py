@@ -14,8 +14,6 @@ from types import SimpleNamespace
 import wledlab
 
 PIN, OTA_PASSWORD = "4872", "0123456789abcdef0123456789abcdef"
-# What a GET of a file the lamp lacks serves (wled_server.cpp onNotFound: PAGE_404); curl -s prints it all the same.
-NOT_FOUND = b"<!DOCTYPE html><html><head><title>Not found</title></head><body><h2>404 Not found</h2></body></html>"
 DENIED = "<html><body> <h2>Access Denied</h2>Please unlock OTA in security settings!</body> </html>"
 BLOCK = 4096  # a littlefs block: a file takes whole blocks
 
@@ -117,7 +115,9 @@ class Wled16:
 
     def readback(self, host, name, timeout=10):
         self.arrive("GET", name)
-        return self.files.get(name, NOT_FOUND)
+        if name not in self.files:
+            raise FileNotFoundError(name)  # wled_server.cpp onNotFound: HTTP 404, rejected by readback
+        return self.files[name]
 
     def read_file(self, host, name, timeout=10):
         self.arrive("GET", name)

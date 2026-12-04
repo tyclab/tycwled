@@ -15,6 +15,52 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
 
+
+class FileReadback(unittest.TestCase):
+    def test_flash_cannot_compare_unavailable_empty_presets(self):
+        from wled16 import Wled16
+        lamp = Wled16({"0": {}}, pin="", ota_lock=False)
+        lamp.files["/presets.json"] = b""
+        with tempfile.TemporaryDirectory() as directory:
+            firmware = os.path.join(directory, "firmware.bin")
+            with open(firmware, "wb") as stream:
+                stream.write(image() + b"vid=2612041")
+            args = SimpleNamespace(host="lamp", firmware=firmware, mac=None, release=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=directory, timeout=1)
+            with contextlib.ExitStack() as stack:
+                for name in ("get", "post", "readback", "wait_for_restart"):
+                    stack.enter_context(patch.object(wledlab, name, getattr(lamp, name)))
+                stack.enter_context(patch.object(wledlab.subprocess, "run", lamp.run))
+                stack.enter_context(patch.object(wledlab.time, "sleep"))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                with self.assertRaises(ValueError):
+                    wledlab._cmd_flash(args, None)
+                self.assertFalse(any(row[0] == "OTA" for row in lamp.requests))
+
+    def test_http_errors_are_not_file_bytes(self):
+        for status, error in ((404, FileNotFoundError), (403, RuntimeError), (500, RuntimeError)):
+            with self.subTest(status=status), patch.object(wledlab.subprocess, "run", return_value=
+                    SimpleNamespace(returncode=0, stdout=b"body" + str(status).encode(), stderr=b"")):
+                with self.assertRaises(error):
+                    wledlab.readback("lamp", "/presets.json")
+        with patch.object(wledlab.subprocess, "run", return_value=
+                          SimpleNamespace(returncode=0, stdout=b"200", stderr=b"")):
+            self.assertEqual(wledlab.readback("lamp", "/empty"), b"")
+
+    def test_failed_or_partial_reads_are_not_file_bytes(self):
+        for raw in (b"", b"partial"):
+            with self.subTest(raw=raw), patch.object(wledlab.subprocess, "run", return_value=
+                    SimpleNamespace(returncode=28, stdout=raw, stderr=b"timeout")):
+                with self.assertRaisesRegex(RuntimeError, "curl exit 28"):
+                    wledlab.readback("lamp", "/presets.json")
+
+    def test_failed_empty_read_cannot_confirm_empty_upload(self):
+        with patch.object(wledlab, "upload", return_value="uploaded"), \
+                patch.object(wledlab.subprocess, "run", return_value=
+                             SimpleNamespace(returncode=28, stdout=b"", stderr=b"timeout")), \
+                patch.object(wledlab.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(wledlab.put_file("lamp", "/empty", b"", attempts=1))
+
 BASE = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {"AudioReactive": {"enabled": True}}}
 
 

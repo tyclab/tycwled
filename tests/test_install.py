@@ -1,5 +1,7 @@
 """install: extra files, the liveview check on animated GIFs, and the look put back afterwards."""
 import copy
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import sys
@@ -73,7 +75,9 @@ class Lamp:
         return "ok"
 
     def readback(self, host, name, timeout=10):
-        return self.files.get(name, b"")
+        if name not in self.files:
+            raise FileNotFoundError(name)
+        return self.files[name]
 
     def settings_request(self, host, path, fields=None):
         if path.startswith("/edit?"):
@@ -227,6 +231,38 @@ class Install(unittest.TestCase):
         with open(path, "w") as f:
             json.dump(overrides, f)
         self.args.presets, self.args.file, self.args.cfg = None, [], path
+
+    def test_a_missing_empty_file_still_needs_an_upload(self):
+        path = os.path.join(os.path.dirname(self.presets), "empty.txt")
+        with open(path, "wb"):
+            pass
+        self.args.file, self.args.presets = [path], None
+        def readback(host, name, timeout=10):
+            if name not in self.lamp.files:
+                raise FileNotFoundError(name)
+            return self.lamp.files[name]
+        with patch.object(wledlab, "readback", side_effect=readback), redirect_stdout(io.StringIO()):
+            wledlab._cmd_install(self.args)
+        self.assertIn(("upload", "/empty.txt"), self.lamp.calls)
+        self.assertEqual(self.lamp.files["/empty.txt"], b"")
+
+    def test_ledmap_and_palette_uploads_require_matching_readback(self):
+        for kind in ("ledmap", "palette"):
+            with self.subTest(kind=kind):
+                path = os.path.join(os.path.dirname(self.presets), kind + ".json")
+                with open(path, "w") as stream:
+                    stream.write('{"map":[0]}' if kind == "ledmap" else '{"palette":[0,255,0,0]}')
+                args = SimpleNamespace(**vars(self.args))
+                args.presets, args.file, args.written = None, [], []
+                args.ledmap = path if kind == "ledmap" else None
+                args.palette = [path] if kind == "palette" else None
+                get = self.lamp.get
+                with patch.object(wledlab, "upload", return_value="Access Denied"), \
+                        patch.object(wledlab, "get", side_effect=lambda host, route:
+                                     get(host, route) | ({"cpalcount": 1} if route == "/json/info" else {})), \
+                        redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    wledlab._cmd_install(args)
+                self.assertEqual(args.written, [])
 
     def test_cfg_the_lamp_does_not_hold_is_written_with_its_remotes_and_read_back(self):
         outputs = [dict(o, maxpwr=6000) for o in self.lamp.cfg["hw"]["led"]["ins"]]

@@ -152,8 +152,11 @@ def put_file(host, name, data, attempts=3, timeout=120):
                 upload(host, name, path, timeout=timeout)
             except RuntimeError as error:
                 print(f"{name}: upload {attempt + 1} of {attempts} got no answer: {error}")
-            if readback(host, name, timeout=60) == data:
-                return True
+            try:
+                if readback(host, name, timeout=60) == data:
+                    return True
+            except (OSError, RuntimeError) as error:
+                print(f"{name}: readback {attempt + 1} of {attempts} failed: {error}")
             time.sleep(5)
         return False
     finally:
@@ -166,7 +169,16 @@ def upload_presets(host, presets, attempts=3):
 
 
 def readback(ip, name, timeout=10):
-    return subprocess.run(["curl", "-s", "-m", str(timeout), f"http://{ip}{name}"], capture_output=True).stdout
+    result = subprocess.run(["curl", "-s", "-m", str(timeout), "-w", "%{http_code}", f"http://{ip}{name}"],
+                            capture_output=True)
+    if result.returncode:
+        raise RuntimeError(f"read {name}: curl exit {result.returncode} {result.stderr.decode(errors='replace').strip()}")
+    status = result.stdout[-3:]
+    if status == b"404":
+        raise FileNotFoundError(name)
+    if len(status) != 3 or not status.isdigit() or not 200 <= int(status) < 300:
+        raise RuntimeError(f"read {name}: HTTP status {status!r}")
+    return result.stdout[:-3]
 
 
 def read_file(host, name, timeout=10):
@@ -1257,15 +1269,18 @@ def file_sizes(host):
 
 def still_whole(host, name, previous, attempts=3):
     """Whether the lamp still holds `previous` as `name`: True when listed at its length and read back whole, False
-    when listed otherwise or read whole as other bytes, None when listed at its length but every read came short (curl
-    -s prints what arrived): then nothing is sure, and the copy is left as it is."""
+    when listed otherwise or read whole as other bytes, None when listed at its length but every read failed or came
+    short: then nothing is sure, and the copy is left as it is."""
     if file_sizes(host).get(name) != len(previous):
         return False
     for attempt in range(attempts):
-        raw = readback(host, name, timeout=60)
+        try:
+            raw = readback(host, name, timeout=60)
+        except (OSError, RuntimeError):
+            raw = None
         if raw == previous:
             return True
-        if len(raw) == len(previous):
+        if raw is not None and len(raw) == len(previous):
             return False
         time.sleep(5)
     return None
@@ -1512,7 +1527,10 @@ def _cmd_install(a, access=None):
     # (and on everything that follows it), so an install that only adds a file leaves the look alone.
     held = held_raw = None
     if a.presets:
-        held_raw = readback(a.host, "/presets.json", timeout=60)
+        try:
+            held_raw = readback(a.host, "/presets.json", timeout=60)
+        except FileNotFoundError:
+            held_raw = b""
         try:
             held = json.loads(held_raw)
         except ValueError:
@@ -1532,21 +1550,31 @@ def _cmd_install(a, access=None):
         raw = open(a.ledmap, "rb").read()
         if b'"map":[' not in raw:
             sys.exit("REFUSED: ledmap must contain the exact bytes \"map\":[ (WLED 16 scans the raw file for them)")
-        print("ledmap:", upload(a.host, "/ledmap.json", a.ledmap), "| readback ok:", readback(a.host, "/ledmap.json") == raw)
+        matched = put_file(a.host, "/ledmap.json", raw)
+        print("ledmap: readback ok:", matched)
+        if not matched:
+            sys.exit("ledmap.json did not read back as written")
         wrote("ledmap.json")
         if not a.reboot:
             post(a.host, "/json/state", {"ledmap": 0})
     for n, f in enumerate(a.palette or []):
-        print(f"palette{n}:", upload(a.host, f"/palette{n}.json", f), "| readback ok:", readback(a.host, f"/palette{n}.json") == open(f, "rb").read())
+        with open(f, "rb") as stream:
+            matched = put_file(a.host, f"/palette{n}.json", stream.read())
+        print(f"palette{n}: readback ok:", matched)
+        if not matched:
+            sys.exit(f"palette{n}.json did not read back as written")
         wrote(f"palette{n}.json")
     pending = []
     for path in getattr(a, "file", None) or []:
         name, raw = "/" + os.path.basename(path), open(path, "rb").read()
-        previous = readback(a.host, name, timeout=60)
+        try:
+            previous = readback(a.host, name, timeout=60)
+        except FileNotFoundError:
+            previous = None
         if previous == raw:
             print(f"file {name}: already on the lamp")
             continue
-        pending.append((path, name, raw, previous))
+        pending.append((path, name, raw, previous if previous is not None else b""))
     # A file the Image effect plays must not change under it: its playback ends first and starts again afterwards.
     # deploy keeps a playlist sent whole running instead: it looks before each file and stops where one is shown.
     shown = get(a.host, "/json/state") if pending else {}
@@ -1655,10 +1683,14 @@ def _cmd_install(a, access=None):
         if access is not None:
             access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
-    if restart_look is not None and not recall and not restore_look(
-            a.host, restart_look, change=boot_change(restart_look, booted, presets_of(readback(a.host, "/presets.json"))),
-            looks=looks):
-        raise LookFailure("the look from before the restart did not come back")
+    if restart_look is not None and not recall:
+        try:
+            restart_presets = readback(a.host, "/presets.json")
+        except FileNotFoundError:
+            restart_presets = None
+        if not restore_look(a.host, restart_look,
+                            change=boot_change(restart_look, booted, presets_of(restart_presets)), looks=looks):
+            raise LookFailure("the look from before the restart did not come back")
     stop_point()
     info = get(a.host, "/json/info")
     print("rebooted:" if a.reboot else "live:", info["ver"], "matrix", info["leds"].get("matrix"),
@@ -2127,6 +2159,8 @@ def cmd_flash(a):
 
 def _cmd_flash(a, access):
     info0, cfg0, pre0 = get(a.host, "/json/info"), get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
+    if presets_of(pre0) is None:
+        raise ValueError("presets.json was not read as a complete preset object; nothing uploaded")
     if a.mac and info0.get("mac", "").lower() != a.mac.replace(":", "").lower():
         sys.exit("REFUSED: controller MAC does not match --mac")
     if not a.skip_validation:
@@ -2217,6 +2251,8 @@ def _cmd_flash(a, access):
     if access:
         access.restore_ota()
     cfg1, pre1 = get(a.host, "/json/cfg"), readback(a.host, "/presets.json")
+    if presets_of(pre1) is None:
+        raise ValueError("presets.json after OTA was not read as a complete preset object")
     # A dark controller can have its startup playlist loaded, waiting for power. In 16.0.1
     # deserializeState sets brightness before it waits for the strip and applies segments.
     # handlePlaylist can queue the first shuffled entry in between. Unloading the playlist
