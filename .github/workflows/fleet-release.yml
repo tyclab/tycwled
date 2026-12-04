@@ -2,7 +2,7 @@
 name: Fleet release
 
 # A tag fleet-<YYMMDDN>-<short sha> on a commit of main publishes the fleet family's bundle as its release: the images
-# whose sources changed since the previous bundle are built with vid YYMMDDN, the others carried (fleet/README.md, Release).
+# whose sources changed or lack image-record evidence are built with vid YYMMDDN, the others carried (fleet/README.md, Release).
 # Pull requests and main pushes that change the build build every image without publishing; main's runs fill the cache.
 on:
   push:
@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
+      - fleet/bundle.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
@@ -28,6 +29,7 @@ on:
     paths:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
+      - fleet/bundle.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
@@ -126,7 +128,7 @@ jobs:
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
-          vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
+          vid=$(python3 fleet/bundle.py image-vid --image "fleet/out/$FLEET_ENV.bin")
           [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
       # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
@@ -183,7 +185,9 @@ jobs:
           mkdir -p out previous
           gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
           tar -xzf download/bundle.tar.gz -C previous
-          python3 fleet/bundle.py verify --bundle previous
+          status=0
+          python3 fleet/bundle.py verify --bundle previous --files-only || status=$?
+          [[ $status == 3 ]] || { echo "::error::previous bundle file check failed ($status)"; exit 1; }
       - name: Assemble the bundle
         run: |
           set -euo pipefail

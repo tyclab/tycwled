@@ -301,7 +301,7 @@ whose short sha is not the tagged commit, whose commit is not on main, whose sta
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
 release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
 never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
-the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+the images whose source differs from the previous bundle's or lacks image-record build evidence (the newest earlier release with a `bundle.json`). An image's
 source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
 build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
 image carries the stamp as its `vid` and is a release asset with its `.elf`; the others keep their file, `vid` and
@@ -314,7 +314,7 @@ created as a draft, gets its assets, and is then published.
 The first bundle is `fleet-2612010-30daae0`: it adopted the builds the lamps ran (`fleet_esp32` and `fleet_gledopto`
 of `fleet-20261130-5b76b6d`, vid 2611300; `fleet_glorb` of `fleet-20261130-50fb217`, vid 2611301). Every later tag
 builds on the previous bundle; the workflow refuses a tag that has none. `bundle.py --seed` stays for a family's first
-bundle elsewhere: it adopts an image whose source at the seed's commit equals the source at the tag.
+bundle elsewhere: it adopts an image with image-record build evidence whose source at the seed's commit equals the source at the tag.
 
 ```sh
 tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)   # a later release that day: 1, 2, ...

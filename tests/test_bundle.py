@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import struct
 import sys
 import tarfile
 import tempfile
@@ -52,7 +53,25 @@ FILES = {
     "wledlab.py": "print('tool')\n",
     "CHANGELOG.md": "# Changelog\n",
 }
-IMAGES = {"img_a": b"\xe9 image a", "img_b": b"\xe9 image b reports source-0.14.4"}
+IMAGE_PAYLOADS = {"img_a": b"image a", "img_b": b"image b reports source-0.14.4"}
+
+
+def application_image(segment):
+    header = bytearray(24)
+    header[0], header[1], header[23] = 0xE9, 1, 1
+    raw = bytes(header) + struct.pack("<II", 0x3F400020, len(segment)) + segment
+    checksum = 0xEF
+    for byte in segment:
+        checksum ^= byte
+    raw += bytes(15 - len(raw) % 16) + bytes([checksum])
+    return raw + hashlib.sha256(raw).digest()
+
+
+def firmware(vid, payload=b""):
+    return application_image(struct.pack("<12sI", b"WLED-VID-v1", vid) + payload)
+
+
+IMAGES = {name: firmware(2612010, payload) for name, payload in IMAGE_PAYLOADS.items()}
 
 
 def sha(data):
@@ -126,6 +145,8 @@ class Repo:
 
     def build(self, test, tag, commit, images=None, *extra):
         out = self.out(test)
+        if images is None:
+            images = {name: firmware(int(tag.split("-")[1]), payload) for name, payload in IMAGE_PAYLOADS.items()}
         code, stdout, err = run("build", "--table", self.table, "--images", self.images(test, images), "--tag", tag,
                                 "--commit", commit, "--out", out, *extra)
         return code, out, err
@@ -173,7 +194,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(doc["images"]["img_a"], {
             "path": "images/img_a.bin", "sha256": sha(IMAGES["img_a"]), "release": "ESP32", "vid": 2612010,
-            "usermods": ["AudioReactive", "Syslog"], "effects": None, "source": source_a.strip(), "built_by": tag})
+            "usermods": ["AudioReactive", "Syslog"], "effects": None, "source": source_a.strip(), "built_by": tag, "vid_source": "image-record"})
         self.assertEqual(doc["images"]["img_b"]["effects"], {
             "path": "images/img_b.effects.json", "sha256": sha(json.dumps(FILES["maps/b.json"]).encode())})
         self.assertEqual(doc["lamps"]["moon"], {
@@ -315,6 +336,211 @@ class Manifest(unittest.TestCase):
         self.assertIn("bundle.tar.gz", tree(outs[0]))
 
 
+class ImageIdentity(unittest.TestCase):
+    def test_build_refuses_an_image_with_a_stale_or_missing_build_record(self):
+        for candidate in (firmware(2611300, b"image a"), b"\xe9 legacy image with no build record"):
+            with self.subTest(candidate=candidate[:24]):
+                repo = Repo(self)
+                commit = repo.commit()
+                images = {"img_a": candidate, "img_b": firmware(2612010, b"source-0.14.4")}
+                code, _, err = repo.build(self, repo.tag("2612010", commit), commit, images)
+                self.assertEqual(code, 1)
+                self.assertIn("image", err)
+
+    def test_verify_refuses_a_manifest_build_number_the_image_does_not_report(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        images = {"img_a": firmware(2612010), "img_b": firmware(2612010, b"source-0.14.4")}
+        code, out, err = repo.build(self, repo.tag("2612010", commit), commit, images)
+        self.assertEqual(code, 0, err)
+        doc = manifest(out)
+        doc["images"]["img_a"]["vid"] = 2612049
+        with open(os.path.join(out, "bundle.json"), "w") as f:
+            json.dump(doc, f)
+        os.remove(os.path.join(out, "bundle.tar.gz"))
+        code, _, err = run("verify", "--bundle", out)
+        self.assertEqual(code, 1)
+        self.assertIn("2612010", err)
+        self.assertIn("2612049", err)
+
+    def test_release_build_step_checks_the_image_instead_of_the_source_header(self):
+        with open(os.path.join(ROOT, ".github/workflows/fleet-release.yml")) as f:
+            workflow = f.read()
+        step = workflow.split("      - name: Build\n", 1)[1].split("\n      #", 1)[0]
+        block = step.split("        run: |\n", 1)[1]
+        block = "\n".join(line[10:] for line in block.splitlines())
+        with tempfile.TemporaryDirectory() as directory:
+            work = os.path.join(directory, "repo")
+            os.makedirs(os.path.join(work, "fleet", "out"))
+            os.makedirs(os.path.join(directory, "WLED-v16.0.1", "wled00"))
+            with open(os.path.join(directory, "WLED-v16.0.1", "wled00", "wled.h"), "w") as f:
+                f.write("#define VERSION 2612010\n")
+            shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(work, "fleet", "bundle.py"))
+            for path in ("pip", "fleet/build.sh"):
+                with open(os.path.join(work, path), "w") as f:
+                    f.write("#!/usr/bin/env sh\nexit 0\n")
+                os.chmod(os.path.join(work, path), 0o755)
+            for vid, expected in ((2611300, 1), (2612010, 0)):
+                with self.subTest(vid=vid):
+                    with open(os.path.join(work, "fleet", "out", "fleet_esp32.bin"), "wb") as f:
+                        f.write(firmware(vid))
+                    result = subprocess.run(["bash", "-euo", "pipefail", "-c", block], cwd=work,
+                                            env=os.environ | {"PATH": work + os.pathsep + os.environ["PATH"],
+                                                              "FLEET_ENV": "fleet_esp32", "WLED_VID": "2612010"},
+                                            capture_output=True, text=True, timeout=30)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    if expected:
+                        self.assertIn("2611300", result.stdout + result.stderr)
+
+    def test_only_a_whole_image_with_one_loaded_record_has_a_build_number(self):
+        good = firmware(2612010)
+        self.assertEqual(bundle.image_vid(good), 2612010)
+        record = struct.pack("<12sI", b"WLED-VID-v1", 2612010)
+        for data in (b"\xe9", good[:-1], good + b"x", good[:40] + b"x" + good[41:],
+                     application_image(b"no record"), application_image(record * 2),
+                     application_image(b"WLED-VID-v1\0"), application_image(b"no record") + record):
+            with self.subTest(data=data[:24]), self.assertRaises(bundle.BundleError):
+                bundle.image_vid(data)
+
+    def test_the_compiled_record_is_the_value_the_info_assignment_reports(self):
+        compiler = shutil.which("c++")
+        if compiler is None:
+            self.skipTest("c++ is required for the build-record fragment")
+        with open(os.path.join(ROOT, "fleet", "patches", "build-vid.patch")) as f:
+            added = [line[1:] for line in f.read().splitlines() if line.startswith("+") and not line.startswith("+++")]
+        assignment = [line for line in added if line.strip().startswith('root[F("vid")]')]
+        self.assertEqual(len(assignment), 1)
+        declaration = "\n".join(line for line in added if line not in assignment)
+        program = """#include <cstdint>
+#include <iostream>
+#define VERSION 2612010
+#define F(x) x
+""" + declaration + """
+struct Root {
+  uint32_t value = 0;
+  Root& operator[](const char*) { return *this; }
+  void operator=(uint32_t vid) { value = vid; }
+};
+int main() {
+  Root root;
+""" + assignment[0] + """
+  std::cout << root.value << std::endl;
+  const volatile unsigned char* bytes = reinterpret_cast<const volatile unsigned char*>(&wledBuildIdentity);
+  for (unsigned i = 0; i < sizeof(wledBuildIdentity); ++i) std::cout.put(bytes[i]);
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source, binary = os.path.join(directory, "identity.cpp"), os.path.join(directory, "identity")
+            with open(source, "w") as f:
+                f.write(program)
+            subprocess.run([compiler, "-std=c++11", "-O2", source, "-o", binary], check=True, capture_output=True, timeout=30)
+            reported, record = subprocess.check_output([binary], timeout=10).split(b"\n", 1)
+        self.assertEqual(len(record), 16)
+        self.assertEqual(int(reported), 2612010)
+        self.assertEqual(bundle.image_vid(application_image(record)), int(reported))
+
+    def test_legacy_previous_images_are_rebuilt_and_file_only_checks_stay_partial(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        _, previous, _ = repo.build(self, repo.tag("2612010", commit), commit)
+        doc = manifest(previous)
+        for name, image in doc["images"].items():
+            image.pop("vid_source")
+            data = b"legacy image without a compiled record"
+            image["sha256"] = sha(data)
+            with open(os.path.join(previous, image["path"]), "wb") as f:
+                f.write(data)
+        with open(os.path.join(previous, "bundle.json"), "w") as f:
+            json.dump(doc, f)
+        os.remove(os.path.join(previous, "bundle.tar.gz"))
+        self.assertEqual(run("verify", "--bundle", previous)[0], 1)
+        code, out, err = run("verify", "--bundle", previous, "--files-only")
+        self.assertEqual(code, 3, err)
+        self.assertIn("image build numbers not checked", out)
+        commit = repo.commit({"CHANGELOG.md": "new content"})
+        tag = repo.tag("2612011", commit)
+        self.assertEqual(repo.needs_build("--tag", tag, "--commit", commit, "--previous", previous)[1], ["img_a", "img_b"])
+        code, _, err = repo.build(self, tag, commit, None, "--previous", previous)
+        self.assertEqual(code, 0, err)
+
+    def test_legacy_seed_rebuild_preserves_the_existing_stamp_floor(self):
+        repo, commit, seed, _ = Seed.seeded(self, {"CHANGELOG.md": "new content"})
+        with open(seed) as f:
+            data = json.load(f)
+        for image in data["images"].values():
+            image.pop("vid_source")
+        with open(seed, "w") as f:
+            json.dump(data, f)
+        code, _, err = repo.needs_build("--tag", repo.tag("2611300", commit), "--commit", commit, "--seed", seed)
+        self.assertEqual(code, 1, err)
+        self.assertIn("not above the seed", err)
+
+    def test_carried_and_adopted_numbers_are_read_from_the_image_again(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        _, previous, _ = repo.build(self, repo.tag("2612010", commit), commit)
+        doc = manifest(previous)
+        doc["images"]["img_a"]["vid"] = 2611300
+        with open(os.path.join(previous, "bundle.json"), "w") as f:
+            json.dump(doc, f)
+        commit = repo.commit({"CHANGELOG.md": "new content"})
+        code, _, err = repo.build(self, repo.tag("2612011", commit), commit, {}, "--previous", previous)
+        self.assertEqual(code, 1, err)
+        self.assertIn("build record reports vid 2612010, expected 2611300", err)
+        repo, commit, seed, assets = Seed.seeded(self, {"CHANGELOG.md": "new content"})
+        with open(seed) as f:
+            data = json.load(f)
+        data["images"]["img_a"]["vid"] = 2611290
+        with open(seed, "w") as f:
+            json.dump(data, f)
+        code, _, err = repo.build(self, repo.tag("2612010", commit), commit, {}, "--seed", seed, "--seed-assets", assets)
+        self.assertEqual(code, 1, err)
+        self.assertIn("build record reports vid 2611300, expected 2611290", err)
+        for image in data["images"].values():
+            image.pop("vid_source")
+        with open(seed, "w") as f:
+            json.dump(data, f)
+        self.assertEqual(repo.needs_build("--commit", commit, "--seed", seed)[1], ["img_a", "img_b"])
+
+    def test_previous_fetch_accepts_only_the_named_partial_check_and_refuses_bad_files(self):
+        repo = Repo(self)
+        commit = repo.commit()
+        _, previous, _ = repo.build(self, repo.tag("2612010", commit), commit)
+        with open(os.path.join(ROOT, ".github/workflows/fleet-release.yml")) as f:
+            step = f.read().split("      - name: Fetch the previous bundle\n", 1)[1].split("\n      - name:", 1)[0]
+        block = "\n".join(line[10:] for line in step.split("        run: |\n", 1)[1].splitlines())
+        with open(os.path.join(previous, "bundle.tar.gz"), "rb") as f:
+            archive = f.read()
+        for failure in ("none", "content", "command"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                os.makedirs(os.path.join(directory, "fleet"))
+                shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(directory, "fleet", "bundle.py"))
+                with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+                    payload = {m.name: tar.extractfile(m).read() for m in tar}
+                doc = json.loads(payload["bundle.json"])
+                for image in doc["images"].values():
+                    image.pop("vid_source")
+                    payload[image["path"]] = b"legacy image without a compiled record"
+                    image["sha256"] = sha(payload[image["path"]])
+                payload["bundle.json"] = json.dumps(doc).encode()
+                if failure == "content":
+                    payload["images/img_a.bin"] += b"bad"
+                bundle.write_tar(os.path.join(directory, "input.tar.gz"), payload)
+                with open(os.path.join(directory, "gh"), "w") as f:
+                    f.write("#!/usr/bin/env sh\nmkdir -p download\ncp input.tar.gz download/bundle.tar.gz\n")
+                os.chmod(os.path.join(directory, "gh"), 0o755)
+                if failure == "command":
+                    with open(os.path.join(directory, "python3"), "w") as f:
+                        f.write("#!/usr/bin/env sh\nexit 2\n")
+                    os.chmod(os.path.join(directory, "python3"), 0o755)
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", block], cwd=directory,
+                                        env=os.environ | {"PATH": directory + os.pathsep + os.environ["PATH"],
+                                                          "PREVIOUS": "previous", "GITHUB_REPOSITORY": "example/repo"},
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0 if failure == "none" else 1, result.stdout + result.stderr)
+                self.assertIn("image build numbers not checked" if failure == "none" else "file check failed", result.stdout)
+
+
 class Refusals(unittest.TestCase):
     def assert_refused(self, repo, words, images=None):
         commit = repo.commit()
@@ -355,7 +581,7 @@ class Refusals(unittest.TestCase):
         self.assert_refused(Repo(self, dict(TABLE, wled="16.0.2")), ["glorb", "16.0.2", "own effect ids"])
 
     def test_an_unmet_wledlab_condition_fails_the_build(self):
-        images = dict(IMAGES, img_b=b"\xe9 image b without the gamma string")
+        images = dict(IMAGES, img_b=firmware(2612010, b"image b without the gamma string"))
         self.assert_refused(Repo(self), ["glorb", "overlays/over.json", "source-0.14.4", "img_b"], images)
 
     def test_two_files_of_one_name_on_a_lamp_fail_the_build(self):
@@ -477,7 +703,7 @@ class CarryForward(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("img_b", err)
         self.assertIn("was not built", err)
-        rebuilt = {"img_b": b"\xe9 image b rebuilt source-0.14.4"}
+        rebuilt = {"img_b": firmware(2612020, b"image b rebuilt source-0.14.4")}
         code, out, err = repo.build(self, tag, commit, rebuilt, "--previous", previous)
         self.assertEqual(code, 0, err)
         doc = manifest(out)
@@ -543,12 +769,13 @@ class Seed(unittest.TestCase):
         assets = tempfile.mkdtemp(prefix="bundle-seed-")
         self.addCleanup(shutil.rmtree, assets)
         seed = {"images": {}}
-        for name, data in IMAGES.items():
+        for name, payload in IMAGE_PAYLOADS.items():
+            data = firmware(2611300, payload)
             os.makedirs(os.path.join(assets, "fleet-20261130-" + old[:7]), exist_ok=True)
             with open(os.path.join(assets, "fleet-20261130-" + old[:7], name + ".bin"), "wb") as f:
                 f.write(data)
             seed["images"][name] = {"tag": "fleet-20261130-" + old[:7], "asset": name + ".bin", "sha256": sha(data),
-                                    "vid": 2611300, "commit": old}
+                                    "vid": 2611300, "commit": old, "vid_source": "image-record"}
         seed_file = os.path.join(assets, "seed.json")
         with open(seed_file, "w") as f:
             json.dump(seed, f)
@@ -562,13 +789,13 @@ class Seed(unittest.TestCase):
         code, out, err = repo.build(self, tag, commit, {}, "--seed", seed, "--seed-assets", assets)
         self.assertEqual(code, 1)
         self.assertIn("img_b", err)
-        rebuilt = {"img_b": b"\xe9 new b source-0.14.4"}
+        rebuilt = {"img_b": firmware(2612010, b"new b source-0.14.4")}
         code, out, err = repo.build(self, tag, commit, rebuilt, "--seed", seed, "--seed-assets", assets)
         self.assertEqual(code, 0, err)
         doc = manifest(out)
         old = repo.git("rev-list", "--max-parents=0", "HEAD")
         self.assertEqual({k: doc["images"]["img_a"][k] for k in ("sha256", "vid", "built_by")},
-                         {"sha256": sha(IMAGES["img_a"]), "vid": 2611300, "built_by": "fleet-20261130-" + old[:7]})
+                         {"sha256": sha(firmware(2611300, IMAGE_PAYLOADS["img_a"])), "vid": 2611300, "built_by": "fleet-20261130-" + old[:7]})
         self.assertEqual((doc["images"]["img_b"]["vid"], doc["images"]["img_b"]["built_by"]), (2612010, tag))
 
     def test_a_seed_asset_with_another_hash_is_refused(self):
