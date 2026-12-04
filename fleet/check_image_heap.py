@@ -214,12 +214,16 @@ def checks(results, fixed, reference_squid=None):
     get = lambda scenario, key, default=None: r[scenario].get(  # noqa: E731
         "stall" if scenario == "stall35" else scenario.split("@")[0], {}).get(key, default)
     phases = r["cycle"].get("phases", [])
-    squid = [p["dram_delta"] for p in phases if p["phase"] == "squid_end"]
+    ends = {name: [p for p in phases if p["phase"] == name] for name in ("squid_end", "ps6_end", "ps7_end")}
+    complete = {name: sorted(p.get("cycle", 0) for p in entries) == list(range(1, 7))
+                for name, entries in ends.items()}
+    squid = [p["dram_delta"] for p in ends["squid_end"]]
     held = [p for p in r["stall"].get("phases", []) if p["phase"] == "stall_held"]
     out = {
-        "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": bool(phases) and all(
-            p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in phases if p["phase"] in ("ps6_end", "ps7_end")),
-        "the GIF look holds the same bytes in all six cycles": len(set(squid)) == 1,
+        "the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)": all(
+            complete[name] and all(p["dram_delta"] == 0 and p["decoder_live"] == 0 for p in ends[name])
+            for name in ("ps6_end", "ps7_end")),
+        "the GIF look holds the same bytes in all six cycles": complete["squid_end"] and len(set(squid)) == 1,
         "every file opened is closed": r["cycle"].get("file_opens", -1) == r["cycle"].get("file_closes"),
         "the theme cycle never trips the heap guard": r["cycle"].get("guard", {}).get("purges") == 0,
         "a moved image segment keeps one decoder and plays on": get("moves", "decoder_live_max") == 1

@@ -36,6 +36,25 @@ class Verdicts(unittest.TestCase):
             self.assertFalse(verdicts[PURGE] and verdicts[RELEASE])
         self.assertTrue(heap.checks({"stall": stall(0, heap.FX_IMAGE)}, fixed=True)[RELEASE])
 
+    def test_cycle_verdicts_require_every_named_end_in_all_six_cycles(self):
+        labels = ("the GIF look leaves no bytes behind (preset 6 and 7 ends equal the reference)",
+                  "the GIF look holds the same bytes in all six cycles")
+        phases = [{"phase": name, "cycle": cycle, "dram_delta": 512 if name == "squid_end" else 0,
+                   "decoder_live": int(name == "squid_end")}
+                  for cycle in range(1, 7) for name in ("squid_end", "ps6_end", "ps7_end")]
+        good = heap.checks({"cycle": {"phases": phases}}, fixed=True)
+        self.assertTrue(all(good[label] for label in labels))
+        for missing in range(len(phases)):
+            with self.subTest(missing=phases[missing]):
+                incomplete = phases[:missing] + phases[missing + 1:]
+                verdicts = heap.checks({"cycle": {"phases": incomplete}}, fixed=True)
+                label = labels[1 if phases[missing]["phase"] == "squid_end" else 0]
+                self.assertFalse(verdicts[label])
+        for incomplete in ([], [phases[0]], [phases[0]] * 6):
+            with self.subTest(phases=incomplete):
+                verdicts = heap.checks({"cycle": {"phases": incomplete}}, fixed=True)
+                self.assertFalse(any(verdicts[label] for label in labels))
+
     def test_an_abort_fails_the_patched_source_and_marks_the_unpatched_one(self):
         aborted = {"lowload": {"rc": -6}}
         self.assertFalse(heap.checks(aborted, fixed=True)["GIF look short of the heap: waits without opening the file, then loads"])
