@@ -1548,16 +1548,18 @@ CHANGED = "changed"
 
 
 def look_changed(looks):
-    """The tool is about to change what the lamp shows (a restart, the end of a playback, an upload that resets the
-    segments). Until a restore that took is recorded after this mark, the look counts as not back."""
+    """The tool is about to change the lamp's look (power, brightness, segments and preset marker as /json/state reports
+    them): a restart, the end of a playback, an upload that resets the segments. The mark comes before the write, so a
+    write the lamp applied whose answer was lost counts too. Until a restore that took is recorded after this mark, the
+    look counts as not back."""
     if looks is not None:
         looks.append(CHANGED)
 
 
 def look_label(looks):
-    """deploy's "look", whatever ended the run: "left" when the tool changed what the lamp shows and no restore took
-    after its last change, or when another writer's look stands; "restored" when the tool put it back; "untouched" when
-    the tool changed nothing the lamp shows."""
+    """deploy's "look", whatever ended the run: "left" when the tool changed the lamp's look (or sent a change that may
+    have reached it) and no restore took after its last change, or when another writer's look stands; "restored" when
+    the tool put it back; "untouched" when the tool changed none of it."""
     if looks[-1:] == [CHANGED] or "left" in looks:
         return "left"
     return "restored" if "restored" in looks else "untouched"

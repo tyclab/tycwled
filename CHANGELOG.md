@@ -22,8 +22,8 @@ The format is based on [Keep a Changelog]. Fleet bundle tags use `fleet-YYMMDDN-
     the restore writes.
   - `deploy`'s `current` result gives its reason: the build number and the done marker match, installed files and
     locks are not checked. A bundle whose image has no positive build number is refused before anything is written.
-    Its `look` is `left` whenever the tool changed what the lamp shows and no restore took afterwards, whatever ended
-    the run.
+    Its `look` is `left` whenever the tool changed the lamp's look (power, brightness, segments, preset marker) and no
+    restore took afterwards, whatever ended the run.
 - `fleet/bundle.py` refuses a bundle without images or lamps; `fleet/check_image_heap.py` needs every named phase
   in all six cycles and a child that exited as expected, and names the Exoy fixture it runs at the curtain's heap
   pressures; `fleet/check_glorb_engine.py` scans the compiler's dependency closure of each source; `curtain/squid/mkgifs.py` fails on an

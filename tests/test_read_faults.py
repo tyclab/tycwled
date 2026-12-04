@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -39,7 +40,7 @@ def curl(lamp, fail, down=None):
         if (name, reads[name]) == down:
             lamp.down = True
         if lamp.down or (name, reads[name]) in fail:
-            lamp.requests.append(("GET-FAILED", name, None))
+            lamp.requests.append(("GET-FAILED", name, int(command[command.index("-m") + 1])))
             return SimpleNamespace(returncode=28, stdout=b"", stderr=b"Operation timed out")
         lamp.arrive("GET", name)
         if name not in lamp.files:
@@ -181,14 +182,71 @@ class ReadFaults(unittest.TestCase):
                 self.assertEqual((result["result"], result["flashed"], result["look"]), ("failed", vid == NEW, "left"))
                 self.assertIn("the look from before the upload did not come back", result["reason"])
 
+    def test_a_shown_file_replaced_with_its_look_back_is_reported_restored(self):
+        for vid in (OLD, NEW):  # without a flash, and after one
+            with self.subTest(flash=vid == NEW):
+                lamp, look, result = self.deploy(
+                    set(), bundle={"vid": vid, "presets": PRESETS, "files": (("squid-eyes.gif", gif("squid-ink.gif")),)},
+                    setup=lambda lamp: lamp.write({"seg": [{"id": 0, "fx": 53, "n": "squid-eyes.gif"}]}))
+                self.assertEqual(lamp.state(), look)
+                self.assertEqual((result["result"], result["look"]), ("deployed", "restored"))
+
+    def answer_lost(self, lamp, request):
+        """The lamp applies the first write `request(body)` picks and its answer does not arrive."""
+        real, lost = lamp.post, []
+
+        def post(host, path, body, *args, **kwargs):
+            answer = real(host, path, body, *args, **kwargs)
+            if not lost and path == "/json/state" and request(body):
+                lost.append(body)
+                raise urllib.error.URLError("the answer did not arrive")
+            return answer
+        lamp.post = post
+
+    def test_a_playback_end_the_lamp_applied_without_answering_is_not_called_untouched(self):
+        def setup(lamp):
+            lamp.write({"seg": [{"id": 0, "fx": 53, "n": "squid-eyes.gif"}]})
+            self.answer_lost(lamp, lambda body: [seg.get("fx") for seg in body.get("seg", [])] == [0])
+        lamp, look, result = self.deploy(
+            set(), bundle={"vid": OLD, "presets": PRESETS, "files": (("squid-eyes.gif", gif("squid-ink.gif")),)},
+            setup=setup)
+        self.assertEqual((look["seg"][0]["fx"], lamp.state()["seg"][0]["fx"]), (53, 0))
+        self.assertEqual((result["result"], result["look"]), ("failed", "left"))
+
+    def test_a_restart_the_lamp_took_without_answering_is_not_called_untouched(self):
+        lamp, look, result = self.deploy(
+            set(), bundle={"vid": OLD, "presets": PRESETS, "cfg": ({"id": {"name": "TycMoon", "mdns": "moon-new"}},)},
+            lamp_cfg={"id": {"mdns": "moon-old"}}, setup=lambda lamp: self.answer_lost(lamp, lambda body: "rb" in body))
+        self.assertNotEqual(lamp.state(), look)
+        self.assertEqual((result["result"], result["written"], result["look"]), ("failed", ["cfg"], "left"))
+
+    def refusing(self, lamp, answer, then=None):
+        """The lamp answers the image upload with `answer`; `then(lamp)` runs after it."""
+        def run(command, **kwargs):
+            lamp.arrive("OTA", command[-1])
+            if then:
+                then(lamp)
+            return SimpleNamespace(returncode=0, stdout=answer, stderr="")
+        lamp.run = run
+
+    def test_an_upload_refused_for_access_leaves_the_look_untouched(self):
+        lamp, look, result = self.deploy(
+            set(), setup=lambda lamp: self.refusing(lamp, "<h2>Access Denied</h2>Please unlock OTA"))
+        self.assertEqual(lamp.state(), look)
+        self.assertEqual((result["result"], result["stage"], result["look"]), ("failed", "flash", "untouched"))
+        self.assertIn("refused access before the upload began", result["reason"])
+
+    def test_a_refused_upload_after_which_the_lamp_stops_answering_is_not_called_untouched(self):
+        lamp, _, result = self.deploy(set(), setup=lambda lamp: self.refusing(
+            lamp, "<h2>Update failed!</h2>The upload was cut", then=lambda lamp: setattr(lamp, "down", True)))
+        self.assertEqual((result["result"], result["stage"], result["look"]), ("failed", "flash", "left"))
+        self.assertIn("could not be put back", result["reason"])
+
     def test_a_refused_upload_whose_undo_does_not_bring_the_look_back_is_not_called_untouched(self):
         # The lamp refuses the image once the upload has begun (WLED has reset the segments by then) and does not take
         # the effect of the look written back after the restart that undoes that reset.
         def setup(lamp):
-            def run(command, **kwargs):
-                lamp.arrive("OTA", command[-1])
-                return SimpleNamespace(returncode=0, stdout="<h2>Update failed!</h2>The upload was cut", stderr="")
-            lamp.run = run
+            self.refusing(lamp, "<h2>Update failed!</h2>The upload was cut")
             lamp.untaken.add("fx")
         lamp, look, result = self.deploy(set(), setup=setup)
         self.assertNotEqual(lamp.state(), look)
@@ -205,13 +263,13 @@ class ReadFaults(unittest.TestCase):
     def test_a_lamp_that_stops_answering_costs_two_long_reads_not_four(self):
         lamp, _, result = self.deploy({("/presets.json", n) for n in ALWAYS if n >= 3})
         self.assertEqual(result["result"], "failed")
-        self.assertEqual(len([r for r in lamp.requests if r[:2] == ("GET-FAILED", "/presets.json")]), 2)
+        self.assertEqual([r[2] for r in lamp.requests if r[:2] == ("GET-FAILED", "/presets.json")], [60, 60])
 
     def test_a_lamp_that_stops_answering_at_a_file_read_costs_two_long_reads_not_four(self):
         lamp, _, result = self.deploy(set(), bundle={"vid": OLD, "files": (("squid-eyes.gif", gif("squid-ink.gif")),)},
                                       down=("/squid-eyes.gif", 1))
         self.assertEqual(result["result"], "failed")
-        self.assertEqual(len([r for r in lamp.requests if r[:2] == ("GET-FAILED", "/squid-eyes.gif")]), 2)
+        self.assertEqual([r[2] for r in lamp.requests if r[:2] == ("GET-FAILED", "/squid-eyes.gif")], [60, 60])
 
     def test_one_dropped_read_at_the_start_of_install_does_not_fail_the_rollout(self):
         lamp, _, result = self.deploy({("/presets.json", 3)})
