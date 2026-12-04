@@ -1537,6 +1537,10 @@ def _cmd_install(a, access=None):
             held = None
     # deploy recalls nothing on screen (operator, 2026-12-01: "Stay on look"); a hand-run install checks every preset.
     walk = getattr(a, "recall", True)
+    if a.presets and walk:
+        with open(a.presets) as stream:
+            if not any(json.load(stream).values()):
+                sys.exit("REFUSED: no testable presets")
     recall = walk and a.presets and held != json.load(open(a.presets))
     playing = get(a.host, "/json/state") if a.presets else None
     look = playing if getattr(a, "restore", False) else None
@@ -1774,6 +1778,8 @@ def effect_id_mismatches(host, effects):
     registers with addEffect(255, ...), so WLED assigns the IDs at boot and a WLED update that shifts its mode table
     would silently point every preset at a stock effect of the same number: the names behind the IDs are checked."""
     want, eff = json.load(open(effects)), get(host, "/json/eff")
+    if not want:
+        raise ValueError("empty effect map: no effect IDs checked")
     wrong = []
     for fx, name in sorted(want.items(), key=lambda kv: int(kv[0])):
         got = eff[int(fx)] if int(fx) < len(eff) else "<out of range>"

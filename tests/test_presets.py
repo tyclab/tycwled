@@ -11,6 +11,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "glorb"))
 import mkpalettes as mk  # noqa: E402
+from test_look import LampCase, wired  # noqa: E402
+import wledlab  # noqa: E402
 
 FACTORY = json.load(open(os.path.join(HERE, "..", "glorb", "factory-0.14.4-GLORB.1.3", "presets.json")))
 PORT = json.load(open(os.path.join(HERE, "..", "glorb", "wled16-port", "presets.json")))
@@ -241,6 +243,19 @@ class Translation(unittest.TestCase):
                 self.assertEqual(ps["pal"], slot_for[fs["pal"]],
                                  f"preset {k}: factory palette {fs['pal']} should map to custom "
                                  f"{slot_for[fs['pal']]}, found {ps['pal']}")
+
+
+class EmptyChecks(LampCase):
+    def test_empty_effect_map_is_refused(self):
+        path = os.path.join(self.dir, "effects.json")
+        with open(path, "w") as stream:
+            json.dump({}, stream)
+        with wired(self.moon()), self.assertRaisesRegex(ValueError, "empty effect map"):
+            wledlab.effect_id_mismatches("lamp", path)
+
+    def test_empty_presets_are_refused(self):
+        with self.assertRaisesRegex(SystemExit, "no testable presets"):
+            self.install(self.moon(), {"0": {}})
 
 
 if __name__ == "__main__":
