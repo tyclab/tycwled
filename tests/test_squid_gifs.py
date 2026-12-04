@@ -92,6 +92,13 @@ class Generator(unittest.TestCase):
                     self.assertEqual(code, 0)
                     self.assertIn("decodes to", output)
 
+    def test_decoder_verdict_names_processed_indexed_frames(self):
+        rendered = self.loop(rgb=base64.b64encode(b"\xff\xff\xff").decode())
+        code, output = self.generate({"proof": rendered}, decoded=b"\xff\x73\x73")
+        self.assertEqual(code, 0)
+        self.assertIn("decodes to the processed indexed frames", output)
+        self.assertNotIn("decodes to the rendered frames", output)
+
     def test_renderer_frames_require_successful_completion(self):
         rendered = '<pre id="out">' + json.dumps({"proof": self.loop()}) + '</pre>'
         answer = SimpleNamespace(stdout=rendered.encode(), stderr=b"renderer failed", returncode=9)

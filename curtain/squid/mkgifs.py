@@ -269,7 +269,7 @@ def main():
                 sys.exit(f"{name}: decoder failed (exit {decoded.returncode})\n" + decoded.stderr.decode("utf-8", "replace")[-600:])
             got = decoded.stdout
             want = b"".join(bytes(pal[i]) for f, pal in zip(frames, shown) for i in f)
-            check = "decodes to the rendered frames" if got == want else "DECODE MISMATCH"
+            check = "decodes to the processed indexed frames" if got == want else "DECODE MISMATCH"
             bad += got != want
         print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, {check}")
     sys.exit(1 if bad else 0)
