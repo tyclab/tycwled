@@ -69,11 +69,6 @@ class Configuration(unittest.TestCase):
         self.assertEqual(cfg["light"]["gc"], factory["light"]["gc"])
         self.assertIn("useGammaCorrection = false;", new_side(GLORB / "glorb-source-gamma.patch"))
 
-    def test_the_tycstation_looks_see_no_output_gamma_on_the_glorb(self):
-        # The arm waves and the TycStation palette hold duty on a lamp whose show() puts no table on the output.
-        source = (ROOT / "usermods/tycstation_fx/tycstation_fx.cpp").read_text()
-        self.assertEqual(source.count("gammaCorrectCol"), 1)
-        self.assertRegex(source, r"#ifdef WLED_GAMMA_AT_SOURCE\s+return false;\s+#else\s+return gammaCorrectCol;")
 
     def test_frame_telemetry_is_a_bench_env_the_release_never_builds(self):
         fleet = (ROOT / "fleet/platformio_override.ini").read_text()

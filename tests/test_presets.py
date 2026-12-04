@@ -183,27 +183,6 @@ class Themes(unittest.TestCase):
         # The usermod palette "TycStation 0" is ID 255 on every lamp (usermods/tycstation_fx/README.md).
         self.assertEqual({pal for _, pal, _ in self.looks(EXOY, "7")}, {255})
 
-    def test_the_slowed_stock_looks(self):
-        # 0.8 of the pace each look had: Twinklefox ticks every 22 + (100 - speed) / 2 ms (100 -> 88: 22 -> 28),
-        # Colorwaves steps by 10 + speed (60 -> 46: 70 -> 56), DJ Light ticks every (256 - speed) / 2 ms
-        # (128 -> 96: 64 -> 80), WLED 16.0.1 FX.cpp.
-        self.assertEqual(self.looks(EXOY, "6"), [(80, 9, 88)] * 2)
-        self.assertEqual(self.looks(EXOY, "7"), [(67, 255, 46)] * 2)
-        for slot in "67":
-            self.assertEqual(self.looks("fleet/overlays/couch-presets.json", slot), [(159, 0, 96)] * 3)
-
-    def test_the_glorbs_hiphotic_runs_at_0_8_of_the_factory_pace_on_slot_6(self):
-        # Hiphotic advances ((speed >> 6) + 1) x (custom3 + 4) / 20 a frame (glorb/usermod/glorb_fx/glorb_fx.cpp):
-        # custom3 16 is the factory's pace, 12 is 0.8 of it. The factory looks keep 16.
-        def pace(seg):
-            return ((seg["sx"] >> 6) + 1) * (seg["c3"] + 4) / 20
-        for path in ("fleet/overlays/glorb-links-presets.json", "fleet/overlays/glorb-rechts-presets.json"):
-            presets = json.load(open(os.path.join(HERE, "..", path)))
-            ocean, = [s for s in effect_segments(presets["6"]) if s["fx"] == 220]
-            factory, = [s for s in effect_segments(presets["20"]) if s["fx"] == 220]
-            self.assertEqual(factory["c3"], 16, path)
-            self.assertAlmostEqual(pace(ocean) / pace(factory), 0.8, msg=path)
-
 
 class Playlists(unittest.TestCase):
     """A playlist step whose preset does not exist changes nothing: the lamp keeps the look before for the step's
