@@ -204,6 +204,14 @@ class Families(unittest.TestCase):
             if gc is not MISSING:
                 check(path, gc, gc.get("val", FAMILIES[own[path]]["cfg"]["light.gc.val"] if path in own else MISSING))
 
+    def test_an_observed_image_is_one_the_family_names(self):
+        # What a lamp ran when it was read is a dated observation; it need not be the image the cfg files ask for.
+        for key, family in FAMILIES.items():
+            if "observed" in family:
+                seen = family["observed"]
+                self.assertEqual(len([image for image in family["images"]
+                                      if image["info"] == seen["info"] and image["cfg"] == seen["cfg"]]), 1, key)
+                self.assertRegex(seen["date"], r"\A\d{4}-\d{2}-\d{2}\Z")
 
 class CfgFiles(unittest.TestCase):
     def test_every_cfg_file_is_one_familys_or_named_as_outside_the_contract(self):
@@ -508,6 +516,10 @@ class FleetBuilds(unittest.TestCase):
                     continue
                 self.assertNotEqual(now, was, (key, name))
 
+    def test_every_family_is_run_on_one_kind_of_build(self):
+        both = [contract.families_of(DOC, at_source) for at_source in (True, False)]
+        self.assertEqual(sorted(both[0] + both[1]), sorted(FAMILIES))
+        self.assertTrue(all(both))
 
 @unittest.skipUnless(os.path.exists(DATABASE) and shutil.which("c++"), "needs a built fleet compile database and c++")
 class ConfiguredSource(unittest.TestCase):

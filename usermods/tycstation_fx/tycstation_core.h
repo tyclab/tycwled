@@ -8,7 +8,8 @@
 namespace tycfx {
 
 constexpr float kPi = 3.14159265f, kTau = 6.28318531f;
-// Mixed website anchors, position/R/G/B, mirrored back to blue. Pure blue/red lamp anchors are not implemented.
+// The TycStation palette: position, R, G, B. draw.js's gradient (B, V at 48 %, R) over the first half, mirrored back to
+// blue over the second, so an effect that runs round the palette meets no seam.
 constexpr uint8_t kStops[20] = {0, 90, 162, 255, 61, 139, 108, 240, 128, 255, 74, 61,
                                 195, 139, 108, 240, 255, 90, 162, 255};
 // WLED's table 2.8 (colors.cpp calcGammaTable; fleet/colour-contract.md, Curves).

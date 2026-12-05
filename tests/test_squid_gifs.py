@@ -110,6 +110,28 @@ class Generator(unittest.TestCase):
         self.assertIn("renderer failed", str(result.exception.code))
 
 
+def gif_delays(raw):
+    pos = 13 + (3 * (2 << (raw[10] & 7)) if raw[10] & 0x80 else 0)
+    delays, pending = [], None
+    while raw[pos] != 0x3B:
+        if raw[pos] == 0x21:
+            if raw[pos + 1] == 0xF9:
+                assert raw[pos + 2] == 4 and pending is None, "one control block per image"
+                pending = int.from_bytes(raw[pos + 4:pos + 6], "little") * 10
+            pos += 2
+        else:
+            assert raw[pos] == 0x2C and pending is not None, "each image has a delay"
+            delays.append(pending)
+            pending = None
+            flags = raw[pos + 9]
+            pos += 11 + (3 * (2 << (flags & 7)) if flags & 0x80 else 0)
+        while raw[pos]:
+            pos += 1 + raw[pos]
+        pos += 1
+    assert pending is None, "control block without an image"
+    return delays
+
+
 class SquidGifs(unittest.TestCase):
     def test_every_loop_has_its_lamps_size_and_frame_count(self):
         for path, (width, height, frames, _) in GIFS.items():
@@ -160,6 +182,18 @@ class SquidGifs(unittest.TestCase):
             front = re.search(r"ball: \{ front: (\d+),", f.read())
         self.assertEqual(int(front.group(1)), ROOM_COLUMN, "LOOK.ball.front in draw.js")
 
+    def test_glorb_arm_wave_frame_delays_do_not_exceed_one_draw_period(self):
+        # File arithmetic: every stored frame delay is at most 1000 // fps ms of the GLORB cfg (23 ms at fps 42).
+        with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
+            fps = json.load(f)["hw"]["led"]["fps"]
+        for path in GLORB_ARMS.values():
+            raw = read(path)
+            delays = gif_delays(raw)
+            self.assertTrue(delays, path)
+            self.assertEqual(len(delays), wledlab.gif_frames(raw), path)
+            for frame, delay in enumerate(delays):
+                with self.subTest(path=path, frame=frame):
+                    self.assertLessEqual(delay, 1000 // fps)
 
     def test_modeled_channel_steps_at_brightness_45_stay_within_two_counts(self):
         # Apply the modeled brightness scaling to the decoded file pixels.

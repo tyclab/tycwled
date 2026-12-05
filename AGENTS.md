@@ -23,7 +23,7 @@ Before describing or changing colour values (gamma, palettes, GIFs, preset colou
 realtime streams or `light.gc`), read the [colour contract](fleet/colour-contract.md).
 `fleet/colour-contract.json` records each family's curve, where it acts and its
 origin. State a lamp's curve there only; link to it and use its words elsewhere.
-`light.gc` does not locate a table. The choice of fleet curve is undocumented here.
+`light.gc` does not locate a table. Which curve the lamps run is the owner's open decision.
 
 Keep code/config comments at or below 20% of nonblank lines; preserve licenses,
 tool directives and runtime descriptions. Only the operator may grant a documented,
