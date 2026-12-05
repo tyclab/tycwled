@@ -1,7 +1,9 @@
 # Syslog events
 
-This usermod sends selected WLED events as RFC3164 UDP messages: startup,
-crashes, network changes, low heap, updates and state changes.
+This usermod sends selected WLED events as RFC3164 UDP messages: boot with its
+reset reason, the crash record of the previous run, the first Wi-Fi connection
+and each reconnect after a loss, low heap and its recovery, OTA start and
+failure, WLED error codes, live-override changes and a periodic status line.
 UDP delivery is not acknowledged.
 
 ## Configure

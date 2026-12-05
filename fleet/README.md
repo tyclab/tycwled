@@ -5,6 +5,9 @@ This directory builds firmware and packages lamp content into release bundles.
 in `lamps.yml`. Read `/tyclamps.json` and `/json/info` on a controller for its state.
 
 Controller addresses and hardware IDs are in the private inventory.
+The syslog host (the Loki `host` label) of each of the five fleet lamps is the first label of its host name in
+the rollout repository's `lamps.yml`: `wled-couch`, `wled-moon`, `wled-glorb-links`, `wled-glorb-rechts` and
+`tyccurtain` (read in Loki on 2026-12-05).
 
 Read the [colour contract](colour-contract.md) before changing colour content.
 
@@ -37,6 +40,11 @@ new WLED version can migrate its configuration schema on boot.
 
 Remove a patch only when the fleet's pinned
 release includes its fix.
+
+The Exoy and cube builds apply all five patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
+tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
+repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
+that pin moves.
 
 | Patch                                                                                                                    | Fixes                                                                                                                                        | Upstream                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -126,6 +134,8 @@ after the 0.15 migration) refuses an upload from another subnet ("Access Denied"
 subnet.") and changes nothing: first post `{"ota": {"same-subnet": false}}` with `wledlab.py install --cfg`, or
 flash from the lamp's subnet.
 
+The fleet's settings PIN and OTA password are stored per device in OpenBao's `secret/hatyc/creds` by tycpve's
+`bao:seed-wled-security` job.
 Credentials: [protected maintenance](../README.md#protected-fleet-maintenance).
 
 ## Configuration and wiring
@@ -133,8 +143,21 @@ Credentials: [protected maintenance](../README.md#protected-fleet-maintenance).
 The overlays below rely on #5885's partial-config fix (`patches/5885-partial-config.patch`, in every
 fleet build since 2610050), so apply them only to such a build.
 
+The overlays of the couch, the curtain and the Moon write no relay setting and no microphone type or pin, and the
+Moon's writes no output: these stay in each controller's own cfg. Read from `/json/cfg` (HTTP GET) on 2026-12-05: TycCouch
+(DOM-WLE-A) relay pin 12 `rev: false`, digital mic type 1 on 26/5/21; TycCurtain (GL-C-618WL) relay pin 18
+`rev: false`, PDM mic type 5 on 32/15; TycMoon relay pin 2 `rev: false`, 64 LEDs as 8 × 8 on GPIO 18.
+This README until 2026-12-04 explained `rev: false` as the ticked Invert box, which the GL-C-618WL manual
+prescribes: WLED loads the key as the opposite of its relay mode (WLED 16.0.1 `cfg.cpp`:
+`rlyMde = !relay["rev"]`). It recorded TycMoon as an ESP32 with 8 MB flash in the 4 MB layout. The manual and
+the flash layout were not re-read.
+
 - On the curtain's GL-C-618WL (`fleet_gledopto`, an Ethernet build run on Wi-Fi), preserve the Wi-Fi settings and
-  use the controller's Wi-Fi MAC for the host reservation.
+  use the controller's Wi-Fi MAC for the host reservation. Ethernet is off (`eth.type` 0 in the overlay, read
+  from the curtain on 2026-12-05). Recorded when it was switched off (commit `574f2cf`, 2026-10-05): the idle
+  Gledopto Ethernet driver held about 23 KB of heap, which the 68 × 42 canvas, the Image effect's GIF decoder
+  (about 24 KB) and the sound-reactive 2D effects need; with it on, effects failed with "effect RAM depleted"
+  (syslog error code 8).
 
 For the curtain overlay:
 Apply it with
@@ -144,6 +167,16 @@ Set `CURTAIN_HOST` to the address from the private inventory.
 ```sh
 python3 wledlab.py install --host "$CURTAIN_HOST" --cfg curtain/h70b5-gledopto.json --credentials-file /path/to/private-curtain.json
 ```
+
+No bundle carries the curtain's ledmap and `deploy` installs none. After a filesystem loss or a controller change:
+
+```sh
+python3 wledlab.py install --host "$CURTAIN_HOST" --ledmap curtain/ledmap.json --credentials-file /path/to/private-curtain.json
+```
+
+Without a `ledmap.json` on the controller the cfg matrix applies: three 20 × 26 panels at
+x = 40 / 20 / 0 in output order, vertical, string 0 on the right, a 60 × 26 canvas of
+evenly spaced strings and rows.
 
 The cable's 36 V and GND conductors and the three panels'
 converter boards stay as built; GND is shared between the controller and the panels.
