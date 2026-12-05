@@ -6,6 +6,10 @@ The original instruction excerpts use `firmware_gma_83_debug.bin`, SHA-256
 Effect implementations are in [`glorb_fx.cpp`](../../usermod/glorb_fx/glorb_fx.cpp);
 the `dis_*.txt` files beside this record contain the original instruction excerpts.
 
+Sections 1 to 10 of this record, which `glorb_fx.cpp` names as its source (image segments and mode table,
+helper addresses, segment record layout, the six routines, sound input, the GLORB usermod, the LED map),
+are in `git show a19e41d:glorb/experiments/2026-08-31-reversing/NOTES.md`.
+
 ## 11. Factory palettes and current estimates
 
 The palette table in the factory `firmware_gma_83.bin` image

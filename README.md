@@ -38,6 +38,12 @@ Check the IDs (`GET /json/eff`) before running `install` on a new build.
 The command below is for a build whose IDs match `glorb/wled16-port/effects.json`.
 For other IDs, supply matching local copies of both the preset file and effect map.
 
+The command installs the reference port: `glorb/wled16-port/presets.json` holds the ported factory presets under
+the factory's slot numbers. A fleet GLORB holds `fleet/overlays/glorb-links-presets.json` or
+`fleet/overlays/glorb-rechts-presets.json` from its release bundle: on a fleet lamp leave out `--presets`.
+`deploy` reports a lamp `current` when its build number and done marker match and does not check the installed
+files, so a later rollout of the same release does not put the fleet presets back.
+
 ```sh
 python3 wledlab.py install --host "$LAMP_HOST" \
   --ledmap glorb/wled16-port/ledmap.json \
