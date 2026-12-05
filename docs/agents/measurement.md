@@ -3,8 +3,11 @@
 What a colour value means on each lamp family, where its curve acts and what a realtime stream gets is in
 the [colour contract](../../fleet/colour-contract.md): read it before any statement about gamma, on any lamp.
 
-- The recorded GLORB/S3 setup required `I2S_USE_16BIT_SAMPLES` for a usable PDM response.
-  Preserve the flag for that build; the hardware-wide mechanism was not established.
+- The GLORB's PDM mic (ESP32-S3) needs `-D I2S_USE_16BIT_SAMPLES` in
+  `glorb/usermod/glorb_fx/platformio_override.ini`; keep the flag across WLED version changes. Recorded on both
+  lamps (commit `a0fc459`, 2026-09-11): with WLED's 32-bit samples `/json/info` read `PDM digital - quiet`, the AGC
+  gain stayed at `1.00 x` and the sound-reactive effects stayed black; with the flag the AGC gain followed an
+  independent sound-level meter. The mechanism was not established.
 - 0.14 writes effects THROUGH the ledmap: the 40 unmapped cells drop writes and read black —
   energy sinks in fade/blur loops. The usermod reproduces this via `glorb_cellMapped()` in
   `glorb_fx.cpp`; do not remove that gating.

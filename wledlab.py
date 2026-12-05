@@ -15,6 +15,8 @@ Subcommands
                    matches the reference (rate ∝ 10+sx on frame-bound effects)
   check-ledmap     compare target/reference white-fill ABL estimates and check
                    that the target file contains the byte marker `"map":[`
+                   (a GLORB that fills all 120 bus positions instead of its 80
+                   mapped cells gives an estimate ratio near 1.5)
   push-frame       push one identical frame to both lamps (per-LED JSON API,
                    inverse gamma for a lamp that gamma-corrects that input:
                    0.14, or fleet_glorb while its gc.col is not 1)

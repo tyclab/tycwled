@@ -114,6 +114,8 @@ class Content(unittest.TestCase):
                          ["a private network address"])
         self.assertEqual(guard.findings("fleet/other.ini", define), ["a private network address"])
 
+
+class Published(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

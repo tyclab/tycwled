@@ -23,6 +23,18 @@ import check_image_heap as heap  # noqa: E402
 DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED-v16.0.1" / "compile_commands.json"))
 
 
+def new_side(path):
+    """Each hunk's patched lines, hunk after hunk."""
+    hunks, lines = [], None
+    for line in path.read_text().splitlines():
+        if line.startswith("@@"):
+            lines = []
+            hunks.append(lines)
+        elif lines is not None and line[:1] in (" ", "+"):
+            lines.append(line[1:])
+    return ["\n".join(hunk) + "\n" for hunk in hunks]
+
+
 def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, files_open=0):
     return {"rc": 0, "guard": {"purges": purges}, "phases": [{"phase": "stall_held", "files_open": files_open}], "stall": {
         "mode_after": mode, "decoder_frees_stalled": frees, "decoder_allocs_stalled": allocs_stalled,
@@ -31,6 +43,31 @@ def stall(purges, mode, frees=1, allocs_stalled=0, allocs_after=1, frames=200, f
 
 PURGE = "45,580 B squeeze: no heap guard purge, the segment keeps the Image effect"
 RELEASE = "45,580 B squeeze: decoder and file given back once, reloaded once after, frames run again"
+
+
+class Patches(unittest.TestCase):
+    def test_each_planted_fault_hits_the_committed_patches_once(self):
+        hunks = [hunk for path in heap.PATCHES for hunk in new_side(path)]
+        for fault, (old, _) in heap.FAULTS.items():
+            self.assertEqual(sum(hunk.count(old) for hunk in hunks), 1, fault)
+
+    def test_only_the_image_patches_touch_the_image_loader_and_wled_loop_calls_the_idle_release(self):
+        sets = ("fleet/patches", "glorb/patches", "fleet/bench")  # every image's, the GLORB's, the bench env's
+        for path in sorted(p for d in sets for p in (ROOT / d).glob("*.patch")):
+            files = {line[6:] for line in path.read_text().splitlines() if line.startswith("+++ b/")}
+            if path.name == "image-heap-floor.patch":
+                self.assertEqual(files, {"wled00/image_loader.cpp", "wled00/wled.cpp", "wled00/fcn_declare.h"})
+                self.assertIn("+  releaseIdleImage();", path.read_text())
+            elif path.name == "image-file-buffer.patch":
+                self.assertEqual(files, {"wled00/image_loader.cpp"})
+            else:
+                self.assertNotIn("wled00/image_loader.cpp", files, path.name)
+
+    def test_the_release_runs_the_check(self):
+        workflow = (ROOT / ".github/workflows/fleet-release.yml").read_text()
+        for path in ("fleet/check_image_heap.py", "fleet/image_heap/**"):
+            self.assertEqual(workflow.count(f"      - {path}\n"), 2, path)  # push and pull_request
+        self.assertIn("python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json", workflow)
 
 
 class Verdicts(unittest.TestCase):

@@ -2,7 +2,8 @@
 
 [`colour-contract.json`](colour-contract.json) says what a written colour value means on each lamp family and where
 the family's curve acts. A lamp's curve belongs here: a README or a comment links to this page and states none of
-its own. The contract records observed settings and makes no decision about changing them.
+its own. It records what the lamps run and chooses nothing: which curve they run is the owner's open decision (last
+section).
 
 Read it before you state or change anything about colour values, gamma, palettes, GIFs, or what a lamp does with a
 byte. The file is JSON because every test, overlay and bundle table here is read with Python's standard library, and
@@ -182,7 +183,7 @@ A record, not a design:
 | `exoy`               | The overlays write 2.8 since 2026-11-18 (commit 893bc4e: "as TycDodeca ran them"). The two controllers that drove the lamps from 2026-11-18 to 2026-11-20 read 2.2 as they came, on factory WLED 16.0.1, on 2026-11-17. The factory value of the controllers in service since 2026-11-20 is not recorded.                                                                                                                                                    |
 | `glorb`              | 2.8 is the factory firmware's setting (WLED 0.14.4; glorb/factory-0.14.4-GLORB.1.3/cfg.json).                                                                                                                                                                                                                                                                                                                                                                |
 | `cube`               | No file of this repository sets light.gc.val 2.8 on the cube; where it comes from is not recorded here.                                                                                                                                                                                                                                                                                                                                                      |
-| decision             | This repository records no rationale choosing 2.8 over 2.2. The contract records observed settings and makes no decision about changing them.                                                                                                                                                                                                                                                                                                                |
+| decision             | None is recorded: no commit or file of this repository holds a decision for 2.8 or for 2.2. Which curve the lamps run is the owner's open decision.                                                                                                                                                                                                                                                                                                          |
 | sources              | WLED v0.14.4 wled00/wled.h:345 and v0.15.4 wled00/wled.h:399: `gammaCorrectVal _INIT(2.8f)`; WLED v16.0.1 wled00/wled.h:414: `gammaCorrectVal _INIT(2.2f)`; wledlab.py cfg_migrate_015_to_16: no key under light.gc or if.live.no-gc among its changes; tycwled commit 8a2f624, fleet/README.md:409-481 (retained migration and controller-swap record); the flash snapshots of 2026-10-05 and 2026-11-17 (private, outside git): /json/cfg before and after |
 
 <!-- origin: end -->

@@ -53,6 +53,10 @@ The row and column blur helpers at `0x420178e4` and `0x42017a20` use `keep = 255
 `seep = amount >> 1` and a saturating byte add at `0x4214ea14`. For fade, the non-video path
 at `0x4214fff4` uses `(v * (256 - fadeBy)) >> 8`. The original `color_blend` returns
 the endpoints at weights 0 and 255 and otherwise weights the channels by `255-blend` and `blend`.
+WLED 16.0.1 differs: `fast_color_scale` (`wled00/colors.h:96`) computes `(v * scale) >> 8`, `color_blend`
+(`wled00/colors.cpp:20`) weights the channels by `256-blend` and `blend+1`, and its trig helpers are `sin8_t` and
+`sin16_t` (`wled00/fcn_declare.h:561-563`), not FastLED's `sin8_C` and `sin16_C`. `glorb_fx.cpp` carries the
+original helpers.
 The historical Hiphotic comparison recorded a simulated mean-V increase of 6.1% and a liveview
 mean-V increase of 5.9%. In a Colorwaves hue census, factory bins 24 and 25 held shares 0.366
 and 0.178, with 0.26 at the red end. The port had shares 0.733 and 0.267 in bins 24 and 25.
@@ -61,8 +65,8 @@ Black Hole, Frizzles and Tartan call `color_add` (`0x42026220`) with `fast = 0`.
 sum exceeds 255, this path divides each channel sum times 255 by the largest sum, truncating.
 The per-channel saturating branch serves a different flag value. On the recorded set of 2,048
 original calls, the port helper returned the recorded value 2,048 times and WLED 16's default
-ratio-preserving formula returned it 340 times. The private inputs and results are in
-`TycVirtualLab-private/glorb-six-effects-20261114/oracle-color-add/`.
+ratio-preserving formula returned it 340 times ([summary](verify-20261114-six-effects-virtual.log)).
+The oracle's inputs are in private storage.
 
 ## 13. Black Hole liveview and hardware sweeps
 
@@ -127,8 +131,7 @@ results are in `TycVirtualLab-private/glorb-palette-oracle-20261114/{comparison,
 With the palette source at `a300280`, the host replay retained the 48 short effect frames
 and 4,201 SR-off Running frames. The separate SR-on replay compared all 4,201 original and
 host frames, logical and mapped RGB plus segment state, with 4,201 processed-volume reads.
-The private record is `TycVirtualLab-private/glorb-palette-sron-replay-20261114/public-result-draft.json`.
-The `input_sha256` field in that record identifies the input file.
+[Recorded SR-on replay](verify-20261114-palette-sron-host.json): its `input_file_sha256` field identifies the input file.
 
 ## 14 November 2026 renderer comparisons
 
@@ -138,10 +141,10 @@ WLED APIs. Both sides received the expanded palette, preset, clock and processed
 Each long case covered 4,201 frames through 100.000 scripted seconds. Each frame comparison
 covered logical RGB, mapped RGB and 12 bytes of segment state.
 
-| Port source and case                                  | Recorded result                                                                                                                                                                                   | Private records under `TycVirtualLab-private/`                                                  |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Running, `c20dc6a3…` source SHA-256, p4 SR off/on     | 4,201 frames matched per case. The baseline's first green byte was 14 against original 24 (off) and 23 (on).                                                                                      | `glorb-running-phase-20261114-v3/`, four `*-comparison.json` files and six `capture.json` files |
-| `c54b327`, five effects, each with `check1` clear/set | 4,201 frames matched in each of ten cases. A one-bit change in the mapped bus was rejected at frame 2,100 in each case. Only Colorwaves with `check1` set read the supplied volume (4,201 reads). | `glorb-six-effects-20261114/verify-table.json`, `runs/original/` and `runs/host/`               |
+| Port source and case                                  | Recorded result                                                                                                                                                                                   | Summary here; private records under `TycVirtualLab-private/`                                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Running, `c20dc6a3…` source SHA-256, p4 SR off/on     | 4,201 frames matched per case. The baseline's first green byte was 14 against original 24 (off) and 23 (on).                                                                                      | [Summary](verify-20261114-running-virtual-long.json); `glorb-running-phase-20261114-v3/`, four `*-comparison.json` files and six `capture.json` files |
+| `c54b327`, five effects, each with `check1` clear/set | 4,201 frames matched in each of ten cases. A one-bit change in the mapped bus was rejected at frame 2,100 in each case. Only Colorwaves with `check1` set read the supplied volume (4,201 reads). | [Summary](verify-20261114-six-effects-virtual.log); `glorb-six-effects-20261114/verify-table.json`, `runs/original/` and `runs/host/`                 |
 
 The five-effect set used Colorwaves p1, Hiphotic p2, Frizzles p7, Black Hole p11 and Tartan p12.
 The older host baseline differed at Frizzles frame 1, pixel 70 blue (225/224), Black Hole frame 2,

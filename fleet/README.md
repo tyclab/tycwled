@@ -211,6 +211,9 @@ The controller has a separate USB supply.
 The middle converter failed during that test and was replaced with the same
 kind of board. No per-board power rating is recorded here.
 
+Keep the per-output limits at or below 2500 mA at `ledma` 30: the full-white test at 4000 mA and `ledma` 15
+tripped the adapter, and the middle converter failed in it.
+
 ## Remote
 
 The release bundle ships [remotes.json](remotes.json) as the final configuration overlay.
