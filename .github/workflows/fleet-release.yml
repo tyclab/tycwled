@@ -1,33 +1,22 @@
 ---
 name: Fleet release
 
-# A tag fleet-<YYMMDDN>-<short sha> on a commit of main publishes the fleet family's bundle as its release: the images
-# whose sources changed since the previous bundle are built with vid YYMMDDN, the others carried (fleet/README.md, Release).
-# Pull requests and main pushes that change the build build every image without publishing; main's runs fill the cache.
+# A push to main releases the fleet family when the bundle of its commit differs from the newest published one: an image
+# whose source changed or whose published build lacks its record, or any lamp content the manifest lists (cfg, presets,
+# files, the tool). `bundle.py release` decides and names the tag fleet-<YYMMDDN>-<short sha>; this run builds those
+# images with vid YYMMDDN, the others carried, publishes the release and rings tyclamps (fleet/README.md, Release). A
+# push with no difference says so in one line and builds nothing. A tag pushed by hand on a commit of main publishes
+# that commit's bundle. Pull requests that change the build build every image without publishing.
 on:
   push:
     branches: [main]
     tags: ["fleet-*"]
-    paths:
-      - .github/workflows/fleet-release.yml
-      - fleet/build.sh
-      - fleet/check_glorb_mic_filter.py
-      - fleet/check_glorb_engine.py
-      - fleet/check_glorb_envelope.py
-      - fleet/check_glorb_icache.py
-      - fleet/check_colour_contract.py
-      - fleet/colour-contract.json
-      - fleet/platformio_override.ini
-      - fleet/patches/**
-      - fleet/check_image_heap.py
-      - fleet/image_heap/**
-      - glorb/patches/**
-      - glorb/usermod/**
-      - usermods/**
   pull_request:
     paths:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
+      - fleet/bundle.py
+      - wledlab.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
@@ -45,9 +34,11 @@ on:
 permissions:
   contents: read
 
+# Release runs (main pushes and tags) run one at a time in the order they came and none is cancelled, so two merges
+# close together get two increasing stamps. A pull request's runs queue the same way, per pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('fleet-release-{0}', github.ref) || 'fleet-release' }}
+  queue: max
 
 env:
   TABLE: fleet/bundle-fleet.json
@@ -57,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       images: ${{ steps.plan.outputs.images }}
+      tag: ${{ steps.plan.outputs.tag }}
       vid: ${{ steps.plan.outputs.vid }}
       previous: ${{ steps.plan.outputs.previous }}
     steps:
@@ -64,29 +56,44 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-      - name: Check the tag and list the images whose sources changed since the previous bundle
+      - name: Decide the release and list the images it builds
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [[ $GITHUB_REF_TYPE != tag ]]; then
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
             echo "images=$(python3 fleet/bundle.py needs-build --table "$TABLE")" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           family=$(jq -r .family "$TABLE")
+          # A main push compares with the newest published bundle (a stamp above every tag's), a tag with the one before it.
+          tag=$GITHUB_REF_NAME
+          [[ $GITHUB_REF_TYPE == tag ]] || tag=$family-9999999-0000000
           previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "bundle.json")) | .tag_name' |
-            python3 fleet/bundle.py previous --family "$family" --tag "$GITHUB_REF_NAME")
+            python3 fleet/bundle.py previous --family "$family" --tag "$tag")
           if [[ -z $previous ]]; then
-            echo "::error::no published $family release with a bundle.json is older than $GITHUB_REF_NAME: every tag builds on the previous bundle"
+            echo "::error::no published $family release with a bundle.json is older than $tag: every release builds on the previous bundle"
             exit 1
           fi
           gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern bundle.json --dir previous
-          images=$(python3 fleet/bundle.py needs-build --table "$TABLE" --tag "$GITHUB_REF_NAME" \
-            --commit "$(git rev-parse HEAD)" --previous previous)
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            images=$(python3 fleet/bundle.py needs-build --table "$TABLE" --tag "$tag" \
+              --commit "$(git rev-parse HEAD)" --previous previous)
+          else
+            plan=$(python3 fleet/bundle.py release --table "$TABLE" --commit "$GITHUB_SHA" --previous previous)
+            if [[ $(jq -r .release <<< "$plan") != true ]]; then
+              echo "Nothing to release: $(jq -r '.why | join("; ")' <<< "$plan")."
+              echo "images=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            tag=$(jq -r .tag <<< "$plan")
+            images=$(jq -c .images <<< "$plan")
+            echo "Releasing $tag: $(jq -r '.why | join("; ")' <<< "$plan")."
+          fi
           echo "$previous is the previous bundle; built: $images"
-          { echo "images=$images"; echo "previous=$previous"; echo "vid=$(cut -d- -f2 <<< "$GITHUB_REF_NAME")"; } \
+          { echo "images=$images"; echo "tag=$tag"; echo "previous=$previous"; echo "vid=$(cut -d- -f2 <<< "$tag")"; } \
             >> "$GITHUB_OUTPUT"
 
   build:
@@ -126,14 +133,13 @@ jobs:
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
-          # This reads the header the build just compiled, not the image: nothing here reads a build number back from the binary.
-          vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)
-          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::the compiled source header has vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
+          vid=$(python3 fleet/bundle.py image-vid --image "fleet/out/$FLEET_ENV.bin")
+          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
       # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
       # the fleet_esp32 leg below; fleet_gledopto has no run of its own. The contract is no image input: a pull request
-      # or main push that changes it builds every image and so runs both, and no release rebuilds an image for it. A
-      # tag whose images are all carried skips this job, and with it the check, on that run.
+      # that changes it builds every image and so runs both, and no release rebuilds an image for it. A release whose
+      # images are all carried skips this job, and with it the check, on that run.
       - name: Check GLORB microphone filter, envelope, engine, memory layout and colour contract rows
         if: matrix.env == 'fleet_glorb'
         run: |
@@ -161,7 +167,9 @@ jobs:
   publish:
     needs: [plan, build]
     # A release that builds nothing (only lamp content changed) skips the build job and still publishes.
-    if: github.ref_type == 'tag' && !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result)
+    if: needs.plan.outputs.tag != '' && !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result)
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -184,11 +192,13 @@ jobs:
           mkdir -p out previous
           gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
           tar -xzf download/bundle.tar.gz -C previous
-          python3 fleet/bundle.py verify --bundle previous
+          status=0
+          python3 fleet/bundle.py verify --bundle previous --files-only || status=$?
+          [[ $status == 3 ]] || { echo "::error::previous bundle file check failed ($status)"; exit 1; }
       - name: Assemble the bundle
         run: |
           set -euo pipefail
-          python3 fleet/bundle.py build --table "$TABLE" --images out --tag "$GITHUB_REF_NAME" \
+          python3 fleet/bundle.py build --table "$TABLE" --images out --tag "$TAG" \
             --commit "$(git rev-parse HEAD)" --out bundle --previous previous
           python3 fleet/bundle.py verify --bundle bundle
       # A draft gets every asset, then is published: with release immutability on, nothing changes after that.
@@ -209,15 +219,44 @@ jobs:
 
           Each image built by this release is an asset with its .elf, which decodes its crash lines; a carried image's
           .elf is an asset of the release that built it."
-          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          # A tag pushed by hand exists; a main push's release makes its tag on $GITHUB_SHA when it is published, with
+          # this workflow's token, which starts no second run.
+          where=(--verify-tag)
+          [[ $GITHUB_REF_TYPE == tag ]] || where=(--target "$GITHUB_SHA")
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
           if [[ -z $draft ]]; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "$GITHUB_REF_NAME" --notes "$notes"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft "${where[@]}" --title "$TAG" --notes "$notes"
           elif [[ $draft == true ]]; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
           else
-            echo "::error::$GITHUB_REF_NAME is already published"
+            echo "::error::$TAG is already published"
             exit 1
           fi
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          # tyclamps rolls out only an immutable release: a mutable one is published, but this job ends red.
+          immutable=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .immutable)
+          if [[ $immutable != true ]]; then
+            echo "::error::$TAG is published but not immutable (immutable: ${immutable:-absent}): turn on release immutability in $GITHUB_REPOSITORY's settings (General, Releases), then release again; tyclamps refuses this one"
+            exit 1
+          fi
+          echo "$TAG is published and immutable"
+      # tyclamps takes the release at once: the secret is the trigger webhook of tycstation/lamp-bell, whose pipeline
+      # runs tyclamps' Renovate and deploy (tyclamps README, Release bell); the hourly schedule stays the retry. The
+      # address is a credential: the step prints the status code alone.
+      - name: Ring tyclamps
+        env:
+          ROLLOUT_HOOK_URL: ${{ secrets.ROLLOUT_HOOK_URL }}
+        run: |
+          if [ -z "${ROLLOUT_HOOK_URL:-}" ]; then
+            echo "::error::the secret ROLLOUT_HOOK_URL is not set: tyclamps takes $TAG at its hourly schedule"
+            exit 1
+          fi
+          ended=0
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$ROLLOUT_HOOK_URL" 2>/dev/null) || ended=$?
+          echo "tyclamps' bell answered ${code:-nothing} for $TAG; curl ended with ${ended}."
+          [ "$ended" -eq 0 ] || exit 1
+          case "$code" in
+            2??) ;;
+            *) exit 1 ;;
+          esac

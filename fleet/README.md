@@ -41,28 +41,39 @@ new WLED version can migrate its configuration schema on boot.
 Remove a patch only when the fleet's pinned
 release includes its fix.
 
-The Exoy and cube builds apply all five patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
+The Exoy and cube builds apply all six patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
 tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
 repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
 that pin moves.
 
-| Patch                                                                                                                    | Fixes                                                                                                                                        | Upstream                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                  | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
-| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid) | No upstream issue                                                                                                 |
-| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels           | No upstream issue or PR                                                                                           |
-| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                         | None named                                                                                                        |
+| Patch                                                                                                                    | Fixes                                                                                                                                                                | Upstream                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                                          | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
+| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid)                         | No upstream issue                                                                                                 |
+| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels                                   | No upstream issue or PR                                                                                           |
+| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                                                 | None named                                                                                                        |
+| [`build-vid.patch`](patches/build-vid.patch)                                                                             | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in | Fleet only                                                                                                        |
 
 Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
 
 ## Release
 
-The tag starts [fleet-release.yml](../.github/workflows/fleet-release.yml).
-Use a new daily sequence digit after an earlier release that day:
+A push to main releases the fleet family by itself when the bundle of its commit differs from the newest published
+release: an image whose source changed or whose published image lacks its build record, or lamp content the manifest
+lists (cfg, presets, files, the tool `wledlab.py`). [fleet-release.yml](../.github/workflows/fleet-release.yml)
+decides with `bundle.py release`, names the tag `fleet-<YYMMDDN>-<short sha>` with the next stamp of the UTC day,
+builds and publishes the release, and rings tycstation/tyclamps (the secret `ROLLOUT_HOOK_URL`; tyclamps README,
+"Release bell"), which rolls it out. A push whose bundle equals the newest release prints `Nothing to release: …`
+and builds nothing. Release runs go one at a time in order and none is cancelled, so two merges close together get
+two stamps. The stamp holds one digit for the day's count: the eleventh release of a UTC day fails with that reason,
+and main's next push after midnight UTC releases the change, since it compares with the newest published bundle.
+
+A tag pushed by hand still publishes its commit's bundle, for a re-release or after a failed run; take a digit above
+every fleet stamp of the day:
 
 ```sh
-git fetch origin
+git fetch origin --tags
 tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)
 git tag "$tag" origin/main
 git push origin "$tag"
@@ -72,17 +83,17 @@ A release of the fleet family is one bundle: `bundle.json` names each image, the
 cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
 and every file it names.
 
-A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
-[`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
-whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
+A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it), the workflow's
+own or one pushed by hand, names the commit whose bundle is published. The workflow refuses a tag whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
 release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
 never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
-the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`). An image's
+the images whose source differs from the previous bundle's (the newest earlier release with a `bundle.json`) or that lack
+the image record there (`vid_source` is not `"image-record"`). An image's
 source is the hash of the tracked files its inputs name (build script, overrides, patches, usermods and the checks its
 build runs; not the release workflow and no `README.md`), its effect map, its table entry and the WLED version. A built
-image is built with the stamp as its `vid` (the manifest names the stamp; no tool reads it back from the image) and
-is a release asset with its `.elf`; the others keep their file, `vid` and
+image is built with the stamp as its `vid`, which the tool reads back from the record the image compiles in
+([`build-vid.patch`](patches/build-vid.patch), what `/json/info` reports); it is a release asset with its `.elf`; the others keep their file, `vid` and
 `built_by`, the release whose assets hold their `.elf`. So a change to a look, the tool, a test or a document outside
 the inputs reflashes no lamp; raising an image's `epoch` rebuilds it on unchanged sources. The build fails when a listed
 file is not tracked, when a preset names an effect id that is neither WLED's own nor in its image's effect map, or when
@@ -98,17 +109,21 @@ with `index.`: WLED restarts on an upload whose name holds `cfg.json`, never ser
 
 Deployment uses the family bundles pinned in tycstation/tyclamps.
 For a manual recovery,
-set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory and `VID` to the build number the image was
-built with (`WLED_VID` of `fleet/build.sh`, without it the build day as `YYMMDD0`, or the image's `vid` in the
-release's `bundle.json`). Flash one lamp at a time and stop if it does not come back.
+set `COUCH_HOST` or `GLORB_LEFT_HOST` from the private inventory. Flash one lamp at a time and stop if it does not
+come back.
 
 ```sh
-python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --expected-vid "$VID" --release ESP32 --credentials-file /path/to/private-couch.json
-python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --expected-vid "$VID" --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
+python3 wledlab.py flash --host "$COUCH_HOST" --firmware fleet/out/fleet_esp32.bin --release ESP32 --credentials-file /path/to/private-couch.json
+python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_glorb.bin --release ESP32-S3_8MB_qspi --credentials-file /path/to/private-glorb-left.json
 ```
 
-`flash` fails when the lamp reports another build number than `--expected-vid` after the upload. When the
-lamp reported that number before the upload too, the check cannot show which image booted; the flash prints so.
+`flash` reads the build number from the record the image compiles in ([`build-vid.patch`](patches/build-vid.patch)),
+refuses before the upload when `--expected-vid` names another, and fails when the lamp reports another number after
+the upload. An image built before that patch carries no record: `flash` then needs `--expected-vid`, the number the
+image was built with (`WLED_VID` of `fleet/build.sh`, without it the build day as `YYMMDD0`, or the image's `vid` in
+the release's `bundle.json`), and `deploy` takes the manifest's `vid`; the lamp must report that number after the
+upload, and the result line names which of them it matched. When the lamp reported that number before the upload
+too, the check cannot show which image booted; the flash prints so.
 
 On a GLORB, also run
 `install --effects glorb/wled16-port/effects.json` afterwards with the same

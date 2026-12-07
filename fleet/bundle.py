@@ -5,7 +5,10 @@
   needs-build  the images a release builds, as a JSON list: those whose source differs from the previous bundle's
   build        bundle.json and bundle.tar.gz of a tag, from the images built and those carried or adopted
   verify       a bundle's files against its manifest, and its tar against both
+  image-vid    the build number read from an image record used by /json/info
   previous     of the tag names on stdin, the newest release of the family before --tag
+  release      on a push to main: whether main's bundle differs from the newest published one, and the tag
+               and images that release it (JSON)
 
 Every file comes from git at the release's commit. Standard library only, Python 3.11 or newer.
 """
@@ -22,7 +25,11 @@ import subprocess
 import sys
 import tarfile
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import wledlab  # noqa: E402
+
 SCHEMA = 1
+FILES_ONLY_EXIT = 3
 TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})")
 # WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
 # FX.cpp at the version's tag). Any other id is a usermod's, and only the image's effect map vouches for it.
@@ -53,6 +60,18 @@ def resolve(repo, rev):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def image_vid(data):
+    """The image's build-record number. Only deploy takes an image without a record (a release from before
+    build-vid.patch); a bundle is never assembled or verified without one."""
+    try:
+        vid = wledlab.image_vid(data)
+    except ValueError as error:
+        raise BundleError(str(error)) from None
+    if vid is None:
+        raise BundleError("image carries no build record (fleet/patches/build-vid.patch)")
+    return vid
 
 
 class Tree:
@@ -177,6 +196,71 @@ def previous(family, tag, names):
     return max(earlier)[1] if earlier else None
 
 
+# The stamp is YYMMDD and one digit for the day's count: a day holds ten releases of a family.
+DAY_RELEASES = 10
+
+
+def next_stamp(repo, family, day):
+    """The stamp after the family's tags of `day` (YYMMDD); its first release is YYMMDD0."""
+    taken = sorted(int(m["stamp"]) for name in git(repo, "tag", "--list", f"{family}-*").decode().split()
+                   if (m := TAG.fullmatch(name)) and m["family"] == family and m["stamp"][:6] == day)
+    stamp = taken[-1] + 1 if taken else int(day) * 10
+    if stamp >= int(day) * 10 + DAY_RELEASES:
+        raise BundleError(f"{family} has released {DAY_RELEASES} times on {day} (stamp {taken[-1]}): the stamp holds "
+                          "one digit for the day's count, so main's next push after midnight UTC releases this change")
+    return stamp
+
+
+def content_changes(table, sources, decisions, previous_doc):
+    """What a bundle of `sources` would hold beside its images that the previous bundle does not: the tool, a lamp's
+    image, cfg, presets or files, an image gone from the table."""
+    def hashed(path, data):
+        return {"path": path, "sha256": sha256(data)}
+    out = []
+    tool = hashed("wledlab.py", sources.read("wledlab.py")) if "wledlab.py" in sources.blobs else None
+    if tool != previous_doc.get("tool"):
+        out.append("the tool wledlab.py")
+    out += [f"image {name}: no longer in the table" for name in sorted(set(previous_doc["images"]) - set(decisions))]
+    lamps, old = lamp_entries(table, sources, None, hashed), previous_doc["lamps"]
+    for key in sorted(set(lamps) | set(old)):
+        if key not in old or key not in lamps:
+            out.append(f"lamp {key}: {'new' if key in lamps else 'gone'}")
+            continue
+        parts = [part for part in ("image", "cfg", "presets", "files") if lamps[key].get(part) != old[key].get(part)]
+        if parts:
+            out.append(f"lamp {key}: {', '.join(parts)}")
+    return out
+
+
+def release_plan(table, repo, commit, previous_doc, day, main, base=None):
+    """On a push to main: the release of `commit` when its bundle differs from the newest published one
+    (`previous_doc`, None before a family's first bundle), else why there is none."""
+    family = table["family"]
+    for name in git(repo, "tag", "--list", f"{family}-*").decode().split():
+        m = TAG.fullmatch(name)
+        at = resolve(repo, name) if m and m["family"] == family else None
+        if at and at != commit and is_ancestor(repo, commit, at) and is_ancestor(repo, at, main):
+            return {"release": False, "why": [f"{name} already tags {at[:7]}, a later commit of main"]}
+    decisions = plan(table, Sources(Tree(repo, commit), base), previous_doc, None, base)
+    why = []
+    for name, d in decisions.items():
+        if d["how"] == "build":
+            old = (previous_doc or {}).get("images", {}).get(name)
+            why.append(f"image {name}: " + ("no published bundle yet" if previous_doc is None else
+                                            "not in the previous bundle" if not old else
+                                            "its source changed" if old.get("source") != d["source"] else
+                                            "the published image carries no build record"))
+    if previous_doc is not None:
+        why += content_changes(table, Sources(Tree(repo, commit), base), decisions, previous_doc)
+        if not why:
+            return {"release": False, "why": [f"the bundle of {commit[:7]} equals {previous_doc['tag']}'s"]}
+    stamp = next_stamp(repo, family, day)
+    tag = f"{family}-{stamp}-{commit[:7]}"
+    check_tag(repo, family, tag, commit, main)
+    return {"release": True, "tag": tag, "vid": stamp,
+            "images": [name for name, d in decisions.items() if d["how"] == "build"], "why": why}
+
+
 def load_previous(directory, table):
     with open(os.path.join(directory, "bundle.json")) as f:
         doc = json.load(f)
@@ -188,28 +272,29 @@ def load_previous(directory, table):
 
 def plan(table, sources, previous_doc=None, seed=None, base=None):
     """Per image: its source and how the release gets it: "build", "carry" (from the previous bundle) or "adopt"
-    (from the seed, when its source at the seed's commit is the source now)."""
+    (from the seed, when its source at the seed's commit is the source now). Carry and adoption require recorded
+    image build-number evidence; assembly independently checks that evidence against the image bytes."""
     out = {}
     for name in table["images"]:
         now = source(table, name, sources.blobs)
         how, origin = "build", None
         old = (previous_doc or {}).get("images", {}).get(name)
-        if old and old.get("source") == now:
+        if old and old.get("source") == now and old.get("vid_source") == "image-record":
             how, origin = "carry", old
         entry = (seed or {}).get("images", {}).get(name)
         if previous_doc is None and entry:
             at_seed = Sources(Tree(sources.trees[0][0].repo, entry["commit"]), base)
             if source(table, name, at_seed.blobs, strict=False) == now:
-                how, origin = "adopt", entry
+                how, origin = ("adopt" if entry.get("vid_source") == "image-record" else "build"), entry
         out[name] = {"source": now, "how": how, "from": origin}
     return out
 
 
 def check_seed(repo, decisions, commit, stamp=None):
-    """The first bundle starts where the lamps are: on the commit of every image it adopts or a later one, with a
-    stamp above their vids."""
+    """A same-source seed constrains the first tag to its commit or a later one, with a higher stamp, also when a
+    missing build record requires that image to be rebuilt."""
     for name, d in decisions.items():
-        if d["how"] != "adopt":
+        if not d["from"] or d["how"] == "carry":
             continue
         entry = d["from"]
         if not is_ancestor(repo, entry["commit"], commit):
@@ -364,11 +449,15 @@ def build(a):
             if sha256(data) != o["sha256"]:
                 raise BundleError(f"image {name}: {where} is not the image of sha256 {o['sha256']}")
             vid, built_by = o["vid"], o.get("built_by") or o["tag"]
+        actual_vid = image_vid(data)
+        if actual_vid != vid:
+            raise BundleError(f"image {name}: build record reports vid {actual_vid}, expected {vid}")
+        vid = actual_vid
         images[name] = data
         doc["images"][name] = dict(
             put(f"images/{name}.bin", data), release=image["release"], vid=vid, usermods=image["usermods"],
             effects=put(f"images/{name}.effects.json", sources.read(image["effects"])) if image.get("effects") else None,
-            source=d["source"], built_by=built_by)
+            source=d["source"], built_by=built_by, vid_source="image-record")
     doc["lamps"] = lamp_entries(table, sources, images, put)
     manifest = (json.dumps(doc, indent=2) + "\n").encode()
     if os.path.exists(a.out) and os.listdir(a.out):
@@ -397,7 +486,7 @@ def entries(doc):
     return out
 
 
-def verify(directory):
+def verify(directory, files_only=False):
     with open(os.path.join(directory, "bundle.json"), "rb") as f:
         manifest = f.read()
     doc = json.loads(manifest)
@@ -430,6 +519,11 @@ def verify(directory):
                 data = tar.extractfile(m).read()
                 if (data != manifest) if m.name == "bundle.json" else (sha256(data) != listed[m.name]):
                     raise BundleError(f"bundle.tar.gz: {m.name} differs from the manifest")
+    if not files_only:
+        for name, image in doc["images"].items():
+            actual_vid = image_vid(read_file(os.path.join(directory, image["path"])))
+            if actual_vid != image["vid"]:
+                raise BundleError(f"image {name}: build record reports vid {actual_vid}, manifest names {image['vid']}")
     return doc
 
 
@@ -457,9 +551,19 @@ def main(argv=None):
             s.add_argument("--seed-assets", help="the seed's assets as <tag>/<asset>")
     s = sub.add_parser("verify")
     s.add_argument("--bundle", required=True)
+    s.add_argument("--files-only", action="store_true", help="previous planning input: check files only; exits 3 because build numbers are not checked")
+    s = sub.add_parser("image-vid")
+    s.add_argument("--image", required=True)
     s = sub.add_parser("previous")
     s.add_argument("--family", required=True)
     s.add_argument("--tag", required=True)
+    s = sub.add_parser("release")
+    s.add_argument("--table", required=True)
+    s.add_argument("--commit", default="HEAD")
+    s.add_argument("--base")
+    s.add_argument("--main", default="origin/main")
+    s.add_argument("--previous", help="the newest published bundle of the family (its bundle.json); none before the first")
+    s.add_argument("--date", help="the release day as YYMMDD; default: today in UTC")
     a = p.parse_args(argv)
     try:
         if a.cmd == "source-hash":
@@ -478,12 +582,25 @@ def main(argv=None):
         elif a.cmd == "build":
             build(a)
         elif a.cmd == "verify":
-            doc = verify(a.bundle)
-            print(f"{doc['tag']}: {len(entries(doc))} files as the manifest names them")
+            doc = verify(a.bundle, files_only=a.files_only)
+            boundary = "image build numbers not checked (planning input)" if a.files_only else "image build numbers match their compiled records"
+            print(f"{doc['tag']}: {len(entries(doc))} files as the manifest names them; {boundary}")
+            if a.files_only:
+                return FILES_ONLY_EXIT
+        elif a.cmd == "image-vid":
+            print(image_vid(read_file(a.image)))
         elif a.cmd == "previous":
             found = previous(a.family, a.tag, sys.stdin.read().split())
             if found:
                 print(found)
+        elif a.cmd == "release":
+            table, repo = load_table(a.table), repo_of(a.table)
+            day = a.date or datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d")
+            if not re.fullmatch(r"[0-9]{6}", day):
+                raise BundleError(f"--date {day!r} is not YYMMDD")
+            previous_doc = load_previous(a.previous, table) if a.previous else None
+            print(json.dumps(release_plan(table, repo, resolve(repo, a.commit), previous_doc, day, a.main,
+                                          base_tree(a.base))))
     except (BundleError, OSError, ValueError, KeyError) as e:
         print(f"bundle.py {a.cmd}: {e}", file=sys.stderr)
         return 1

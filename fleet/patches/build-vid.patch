@@ -1,0 +1,17 @@
+--- a/wled00/json.cpp
++++ b/wled00/json.cpp
+@@ -704,7 +704,13 @@
++struct WledBuildIdentity {
++  char magic[12];
++  uint32_t vid;
++};
++static const volatile WledBuildIdentity wledBuildIdentity __attribute__((used)) = {"WLED-VID-v1", VERSION};
++
+ void serializeInfo(JsonObject root)
+ {
+   root[F("ver")] = versionString;
+-  root[F("vid")] = VERSION;
++  root[F("vid")] = uint32_t(wledBuildIdentity.vid);
+   root[F("cn")] = F(WLED_CODENAME);
+   root[F("release")] = releaseString;
+   root[F("repo")] = repoString;
