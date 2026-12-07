@@ -61,10 +61,15 @@ def sha256(data):
 
 
 def image_vid(data):
+    """The image's build-record number. Only deploy takes an image without a record (a release from before
+    build-vid.patch); a bundle is never assembled or verified without one."""
     try:
-        return wledlab.image_vid(data)
+        vid = wledlab.image_vid(data)
     except ValueError as error:
         raise BundleError(str(error)) from None
+    if vid is None:
+        raise BundleError("image carries no build record (fleet/patches/build-vid.patch)")
+    return vid
 
 
 class Tree:

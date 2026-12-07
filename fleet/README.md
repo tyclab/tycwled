@@ -46,13 +46,13 @@ tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.pat
 repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
 that pin moves.
 
-| Patch                                                                                                                    | Fixes                                                                                                                                        | Upstream                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                  | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
-| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid) | No upstream issue                                                                                                 |
-| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels           | No upstream issue or PR                                                                                           |
-| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                         | None named                                                                                                        |
-| [`build-vid.patch`](patches/build-vid.patch) | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in | Fleet only |
+| Patch                                                                                                                    | Fixes                                                                                                                                                                | Upstream                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                                          | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
+| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid)                         | No upstream issue                                                                                                 |
+| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels                                   | No upstream issue or PR                                                                                           |
+| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                                                 | None named                                                                                                        |
+| [`build-vid.patch`](patches/build-vid.patch)                                                                             | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in | Fleet only                                                                                                        |
 
 Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.
@@ -110,8 +110,11 @@ python3 wledlab.py flash --host "$GLORB_LEFT_HOST" --firmware fleet/out/fleet_gl
 
 `flash` reads the build number from the record the image compiles in ([`build-vid.patch`](patches/build-vid.patch)),
 refuses before the upload when `--expected-vid` names another, and fails when the lamp reports another number after
-the upload. When the lamp reported that number before the upload too, the check cannot show which image booted; the
-flash prints so.
+the upload. An image built before that patch carries no record: `flash` then needs `--expected-vid`, the number the
+image was built with (`WLED_VID` of `fleet/build.sh`, without it the build day as `YYMMDD0`, or the image's `vid` in
+the release's `bundle.json`), and `deploy` takes the manifest's `vid`; the lamp must report that number after the
+upload, and the result line names which of them it matched. When the lamp reported that number before the upload
+too, the check cannot show which image booted; the flash prints so.
 
 On a GLORB, also run
 `install --effects glorb/wled16-port/effects.json` afterwards with the same

@@ -2078,7 +2078,8 @@ def cfg_requirements(overrides):
 
 
 def image_vid(data):
-    """The build number in the loaded record that build-vid.patch makes /json/info read."""
+    """The build number in the loaded record that build-vid.patch makes /json/info read; None for a sound image that
+    carries no record (built before the patch)."""
     if len(data) < 24 or data[0] != 0xE9 or not data[1]:
         raise ValueError("image has no ESP32 application segments")
     offset, checksum, vids = 24, 0xEF, []
@@ -2103,10 +2104,11 @@ def image_vid(data):
     if len(data) != end + 32 or data[end - 1] != checksum or data[23] != 1 or \
             hashlib.sha256(data[:end]).digest() != data[end:]:
         raise ValueError("image checksum, SHA-256 or length does not match its segments")
+    if not vids:
+        return None
     if len(vids) != 1 or vids[0] <= 0:
         raise ValueError(f"image needs one positive build-number record; found {vids}")
     return vids[0]
-
 
 
 def image_release(path):
@@ -2257,17 +2259,25 @@ def gamma_restore(a, info0, gamma_before):
 
 
 def flash_build(a):
-    expected = getattr(a, "expected_vid", None)
+    """Sets the build number the lamp must report after the flash and what vouches for it: the image's build record,
+    else (an image built before build-vid.patch) the number the caller expects, deploy's from the manifest."""
+    expected, named = getattr(a, "expected_vid", None), getattr(a, "expected_from", "--expected-vid")
     if expected is not None and (type(expected) is not int or expected <= 0):
-        sys.exit("REFUSED: --expected-vid must name a positive build number")
+        sys.exit(f"REFUSED: {named} must name the positive build number expected after the upload")
     try:
         with open(a.firmware, "rb") as stream:
-            candidate = image_vid(stream.read())
+            record = image_vid(stream.read())
     except (OSError, ValueError) as error:
         sys.exit(f"REFUSED: image build cannot be verified: {error}")
-    if expected is not None and candidate != expected:
-        sys.exit(f"REFUSED: image build {candidate} differs from --expected-vid {expected}")
-    a.expected_vid = candidate
+    if record is None:
+        if expected is None:
+            sys.exit(f"REFUSED: the image carries no build record, so {named} must name the positive build number "
+                     f"expected after the upload")
+        a.evidence = f"{named} (image carries no build record)"
+        return
+    if expected is not None and record != expected:
+        sys.exit(f"REFUSED: image build record {record} differs from {named} {expected}")
+    a.expected_vid, a.evidence = record, "the candidate image record"
 
 
 def cmd_flash(a):
@@ -2436,7 +2446,7 @@ def _cmd_flash(a, access):
     if info0.get("vid") == a.expected_vid:
         print(f"  running build: {running}, as before the upload: the number cannot show which image booted")
     else:
-        print(f"  running build: {running} matches the candidate image record")
+        print(f"  running build: {running} matches {a.evidence}")
 
 
 # ----------------------------------------------------------------------------- deploy
@@ -2508,11 +2518,11 @@ def read_bundle(directory, lamp):
                                   f"({part['vid']!r})", "refusal")
     try:
         with open(part["image"], "rb") as stream:
-            candidate = image_vid(stream.read())
+            record = image_vid(stream.read())
     except (OSError, ValueError) as error:
         raise DeployEnd("failed", f"image build cannot be verified: {error}", "refusal") from None
-    if candidate != part["vid"]:
-        raise DeployEnd("failed", f"image build {candidate} differs from manifest {part['vid']}", "refusal")
+    if record is not None and record != part["vid"]:
+        raise DeployEnd("failed", f"image build record {record} differs from the manifest vid {part['vid']}", "refusal")
     for _, name in part["files"]:
         refusal = lamp_file_refusal(name)
         if refusal:
@@ -2687,7 +2697,8 @@ def _deploy(a, workdir, report, stage, looks):
                     stage[0] = "flash"
                     image = argparse.Namespace(
                         host=a.host, firmware=lamp["image"], release=lamp["release"], mac=a.mac, cfg_migration=None,
-                        skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks, expected_vid=lamp["vid"],
+                        skip_validation=False, usermods=lamp["usermods"], timeout=150, looks=looks,
+                        expected_vid=lamp["vid"], expected_from="the manifest vid",
                         snapshot=os.path.join(workdir, "snapshot"), uploaded=False, restarted=False)
                     try:
                         _cmd_flash(image, access)
@@ -2828,7 +2839,7 @@ def main():
     s.add_argument("--restore", action="store_true", help="after the presets are verified, put back the power, brightness and segments the lamp had before")
     s = sub.add_parser("flash", help="OTA a firmware image, prove cfg/presets unchanged and saved state restored")
     s.add_argument("--host", required=True); s.add_argument("--firmware", required=True, help="firmware.bin")
-    s.add_argument("--expected-vid", type=int, help="also require the candidate image record to match this build number")
+    s.add_argument("--expected-vid", type=int, help="build number the image's record must name; required for an image without a record, whose number the lamp must then report")
     s.add_argument("--release", help="release name the lamp must report afterwards")
     s.add_argument("--mac", help="refuse upload unless the controller has this Wi-Fi MAC")
     s.add_argument("--cfg-migration", choices=["0.15-to-16.0.1"], help="verify the source-reviewed migration of a 0.15.1/0.15.3/0.15.4 classic ESP32; all other cfg fields stay strict")

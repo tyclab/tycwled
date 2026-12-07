@@ -338,7 +338,8 @@ class Manifest(unittest.TestCase):
 
 class ImageIdentity(unittest.TestCase):
     def test_build_refuses_an_image_with_a_stale_or_missing_build_record(self):
-        for candidate in (firmware(2611300, b"image a"), b"\xe9 legacy image with no build record"):
+        for candidate in (firmware(2611300, b"image a"), application_image(b"image a"),
+                          b"\xe9 legacy image with no build record"):
             with self.subTest(candidate=candidate[:24]):
                 repo = Repo(self)
                 commit = repo.commit()
@@ -396,6 +397,7 @@ class ImageIdentity(unittest.TestCase):
     def test_only_a_whole_image_with_one_loaded_record_has_a_build_number(self):
         good = firmware(2612010)
         self.assertEqual(bundle.image_vid(good), 2612010)
+        self.assertIsNone(bundle.wledlab.image_vid(application_image(b"no record")))  # only deploy takes this
         record = struct.pack("<12sI", b"WLED-VID-v1", 2612010)
         for data in (b"\xe9", good[:-1], good + b"x", good[:40] + b"x" + good[41:],
                      application_image(b"no record"), application_image(record * 2),

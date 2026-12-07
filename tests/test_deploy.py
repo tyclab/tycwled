@@ -30,7 +30,7 @@ def marker(tag, state):
 
 
 def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": {"name": "TycMoon"}},), release="ESP32",
-                 image_release=None, effects=None, schema=1):
+                 image_release=None, effects=None, schema=1, record=True):
     """A bundle directory as contract C1 lays it out, with the Moon as its one lamp."""
     def put(relative, data):
         path = os.path.join(folder, relative)
@@ -39,7 +39,8 @@ def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": 
             f.write(data)
         return {"path": relative, "sha256": hashlib.sha256(data).hexdigest()}
 
-    built = put("images/fleet_esp32.bin", flash_image(image_release or release, vid=vid, payload=b"usermods=AudioReactive,Syslog"))
+    built = put("images/fleet_esp32.bin", flash_image(image_release or release, vid=vid, payload=b"usermods=AudioReactive,Syslog",
+                                                      record=record))
     built |= {"release": release, "vid": vid, "usermods": ["AudioReactive", "Syslog"], "source": "0" * 64,
               "built_by": tag, "effects": put("images/effects.json", json.dumps(effects).encode()) if effects else None}
     moon = {"image": "fleet_esp32",
@@ -464,23 +465,56 @@ class Deploy(Rollout):
                          (NEW, gif("squid-ink.gif"), marker(B, "done")))
         self.assert_locked(lamp)
 
-    def test_a_bundle_image_must_report_the_build_its_manifest_names_before_device_access(self):
-        bundle = write_bundle(os.path.join(self.dir, "c"), B, vid=NEW)
+    def bundle_with_image(self, raw, vid=NEW):
+        """Bundle B naming build `vid` for the image bytes `raw`."""
+        bundle = write_bundle(os.path.join(self.dir, "c"), B, vid=vid, presets=SLOWER)
         with open(os.path.join(bundle, "bundle.json")) as f:
             manifest = json.load(f)
         built = manifest["images"]["fleet_esp32"]
-        raw = flash_image(vid=NEW + 1)
         with open(os.path.join(bundle, built["path"]), "wb") as f:
             f.write(raw)
         built["sha256"] = hashlib.sha256(raw).hexdigest()
         with open(os.path.join(bundle, "bundle.json"), "w") as f:
             json.dump(manifest, f)
+        return bundle
+
+    def test_a_bundle_image_must_report_the_build_its_manifest_names_before_device_access(self):
         lamp = self.moon()
-        line = self.deploy(lamp, bundle)
+        line = self.deploy(lamp, self.bundle_with_image(flash_image(vid=NEW + 1)))
         self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "refusal", False))
-        self.assertIn(str(NEW + 1), line["reason"])
+        self.assertIn(f"image build record {NEW + 1} differs from the manifest vid {NEW}", line["reason"])
         self.assertEqual(lamp.requests, [])
         self.assertEqual(lamp.files["/tyclamps.json"], marker(A, "done"))
+
+    def test_the_image_record_vouches_for_the_running_build(self):
+        self.assertEqual(self.deploy(self.moon(), self.b)["result"], "deployed")
+        self.assertIn(f"running build: {NEW} matches the candidate image record", self.printed)
+
+    def test_a_release_without_build_records_deploys_on_the_manifest_vid(self):
+        # A rollback to a release from before build-vid.patch: the deploy tool is newer than the bundle's image.
+        lamp = self.moon()
+        line = self.deploy(lamp, self.bundle_with_image(flash_image(vid=NEW, record=False)))
+        self.assertEqual((line["result"], lamp.vid), ("deployed", NEW))
+        self.assertIn(f"running build: {NEW} matches the manifest vid (image carries no build record)", self.printed)
+        # Without a record nothing ties the manifest's number to the image before the upload; only the lamp can.
+        lamp = self.moon()
+        line = self.deploy(lamp, self.bundle_with_image(flash_image(vid=NEW + 1, record=False)))
+        self.assertEqual((line["result"], line["stage"], line["flashed"]), ("failed", "flash", True))
+        self.assertIn(f"the lamp runs build {NEW + 1} after the flash; expected {NEW}", line["reason"])
+        self.assertNotIn("running build:", self.printed)
+
+    def test_an_image_that_is_not_whole_is_refused_before_device_access(self):
+        whole = flash_image(vid=NEW)
+        record = whole[whole.index(b"WLED-VID-v1"):][:16]
+        for name, raw in (("cut", whole[:-1]), ("two records", flash_image(vid=NEW, payload=record)),
+                          ("record 0", flash_image(vid=0)),
+                          ("record cut", flash_image(vid=NEW, record=False, payload=b"WLED-VID-v1"))):
+            with self.subTest(name):
+                lamp = self.moon()
+                line = self.deploy(lamp, self.bundle_with_image(raw))
+                self.assertEqual((line["result"], line["stage"]), ("failed", "refusal"))
+                self.assertIn("image build cannot be verified", line["reason"])
+                self.assertEqual(lamp.requests, [])
 
     def test_invalid_image_build_cannot_take_the_current_marker_path(self):
         bundle = write_bundle(os.path.join(self.dir, "c"), A, vid=NEW)
@@ -883,7 +917,7 @@ class StandaloneFlash(Rollout):
             wledlab._cmd_flash(args, None)
         self.assertEqual(lamp.requests, [])
 
-    def test_candidate_without_build_evidence_is_refused_before_device_access(self):
+    def test_a_candidate_that_is_no_whole_image_is_refused_before_device_access(self):
         lamp = self.moon(pin="", ota_lock=False)
         args = self.standalone_args(NEW)
         with open(args.firmware, "wb") as stream:
@@ -891,6 +925,32 @@ class StandaloneFlash(Rollout):
         with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
                 self.assertRaisesRegex(SystemExit, "image build"):
             wledlab._cmd_flash(args, None)
+        self.assertEqual(lamp.requests, [])
+
+    def test_a_candidate_without_a_build_record_is_held_to_the_expected_vid(self):
+        for expected, ends in ((NEW, None), (NEW + 1, f"the lamp runs build {NEW} after the flash; expected {NEW + 1}")):
+            with self.subTest(expected=expected):
+                lamp = self.moon(pin="", ota_lock=False)
+                args = self.standalone_args(expected)
+                with open(args.firmware, "wb") as stream:
+                    stream.write(flash_image(vid=NEW, record=False))
+                printed = io.StringIO()
+                with wired(lamp), contextlib.redirect_stdout(printed), contextlib.ExitStack() as stack:
+                    if ends:
+                        stack.enter_context(self.assertRaisesRegex(SystemExit, ends))
+                    wledlab._cmd_flash(args, None)
+                self.assertEqual(lamp.vid, NEW)
+                self.assertEqual(f"running build: {NEW} matches --expected-vid (image carries no build record)" in
+                                 printed.getvalue(), ends is None)
+
+    def test_a_candidate_without_a_build_record_needs_an_expected_vid_before_device_access(self):
+        lamp = self.moon(pin="", ota_lock=False)
+        args = self.standalone_args(None)
+        with open(args.firmware, "wb") as stream:
+            stream.write(flash_image(vid=NEW, record=False))
+        with wired(lamp), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(SystemExit, "no build record, so --expected-vid must name"):
+            wledlab.cmd_flash(args)
         self.assertEqual(lamp.requests, [])
 
     def test_returning_to_the_old_build_fails_standalone_flash(self):

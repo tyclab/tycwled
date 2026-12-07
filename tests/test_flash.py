@@ -81,11 +81,14 @@ def image(release="ESP32", at=288, hash_ok=True, version=1):
     return b"\xe9" + bytes(at - 1) + desc + bytes(64)
 
 
-def flash_image(release="ESP32", vid=2611150, payload=b"", raw=None):
+def flash_image(release="ESP32", vid=2611150, payload=b"", raw=None, record=True):
+    """A whole ESP32 application image with the descriptor at byte 288. Without its build record (built before
+    build-vid.patch) the compiled VERSION is spelled vid=<n>, which only the fake lamp reads."""
     from test_bundle import application_image
     import struct
     descriptor = image(release) if raw is None else raw
-    return application_image(descriptor[32:] + struct.pack("<12sI", b"WLED-VID-v1", vid) + payload + b"\0")
+    build = struct.pack("<12sI", b"WLED-VID-v1", vid) if record else b"vid=%d" % vid
+    return application_image(descriptor[32:] + build + payload + b"\0")
 
 
 # The lamp's answer to a refused upload (wled_server.cpp serveMessage: PAGE_msg with head, "</h2>", text and the Back
