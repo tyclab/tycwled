@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import wledlab  # noqa: E402
 from test_deploy import A, B, MAC, NEW, OLD, marker, write_bundle  # noqa: E402
-from test_flash import image  # noqa: E402
+from test_flash import flash_image  # noqa: E402
 from test_look import PRESETS, SLOWER, gif  # noqa: E402
 from wled16 import OTA_PASSWORD, PIN, Wled16  # noqa: E402
 
@@ -94,7 +94,7 @@ class ReadFaults(unittest.TestCase):
             lamp.run = run
         firmware = os.path.join(self.dir, "moon.bin")
         with open(firmware, "wb") as f:
-            f.write(image("ESP32") + b"vid=%d;other-bytes" % vid)
+            f.write(flash_image("ESP32", vid=vid, payload=b";other-bytes"))
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                expected_vid=vid, skip_validation=False, snapshot=os.path.join(self.dir, "snap"),
                                timeout=1, credentials_file=None, usermods=None, looks=[])
@@ -280,11 +280,11 @@ class ReadFaults(unittest.TestCase):
             with self.subTest(boots_old=boots_old):
                 _, _, code, printed = self.flash(set(), vid=OLD, boots_old=boots_old)
                 self.assertIsNone(code)
-                self.assertNotIn("matches requested vid", printed)
+                self.assertNotIn("matches the candidate image record", printed)
                 self.assertIn(f"running build: {OLD}, as before the upload: the number cannot show which image booted",
                               printed)
         _, _, code, printed = self.flash(set())
-        self.assertIn(f"running build: {NEW} matches requested vid {NEW}", printed)
+        self.assertIn(f"running build: {NEW} matches the candidate image record", printed)
 
     def test_a_bundle_without_a_positive_build_number_is_refused_before_anything_is_written(self):
         for vid in (None, str(NEW), 0, True):
@@ -300,7 +300,7 @@ class ReadFaults(unittest.TestCase):
         del lamp.files["/presets.json"]
         firmware = os.path.join(self.dir, "moon.bin")
         with open(firmware, "wb") as f:
-            f.write(image("ESP32"))
+            f.write(flash_image("ESP32", vid=NEW))
         args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                expected_vid=NEW, skip_validation=False, snapshot=os.path.join(self.dir, "snap"),
                                timeout=1, credentials_file=None, usermods=None, looks=[])
