@@ -171,6 +171,9 @@ jobs:
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-latest
+    # ROLLOUT_HOOK_URL is a secret of this environment, which admits main and the fleet-* tags alone, so a run of any
+    # other branch, a pull request's among them, cannot read it.
+    environment: rollout
     permissions:
       contents: write
     steps:
@@ -241,10 +244,10 @@ jobs:
             exit 1
           fi
           echo "$TAG is published and immutable"
-      # tyclamps takes the release at once: the secret is the trigger webhook of tycstation/lamp-bell, whose pipeline
-      # runs tyclamps' Renovate and deploy (tyclamps README, Release bell); the hourly schedule stays the retry. The
-      # address is a credential: the step prints the status code alone.
-      - name: Ring tyclamps
+      # tyclamps takes the release at once: the secret is the trigger webhook of tycstation/lamp-rollout-trigger, whose
+      # pipeline runs tyclamps' Renovate and deploy (tyclamps README, Rollout trigger); the hourly schedule stays the
+      # retry. The address is a credential: the step prints the status code alone.
+      - name: Call tyclamps' rollout trigger
         env:
           ROLLOUT_HOOK_URL: ${{ secrets.ROLLOUT_HOOK_URL }}
         run: |
@@ -254,7 +257,7 @@ jobs:
           fi
           ended=0
           code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$ROLLOUT_HOOK_URL" 2>/dev/null) || ended=$?
-          echo "tyclamps' bell answered ${code:-nothing} for $TAG; curl ended with ${ended}."
+          echo "tyclamps' rollout trigger answered ${code:-nothing} for $TAG; curl ended with ${ended}."
           [ "$ended" -eq 0 ] || exit 1
           case "$code" in
             2??) ;;
