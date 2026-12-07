@@ -7,6 +7,8 @@
   verify       a bundle's files against its manifest, and its tar against both
   image-vid    the build number read from an image record used by /json/info
   previous     of the tag names on stdin, the newest release of the family before --tag
+  release      on a push to main: whether main's bundle differs from the newest published one, and the tag
+               and images that release it (JSON)
 
 Every file comes from git at the release's commit. Standard library only, Python 3.11 or newer.
 """
@@ -192,6 +194,71 @@ def previous(family, tag, names):
     earlier = [(o["stamp"], name) for name in names if (o := TAG.fullmatch(name))
                and o["family"] == family and o["stamp"] < m["stamp"]]
     return max(earlier)[1] if earlier else None
+
+
+# The stamp is YYMMDD and one digit for the day's count: a day holds ten releases of a family.
+DAY_RELEASES = 10
+
+
+def next_stamp(repo, family, day):
+    """The stamp after the family's tags of `day` (YYMMDD); its first release is YYMMDD0."""
+    taken = sorted(int(m["stamp"]) for name in git(repo, "tag", "--list", f"{family}-*").decode().split()
+                   if (m := TAG.fullmatch(name)) and m["family"] == family and m["stamp"][:6] == day)
+    stamp = taken[-1] + 1 if taken else int(day) * 10
+    if stamp >= int(day) * 10 + DAY_RELEASES:
+        raise BundleError(f"{family} has released {DAY_RELEASES} times on {day} (stamp {taken[-1]}): the stamp holds "
+                          "one digit for the day's count, so main's next push after midnight UTC releases this change")
+    return stamp
+
+
+def content_changes(table, sources, decisions, previous_doc):
+    """What a bundle of `sources` would hold beside its images that the previous bundle does not: the tool, a lamp's
+    image, cfg, presets or files, an image gone from the table."""
+    def hashed(path, data):
+        return {"path": path, "sha256": sha256(data)}
+    out = []
+    tool = hashed("wledlab.py", sources.read("wledlab.py")) if "wledlab.py" in sources.blobs else None
+    if tool != previous_doc.get("tool"):
+        out.append("the tool wledlab.py")
+    out += [f"image {name}: no longer in the table" for name in sorted(set(previous_doc["images"]) - set(decisions))]
+    lamps, old = lamp_entries(table, sources, None, hashed), previous_doc["lamps"]
+    for key in sorted(set(lamps) | set(old)):
+        if key not in old or key not in lamps:
+            out.append(f"lamp {key}: {'new' if key in lamps else 'gone'}")
+            continue
+        parts = [part for part in ("image", "cfg", "presets", "files") if lamps[key].get(part) != old[key].get(part)]
+        if parts:
+            out.append(f"lamp {key}: {', '.join(parts)}")
+    return out
+
+
+def release_plan(table, repo, commit, previous_doc, day, main, base=None):
+    """On a push to main: the release of `commit` when its bundle differs from the newest published one
+    (`previous_doc`, None before a family's first bundle), else why there is none."""
+    family = table["family"]
+    for name in git(repo, "tag", "--list", f"{family}-*").decode().split():
+        m = TAG.fullmatch(name)
+        at = resolve(repo, name) if m and m["family"] == family else None
+        if at and at != commit and is_ancestor(repo, commit, at) and is_ancestor(repo, at, main):
+            return {"release": False, "why": [f"{name} already tags {at[:7]}, a later commit of main"]}
+    decisions = plan(table, Sources(Tree(repo, commit), base), previous_doc, None, base)
+    why = []
+    for name, d in decisions.items():
+        if d["how"] == "build":
+            old = (previous_doc or {}).get("images", {}).get(name)
+            why.append(f"image {name}: " + ("no published bundle yet" if previous_doc is None else
+                                            "not in the previous bundle" if not old else
+                                            "its source changed" if old.get("source") != d["source"] else
+                                            "the published image carries no build record"))
+    if previous_doc is not None:
+        why += content_changes(table, Sources(Tree(repo, commit), base), decisions, previous_doc)
+        if not why:
+            return {"release": False, "why": [f"the bundle of {commit[:7]} equals {previous_doc['tag']}'s"]}
+    stamp = next_stamp(repo, family, day)
+    tag = f"{family}-{stamp}-{commit[:7]}"
+    check_tag(repo, family, tag, commit, main)
+    return {"release": True, "tag": tag, "vid": stamp,
+            "images": [name for name, d in decisions.items() if d["how"] == "build"], "why": why}
 
 
 def load_previous(directory, table):
@@ -490,6 +557,13 @@ def main(argv=None):
     s = sub.add_parser("previous")
     s.add_argument("--family", required=True)
     s.add_argument("--tag", required=True)
+    s = sub.add_parser("release")
+    s.add_argument("--table", required=True)
+    s.add_argument("--commit", default="HEAD")
+    s.add_argument("--base")
+    s.add_argument("--main", default="origin/main")
+    s.add_argument("--previous", help="the newest published bundle of the family (its bundle.json); none before the first")
+    s.add_argument("--date", help="the release day as YYMMDD; default: today in UTC")
     a = p.parse_args(argv)
     try:
         if a.cmd == "source-hash":
@@ -519,6 +593,14 @@ def main(argv=None):
             found = previous(a.family, a.tag, sys.stdin.read().split())
             if found:
                 print(found)
+        elif a.cmd == "release":
+            table, repo = load_table(a.table), repo_of(a.table)
+            day = a.date or datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d")
+            if not re.fullmatch(r"[0-9]{6}", day):
+                raise BundleError(f"--date {day!r} is not YYMMDD")
+            previous_doc = load_previous(a.previous, table) if a.previous else None
+            print(json.dumps(release_plan(table, repo, resolve(repo, a.commit), previous_doc, day, a.main,
+                                          base_tree(a.base))))
     except (BundleError, OSError, ValueError, KeyError) as e:
         print(f"bundle.py {a.cmd}: {e}", file=sys.stderr)
         return 1

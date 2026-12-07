@@ -4,6 +4,7 @@ The fixtures are throwaway git repositories: the generator reads every file from
 """
 import contextlib
 import copy
+import datetime
 import hashlib
 import io
 import json
@@ -841,6 +842,174 @@ class Seed(unittest.TestCase):
             self.assertIn("2611300", err)
             repo.git("tag", "-d", tag)
         self.assertEqual(repo.needs_build("--tag", repo.tag("2611301", commit), "--commit", commit, "--seed", seed)[0], 0)
+
+
+class AutoRelease(unittest.TestCase):
+    """A push to main releases its bundle when it differs from the newest published one, under the next stamp."""
+
+    def published(self, repo, stamp="2612070"):
+        commit = repo.commit()
+        tag = repo.tag(stamp, commit)
+        code, out, err = repo.build(self, tag, commit)
+        self.assertEqual(code, 0, err)
+        return tag, out
+
+    def release(self, repo, commit, previous=None, date="261207"):
+        code, stdout, err = run("release", "--table", repo.table, "--commit", commit, "--date", date,
+                                *(["--previous", previous] if previous else []))
+        self.assertEqual(code, 0, err)
+        return json.loads(stdout)
+
+    def test_a_change_outside_the_bundle_releases_nothing(self):
+        repo = Repo(self)
+        tag, previous = self.published(repo)
+        commit = repo.commit({"CHANGELOG.md": "# Changelog\n\n- docs\n", "fleet/README.md": "words\n"})
+        self.assertEqual(self.release(repo, commit, previous),
+                         {"release": False, "why": [f"the bundle of {commit[:7]} equals {tag}'s"]})
+
+    def test_lamp_content_or_the_tool_releases_without_a_build(self):
+        repo = Repo(self)
+        _, previous = self.published(repo)
+        presets = dict(FILES["overlays/moon-presets.json"], **{"2": {"n": "New", "seg": [{"fx": 0}]}})
+        for files, why in (({"overlays/moon-presets.json": presets}, ["lamp moon: presets"]),
+                           ({"overlays/moon.json": {"id": {"name": "Mond"}}}, ["lamp moon: cfg", "lamp spare: cfg"]),
+                           ({"squid/arms.gif": b"GIF89a arms 2"}, ["lamp glorb: files", "lamp moon: files"]),
+                           ({"wledlab.py": "print('tool 2')\n"}, ["the tool wledlab.py"])):
+            with self.subTest(why=why):
+                commit = repo.commit(files)
+                plan = self.release(repo, commit, previous)
+                self.assertEqual((plan["release"], plan["images"], plan["why"]), (True, [], why))
+                self.assertEqual(plan["tag"], f"fleet-2612071-{commit[:7]}")
+                repo.git("reset", "-q", "--hard", "HEAD~1")
+                repo.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_an_image_source_change_releases_and_builds_that_image_only(self):
+        repo = Repo(self)
+        _, previous = self.published(repo)
+        commit = repo.commit({"glorb/fx.cpp": "int glorb = 1;\n"})
+        plan = self.release(repo, commit, previous)
+        self.assertEqual((plan["images"], plan["why"], plan["vid"]), (["img_b"], ["image img_b: its source changed"],
+                                                                       2612071))
+        # The decided tag passes the rule a hand-pushed tag meets, and its bundle builds.
+        rebuilt = {"img_b": firmware(plan["vid"], b"image b rebuilt source-0.14.4")}
+        code, _, err = repo.build(self, plan["tag"], commit, rebuilt, "--previous", previous)
+        self.assertEqual(code, 0, err)
+
+    def test_a_published_image_without_a_build_record_is_rebuilt(self):
+        repo = Repo(self)
+        _, previous = self.published(repo)
+        doc = manifest(previous)
+        del doc["images"]["img_a"]["vid_source"]
+        with open(os.path.join(previous, "bundle.json"), "w") as f:
+            json.dump(doc, f)
+        plan = self.release(repo, repo.commit({"CHANGELOG.md": "x\n"}), previous)
+        self.assertEqual((plan["release"], plan["images"]), (True, ["img_a"]))
+        self.assertEqual(plan["why"], ["image img_a: the published image carries no build record"])
+
+    def test_without_a_published_bundle_every_image_is_built(self):
+        repo = Repo(self)
+        plan = self.release(repo, repo.commit())
+        self.assertEqual((plan["release"], plan["images"], plan["vid"]), (True, ["img_a", "img_b"], 2612070))
+
+    def test_stamps_rise_within_the_day_and_the_eleventh_release_waits_for_the_next_day(self):
+        repo = Repo(self)
+        _, previous = self.published(repo, "2612060")
+        commit = repo.commit({"wledlab.py": "print('tool 2')\n"})
+        self.assertEqual(self.release(repo, commit, previous)["vid"], 2612070)
+        for n in range(10):
+            repo.tag(f"261207{n}", repo.git("rev-parse", "HEAD~1"))
+        code, _, err = run("release", "--table", repo.table, "--commit", commit, "--previous", previous,
+                           "--date", "261207")
+        self.assertEqual(code, 1)
+        self.assertIn("released 10 times on 261207", err)
+        self.assertIn("next push after midnight UTC", err)
+        # The next day's first push compares with the newest published bundle, so it releases this change.
+        tomorrow = repo.commit({"CHANGELOG.md": "docs\n"})
+        plan = self.release(repo, tomorrow, previous, date="261208")
+        self.assertEqual((plan["tag"], plan["why"]), (f"fleet-2612080-{tomorrow[:7]}", ["the tool wledlab.py"]))
+
+    def test_a_run_for_a_commit_main_has_released_past_releases_nothing(self):
+        repo = Repo(self)
+        _, previous = self.published(repo)
+        older = repo.commit({"wledlab.py": "print('tool 2')\n"})
+        newer = repo.commit({"wledlab.py": "print('tool 3')\n"})
+        later = repo.tag("2612071", newer)
+        self.assertEqual(self.release(repo, older, previous),
+                         {"release": False, "why": [f"{later} already tags {newer[:7]}, a later commit of main"]})
+
+
+def workflow_step(name, end="\n      - "):
+    """The run block of a step of the release workflow, dedented to what bash gets."""
+    with open(os.path.join(ROOT, ".github/workflows/fleet-release.yml")) as f:
+        step = f.read().split(f"      - name: {name}\n", 1)[1]
+    block = step.split("        run: |\n", 1)[1].split(end, 1)[0]
+    return "\n".join(line[10:] for line in block.splitlines())
+
+
+class ReleaseWorkflow(unittest.TestCase):
+    """The release workflow's own shell around bundle.py release and the bell, with gh and curl stood in."""
+
+    def plan(self, repo, commit, published, previous):
+        stub = tempfile.mkdtemp(prefix="bundle-stub-")
+        self.addCleanup(shutil.rmtree, stub)
+        with open(os.path.join(stub, "gh"), "w") as f:
+            f.write(f'#!/usr/bin/env sh\ncase "$1" in\n  api) echo {published} ;;\n'
+                    f'  release) mkdir -p previous && cp "{previous}/bundle.json" previous/ ;;\nesac\n')
+        os.chmod(os.path.join(stub, "gh"), 0o755)
+        # bundle.py and the tool it imports beside the fixture's tracked files, which bundle.py reads from git.
+        os.makedirs(os.path.join(repo.dir, "fleet"), exist_ok=True)
+        shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(repo.dir, "fleet", "bundle.py"))
+        shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(repo.dir, "wledlab.py"))
+        output = os.path.join(stub, "output")
+        env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"], "GITHUB_EVENT_NAME": "push",
+                            "GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "main", "GITHUB_SHA": commit,
+                            "GITHUB_REPOSITORY": "example/repo", "GITHUB_OUTPUT": output,
+                            "TABLE": "fleet/bundle-fleet.json"}
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", workflow_step(
+            "Decide the release and list the images it builds", end="\n\n  build:")], cwd=repo.dir, env=env,
+            capture_output=True, text=True, timeout=60)
+        with open(output) as f:
+            outputs = dict(line.split("=", 1) for line in f.read().splitlines())
+        return result, outputs
+
+    def test_a_main_push_says_in_one_line_that_it_releases_nothing_or_names_its_tag(self):
+        repo = Repo(self)
+        first = repo.commit()
+        published = repo.tag("2612010", first)
+        _, previous, _ = repo.build(self, published, first)
+        day = datetime.datetime.now(datetime.timezone.utc).strftime("%y%m%d")
+        docs = repo.commit({"CHANGELOG.md": "docs\n"})
+        presets = dict(FILES["overlays/moon-presets.json"], **{"2": {"n": "New", "seg": [{"fx": 0}]}})
+        looks = repo.commit({"overlays/moon-presets.json": presets})
+        result, outputs = self.plan(repo, docs, published, previous)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, f"Nothing to release: the bundle of {docs[:7]} equals {published}'s.\n")
+        self.assertEqual(outputs, {"images": "[]"})
+        result, outputs = self.plan(repo, looks, published, previous)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        tag = f"fleet-{day}0-{looks[:7]}"
+        self.assertIn(f"Releasing {tag}: lamp moon: presets.", result.stdout)
+        self.assertEqual(outputs, {"images": "[]", "tag": tag, "previous": published, "vid": f"{day}0"})
+
+    def ring(self, url, answer):
+        stub = tempfile.mkdtemp(prefix="bundle-stub-")
+        self.addCleanup(shutil.rmtree, stub)
+        with open(os.path.join(stub, "curl"), "w") as f:
+            f.write(f"#!/usr/bin/env sh\nprintf %s {answer}\n")
+        os.chmod(os.path.join(stub, "curl"), 0o755)
+        env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"], "TAG": "fleet-2612071-abcdef0",
+                            "ROLLOUT_HOOK_URL": url}
+        return subprocess.run(["bash", "-c", workflow_step("Ring tyclamps", end="\n\n")], env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_the_bell_rings_without_showing_its_address_and_fails_without_it(self):
+        url = "https://gitlab.example/api/v4/projects/1/ref/main/trigger/pipeline?token=glptt-secretvalue"
+        for given, answer, code in ((url, "201", 0), (url, "400", 1), ("", "201", 1)):
+            with self.subTest(answer=answer, given=bool(given)):
+                result = self.ring(given, answer)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertNotIn("secretvalue", result.stdout + result.stderr)
+                self.assertIn("not set" if not given else f"answered {answer}", result.stdout)
 
 
 class TagRule(unittest.TestCase):

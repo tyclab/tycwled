@@ -491,10 +491,12 @@ class FleetBuilds(unittest.TestCase):
         self.assertNotIn("continue-on-error", build)
 
     def test_the_workflows_paths_name_the_contract_and_its_check(self):
-        # Text again: a pull request or a main push that changes either file is among the workflow's triggers.
+        # Text again: a pull request that changes either file is among the workflow's triggers, as is every main push.
         workflow = read(os.path.relpath(WORKFLOW, ROOT))
         for path in ("fleet/check_colour_contract.py", "fleet/colour-contract.json"):
-            self.assertEqual(workflow.count(f"      - {path}\n"), 2, path)  # push and pull_request
+            # A pull request runs the workflow on these paths; every push to main runs it (no paths filter).
+            self.assertEqual(workflow.count(f"      - {path}\n"), 1, path)
+        self.assertNotIn("paths", workflow.split("  pull_request:", 1)[0])
 
     def test_a_setting_or_row_changed_in_the_contract_changes_what_the_configured_source_must_give(self):
         # The driver gets the settings and the rows as arguments; a fault in the contract is caught only if it reaches them.

@@ -10,7 +10,8 @@ TARGET=<port lamp>` is the acceptance check (~24 min, occupies both lamps, resto
 - NEVER commit anything under `glorb/firmware/` or `*/segments/` — carved vendor firmware, not
   redistributable. gitignored; keep it that way.
 - `wledlab.py` is stdlib-only; keep it that way.
-- `fleet-<YYMMDDN>-<short sha>` tags publish the five-lamp fleet family; the cube and Exoys use
+- A merge that changes the fleet bundle publishes `fleet-<YYMMDDN>-<short sha>` by itself (a hand tag is the
+  fallback) for the five fleet lamps; the cube and Exoys use
   separate family bundles. tycstation/tyclamps pins and deploys these through `wledlab.py deploy`,
   one lamp at a time (`fleet/README.md`, Release).
 

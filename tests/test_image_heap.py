@@ -66,7 +66,9 @@ class Patches(unittest.TestCase):
     def test_the_release_runs_the_check(self):
         workflow = (ROOT / ".github/workflows/fleet-release.yml").read_text()
         for path in ("fleet/check_image_heap.py", "fleet/image_heap/**"):
-            self.assertEqual(workflow.count(f"      - {path}\n"), 2, path)  # push and pull_request
+            # A pull request runs the workflow on these paths; every push to main runs it (no paths filter).
+            self.assertEqual(workflow.count(f"      - {path}\n"), 1, path)
+        self.assertNotIn("paths", workflow.split("  pull_request:", 1)[0])
         self.assertIn("python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json", workflow)
 
 

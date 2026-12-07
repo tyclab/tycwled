@@ -59,11 +59,21 @@ paired remotes, FPS, global auto-white mode and gamma.
 
 ## Release
 
-The tag starts [fleet-release.yml](../.github/workflows/fleet-release.yml).
-Use a new daily sequence digit after an earlier release that day:
+A push to main releases the fleet family by itself when the bundle of its commit differs from the newest published
+release: an image whose source changed or whose published image lacks its build record, or lamp content the manifest
+lists (cfg, presets, files, the tool `wledlab.py`). [fleet-release.yml](../.github/workflows/fleet-release.yml)
+decides with `bundle.py release`, names the tag `fleet-<YYMMDDN>-<short sha>` with the next stamp of the UTC day,
+builds and publishes the release, and rings tycstation/tyclamps (the secret `ROLLOUT_HOOK_URL`; tyclamps README,
+"Release bell"), which rolls it out. A push whose bundle equals the newest release prints `Nothing to release: …`
+and builds nothing. Release runs go one at a time in order and none is cancelled, so two merges close together get
+two stamps. The stamp holds one digit for the day's count: the eleventh release of a UTC day fails with that reason,
+and main's next push after midnight UTC releases the change, since it compares with the newest published bundle.
+
+A tag pushed by hand still publishes its commit's bundle, for a re-release or after a failed run; take a digit above
+every fleet stamp of the day:
 
 ```sh
-git fetch origin
+git fetch origin --tags
 tag=fleet-$(date -u +%y%m%d)0-$(git rev-parse --short=7 origin/main)
 git tag "$tag" origin/main
 git push origin "$tag"
@@ -73,9 +83,8 @@ A release of the fleet family is one bundle: `bundle.json` names each image, the
 cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
 and every file it names.
 
-A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it) makes
-[`fleet-release.yml`](../.github/workflows/fleet-release.yml) publish that commit's bundle. The workflow refuses a tag
-whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
+A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it), the workflow's
+own or one pushed by hand, names the commit whose bundle is published. The workflow refuses a tag whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
 release tags the top of the family's history, and a rollback is a hold where the lamps' pins live. A family tag off main
 never published and counts for nothing; a mistyped high stamp on main holds every later stamp above it. It builds only
