@@ -68,6 +68,9 @@ builds and publishes the release, and rings tycstation/tyclamps (the secret `ROL
 and builds nothing. Release runs go one at a time in order and none is cancelled, so two merges close together get
 two stamps. The stamp holds one digit for the day's count: the eleventh release of a UTC day fails with that reason,
 and main's next push after midnight UTC releases the change, since it compares with the newest published bundle.
+The secret is the trigger webhook of tycstation/lamp-bell; when the ring step fails for a missing or revoked secret,
+the release is published and tyclamps takes it at its hourly schedule, and the pipe in tycpve's `tofu/lamp_bell.tf`
+makes the secret again.
 
 A tag pushed by hand still publishes its commit's bundle, for a re-release or after a failed run; take a digit above
 every fleet stamp of the day:
