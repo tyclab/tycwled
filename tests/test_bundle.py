@@ -947,7 +947,7 @@ def workflow_step(name, end="\n      - "):
 
 
 class ReleaseWorkflow(unittest.TestCase):
-    """The release workflow's own shell around bundle.py release and the bell, with gh and curl stood in."""
+    """The release workflow's own shell around bundle.py release and the rollout trigger, with gh and curl stood in."""
 
     def plan(self, repo, commit, published, previous):
         stub = tempfile.mkdtemp(prefix="bundle-stub-")
@@ -999,10 +999,10 @@ class ReleaseWorkflow(unittest.TestCase):
         os.chmod(os.path.join(stub, "curl"), 0o755)
         env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"], "TAG": "fleet-2612071-abcdef0",
                             "ROLLOUT_HOOK_URL": url}
-        return subprocess.run(["bash", "-c", workflow_step("Ring tyclamps", end="\n\n")], env=env,
+        return subprocess.run(["bash", "-c", workflow_step("Call tyclamps' rollout trigger", end="\n\n")], env=env,
                               capture_output=True, text=True, timeout=30)
 
-    def test_the_bell_rings_without_showing_its_address_and_fails_without_it(self):
+    def test_the_trigger_call_does_not_show_its_address_and_fails_without_it(self):
         url = "https://gitlab.example/api/v4/projects/1/ref/main/trigger/pipeline?token=glptt-secretvalue"
         for given, answer, code in ((url, "201", 0), (url, "400", 1), ("", "201", 1)):
             with self.subTest(answer=answer, given=bool(given)):

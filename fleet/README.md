@@ -63,13 +63,14 @@ A push to main releases the fleet family by itself when the bundle of its commit
 release: an image whose source changed or whose published image lacks its build record, or lamp content the manifest
 lists (cfg, presets, files, the tool `wledlab.py`). [fleet-release.yml](../.github/workflows/fleet-release.yml)
 decides with `bundle.py release`, names the tag `fleet-<YYMMDDN>-<short sha>` with the next stamp of the UTC day,
-builds and publishes the release, and rings tycstation/tyclamps (the secret `ROLLOUT_HOOK_URL`; tyclamps README,
-"Release bell"), which rolls it out. A push whose bundle equals the newest release prints `Nothing to release: …`
-and builds nothing. Release runs go one at a time in order and none is cancelled, so two merges close together get
+builds and publishes the release, and calls tycstation/tyclamps' rollout trigger (the secret `ROLLOUT_HOOK_URL`;
+tyclamps README, "Rollout trigger"), which rolls it out. A push whose bundle equals the newest release prints
+`Nothing to release: …` and builds nothing. Release runs go one at a time in order and none is cancelled, so two merges close together get
 two stamps. The stamp holds one digit for the day's count: the eleventh release of a UTC day fails with that reason,
 and main's next push after midnight UTC releases the change, since it compares with the newest published bundle.
-The secret is the trigger webhook of tycstation/lamp-bell; when the ring step fails for a missing or revoked secret,
-the release is published and tyclamps takes it at its hourly schedule, and the pipe in tycpve's `tofu/lamp_bell.tf`
+The secret is the trigger webhook of tycstation/lamp-rollout-trigger, kept in the environment `rollout`, which admits
+main and the `fleet-*` tags alone. When the trigger step fails for a missing or revoked secret, the release is
+published and tyclamps takes it at its hourly schedule, and the pipe in tycpve's `tofu/lamp_rollout_trigger.tf`
 makes the secret again.
 
 A tag pushed by hand still publishes its commit's bundle, for a re-release or after a failed run; take a digit above
