@@ -44,7 +44,7 @@ class CfgPayload(unittest.TestCase):
         lamp["um"] = {
             "AudioReactive": {"enabled": True, "digitalmic": {"type": 5, "pin": [11, 12, 10, -1]},
                               "config": {"squelch": 0, "gain": 60, "AGC": 1}, "dynamics": {"limiter": True}},
-            "Syslog": {"enabled": True, "host": "192.0.2.41", "port": 1515, "hostname": "wled-glorb-links",
+            "Syslog": {"enabled": True, "host": "192.0.2.41", "port": 1515, "hostname": "tycglorblinks",
                        "heartbeat-min": 60, "heap-low-kb": 20}}
         _, overrides = wledlab.cfg_requirements(json.loads((Path(ROOT) / "glorb/wled16-port/cfg-overrides.json").read_text()))
         self.assertIn("um", overrides)
@@ -219,14 +219,16 @@ class Overlays(unittest.TestCase):
             return json.load(f)
 
     def overlays(self):
-        # One that sets only the lamp's name (the GLORBs'), or its name and the gamma and realtime keys of its family's
-        # row in fleet/colour-contract.json (the Moon's), writes nothing a rule here reads.
+        # One that sets only the lamp's name and mDNS name (the GLORBs'), or those and the gamma and realtime keys of its
+        # family's row in fleet/colour-contract.json (the Moon's), writes nothing a rule here reads: its syslog host is
+        # the mDNS name, as the syslog usermod's empty hostname takes it.
         found = sorted(os.path.relpath(p, ROOT) for p in glob.glob(os.path.join(ROOT, "fleet", "overlays", "*.json"))
                        if not p.endswith("-presets.json"))
         self.assertTrue(found, "no overlay in fleet/overlays")
         cfgs = [(path, self.load(path)) for path in [CURTAIN, *found]]
         return [(path, cfg) for path, cfg in cfgs
-                if without(cfg, check_colour_contract.KEYS) != {"id": {"name": cfg.get("id", {}).get("name")}}]
+                if without(cfg, check_colour_contract.KEYS)
+                != {"id": {key: value for key, value in cfg.get("id", {}).items() if key in ("name", "mdns")}}]
 
     def test_syslog_host_is_the_mdns_name_and_ota_crosses_subnets(self):
         # An overlay that sets the lamp's identity names its mDNS name and the same syslog host; the cube's sets none.

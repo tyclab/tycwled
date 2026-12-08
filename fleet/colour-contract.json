@@ -239,7 +239,7 @@
       }
     },
     "cube": {
-      "lamps": ["HyperTycCube"],
+      "lamps": ["TycCube"],
       "fleet_envs": ["fleet_esp32"],
       "image": "cube_gl015, built by tyclab/tycHyperWled on this repository's fleet_esp32 env: the stock path and the 98 vendor effects (build flag HYPERCUBE_VENDOR_OUTPUT)",
       "cfg": {

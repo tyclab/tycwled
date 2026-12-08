@@ -92,7 +92,7 @@ on their output (– where the output has none).
 | `curtain-couch-moon` | TycCurtain, TycCouch, TycMoon   | 1 / 2.8 / 2.8              | true / true              | –                                                                                 | `product` "FOSS", no `gamma`                                                             | 2.8          |
 | `exoy`               | TycDodecaLinks, TycDodecaRechts | 1 / 2.8 / 2.8              | true / true              | `if.live.no-gc`                                                                   | `product` "exoy_domraem", no `gamma`, `exoy_output` "original-direct" or absent by image | 2.8          |
 | `glorb`              | TycGlorbLinks, TycGlorbRechts   | 1 / 2.8 / 2.8              | true / true              | `if.live.maxbri`                                                                  | `product` "FOSS", `gamma` "source-0.14.4"                                                | –            |
-| `cube`               | HyperTycCube                    | 1 / 1 / 2.8                | true / false             | `light.gc.bri`, `light.gc.col`, `light.gc.val`, `if.live.no-gc`, `if.live.maxbri` | `product` "cube_gl015", no `gamma`                                                       | –            |
+| `cube`               | TycCube                         | 1 / 1 / 2.8                | true / false             | `light.gc.bri`, `light.gc.col`, `light.gc.val`, `if.live.no-gc`, `if.live.maxbri` | `product` "cube_gl015", no `gamma`                                                       | –            |
 
 <!-- families: end -->
 
