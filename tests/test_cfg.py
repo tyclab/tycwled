@@ -231,7 +231,7 @@ class Overlays(unittest.TestCase):
                 != {"id": {key: value for key, value in cfg.get("id", {}).items() if key in ("name", "mdns")}}]
 
     def test_syslog_host_is_the_mdns_name_and_ota_crosses_subnets(self):
-        # An overlay that sets the lamp's identity names its mDNS name and the same syslog host; the cube's sets none.
+        # An overlay that sets the lamp's identity names its mDNS name and the same syslog host.
         # tycpve's flash uploads from another subnet, and WLED refuses that upload while same-subnet is true.
         for path, cfg in self.overlays():
             if "id" in cfg:
