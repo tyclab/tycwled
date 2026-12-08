@@ -1,7 +1,7 @@
 {
   "id": {
     "name": "TycCouch",
-    "mdns": "wled-couch",
+    "mdns": "tyccouch",
     "inv": "Light"
   },
   "def": {
@@ -11,7 +11,7 @@
   },
   "um": {
     "Syslog": {
-      "hostname": "wled-couch"
+      "hostname": "tyccouch"
     },
     "AudioReactive": {
       "add-palettes": true,

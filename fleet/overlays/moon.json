@@ -1,6 +1,7 @@
 {
   "id": {
-    "name": "TycMoon"
+    "name": "TycMoon",
+    "mdns": "tycmoon"
   },
   "light": {
     "gc": {

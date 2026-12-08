@@ -6,8 +6,8 @@ in `lamps.yml`. Read `/tyclamps.json` and `/json/info` on a controller for its s
 
 Controller addresses and hardware IDs are in the private inventory.
 The syslog host (the Loki `host` label) of each of the five fleet lamps is the first label of its host name in
-the rollout repository's `lamps.yml`: `wled-couch`, `wled-moon`, `wled-glorb-links`, `wled-glorb-rechts` and
-`tyccurtain` (read in Loki on 2026-12-05).
+the rollout repository's `lamps.yml`, which is also its mDNS name: `tyccouch`, `tycmoon`, `tycglorblinks`,
+`tycglorbrechts` and `tyccurtain` (the Tyc names since 2026-12-09).
 
 Read the [colour contract](colour-contract.md) before changing colour content.
 

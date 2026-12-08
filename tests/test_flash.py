@@ -62,7 +62,7 @@ class FileReadback(unittest.TestCase):
                 patch.object(wledlab.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(wledlab.put_file("lamp", "/empty", b"", attempts=1))
 
-BASE = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {"AudioReactive": {"enabled": True}}}
+BASE = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {"AudioReactive": {"enabled": True}}}
 
 
 def djb2(text):
@@ -149,7 +149,7 @@ FACTORY_0154 = {
 
 class CfgDrift(unittest.TestCase):
     def test_build_stamp_and_new_usermod_pass(self):
-        after = {"vid": 2609300, "id": {"mdns": "wled-moon"},
+        after = {"vid": 2609300, "id": {"mdns": "tycmoon"},
                  "um": {"AudioReactive": {"enabled": True}, "Syslog": {"enabled": True, "port": 1515}}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), [])
         self.assertEqual(wledlab.usermod_settings_added(BASE, after), [])  # a whole new block is not named
@@ -162,14 +162,14 @@ class CfgDrift(unittest.TestCase):
 
     def test_changed_setting_is_drift(self):
         after = {"vid": 2606300, "id": {"mdns": "wled-other"}, "um": {"AudioReactive": {"enabled": True}}}
-        self.assertEqual(wledlab.cfg_drift(BASE, after), ['id.mdns: "wled-moon" -> "wled-other"'])
+        self.assertEqual(wledlab.cfg_drift(BASE, after), ['id.mdns: "tycmoon" -> "wled-other"'])
 
     def test_existing_usermod_change_is_drift(self):
-        after = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {"AudioReactive": {"enabled": False}}}
+        after = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {"AudioReactive": {"enabled": False}}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), ["um.AudioReactive.enabled: true -> false"])
 
     def test_lost_key_is_drift(self):
-        after = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {}}
+        after = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), ['um.AudioReactive: {"enabled": true} -> <absent>'])
 
 
