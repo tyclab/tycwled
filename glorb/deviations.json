@@ -1,0 +1,15 @@
+[
+  {
+    "id": "hiphotic-pace",
+    "layer": "effect code",
+    "presets": [
+      2,
+      14
+    ],
+    "differs": "Hiphotic's phase counter counts twentieths and custom3 is its Pace. At 16, the value of both factory presets, each frame advances by the factory's amount; the stored step is 20 times the factory's.",
+    "where": "`usermod/glorb_fx/glorb_fx.cpp` (Hiphotic, `SEGENV.step`)",
+    "since": "11db4b7, 2026-11-30",
+    "decision": "operator, 2026-11-30: \"slow down all animations ... all down 20%\"",
+    "original": "custom3 at 16"
+  }
+]
