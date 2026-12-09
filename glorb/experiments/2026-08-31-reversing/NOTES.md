@@ -1263,8 +1263,16 @@ second phase, negative on the ball's negative-y half from the first frame and ev
 wraps rather than sticking at 0. On the ESP32 both are the factory's instructions (`fmaf` compiles to
 `MADD.S`, the cast to `UTRUNC.S`); a host takes QEMU's model. What the cases can tell apart: with negative
 conversions saturating to `0x80000000` Gradient Flow differs from frame 0, with the C library's `sinf`/`cosf`
-Pulse Wave from frame 147, Gradient Flow from 327 and Fold from 109; twice-rounded multiply-adds give the same
-bytes in every case run.
+Pulse Wave from frame 147, Gradient Flow from 327 and Fold from 109. Rounded twice instead of once, three of the 25
+`fmaf()` calls change bytes on their own: Gradient Flow's inner `fmaf` of `wy` (`glorb_fx.cpp:598`; with sound at
+sx 255 ix 30 from frame 298) and outer `fmaf` of `wz` (`:599`; with sound from frame 152), and Fold's outer `fmaf`
+of `d` (`:676`; at sx 255 ix 30 on palette 18 from frame 239, while palette 13 gives the changed index the same
+colour). The port matches the original in all three cases. The other 22 calls change no byte in any case run:
+Swirl's, Pulse Wave's four, Gradient Flow's other five, `expf`'s seven and Fold's other four. For them only the
+disassembly says they fuse: the factory computes each with `MADD.S` or `MSUB.S`, and the built image has as many
+in Pulse Wave, Gradient Flow, Fold and `expf` (Swirl's loop holds the one the factory repeats six times).
+0.14.4's `cos_t` fuses `1 - xx/2` into `MSUB.S`; the product by 0.5 is exact, and the port computes it in two
+steps.
 
 Palette 0: the original wrapper (`0x42018ed4`) dims the segment colour with FastLED's `scale8_video`
 (`0x4214ff60`). glorb_fx had handed it to WLED 16's `color_fade`, which rounds otherwise: Colorwaves on palette
