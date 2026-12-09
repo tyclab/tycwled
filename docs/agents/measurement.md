@@ -27,7 +27,8 @@ Read for this topic; paths below are relative to the repository root unless stat
 - Set a preset with `POST /json/state {"ps":N}`; a Home Assistant `light.turn_on` overrides it.
   One measurement job per lamp at a time. WLED silently ignores a JSON POST without
   `Content-Type: application/json` (a bare `curl -d`).
-- WLED 16's Swirl (fx 175 on the fleet builds) is the 2D audio-reactive one (fxdata
+- WLED 16's Swirl (fx 175 on the fleet builds; "Swirl - Legacy" on `fleet_glorb`, as on the factory image,
+  where "Swirl" is the fork's) is the 2D audio-reactive one (fxdata
   `!,Sensitivity,Blur;,Bg Swirl;!;2v;ix=64,si=0`): `ix` is Sensitivity, `c1` Blur is the only
   trail decay (0 accumulates into a solid fill; the UI applies 128 when picked). With
   AudioReactive on and a quiet mic it draws nothing new. `{"AudioReactive":{"enabled":false}}`

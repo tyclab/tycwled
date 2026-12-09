@@ -10,7 +10,9 @@ Runs the configured firmware code (fleet_glorb's compile database: patched, with
   output and no inverse table anywhere;
 - beat88 reads strip.now, as 0.14.4's FastLED beat functions did through get_millisecond_timer();
 - glorb_fx registers the effect strings PORT_EFFECTS lists, string for string and in that order (the fork's slider
-  strings, Hiphotic with the port's Pace), and the effects the presets use get the ids effects.json pins.
+  strings, Hiphotic with the port's Pace), and the effects the presets use get the ids effects.json pins;
+- the effect list names no effect twice: the stock effects whose names the fork took are "<name> - Legacy", as on
+  the factory image.
 """
 
 import argparse
@@ -661,6 +663,64 @@ def check_effects(fx, glorb, pinned):
     return ids
 
 
+# The stock effects whose names the fork took; ba2decaa calls them "<name> - Legacy".
+FACTORY_LEGACY = ("Black Hole", "Colorloop", "Colorwaves", "Frizzles", "Hiphotic", "Running", "Swirl", "Tartan")
+
+RENAME_DRIVER = r"""
+#include <cstdio>
+#include <cstring>
+#include <vector>
+struct {
+  std::vector<const char *> modes;
+  const char **getModeDataSrc() { return modes.data(); }
+  unsigned getModeCount() const { return modes.size(); }
+} strip;
+%(rename)s
+int main() {
+  strip.modes = {%(table)s};
+  glorb_rename_stock_effects();
+  for (const char *mode : strip.modes) std::puts(mode);
+}
+"""
+
+
+def stock_effects(fx):
+    """WLED's effect strings by id, as setupEffectData() leaves the table before a usermod's setup()."""
+    strings = dict(re.findall(r'static const char (_data_\w+)\[\][^=;"]*=\s*"((?:[^"\\]|\\.)*)"\s*;', fx))
+    count = int(re.search(r"_modeCount\(\s*(\d+)\s*\)", fx).group(1))
+    table = [strings["_data_FX_MODE_STATIC"]] + [strings["_data_RESERVED"]] * (count - 1)
+    for i, data in re.findall(r"\baddEffect\(\s*(\d+)\s*,\s*&\w+\s*,\s*(\w+)\s*\)", function(fx, "WS2812FX::setupEffectData")):
+        table[int(i)] = strings[data]
+    return table
+
+
+def check_names(fx, glorb):
+    """glorb_fx renames the stock effects ba2decaa renamed, and the GLORB build's effect list holds no name twice."""
+    table = stock_effects(fx)
+    code = RENAME_DRIVER % {"rename": function(glorb, "glorb_rename_stock_effects"),
+                            "table": ", ".join('"' + entry + '"' for entry in table)}
+    with tempfile.TemporaryDirectory() as directory:
+        cpp = Path(directory) / "rename.cpp"
+        cpp.write_text(code)
+        subprocess.run(["c++", "-std=gnu++17", "-O1", cpp, "-o", cpp.with_suffix("")], check=True)
+        renamed = subprocess.run([cpp.with_suffix("")], check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+    if len(renamed) != len(table):
+        raise ValueError(f"the rename left {len(renamed)} of {len(table)} effect strings")
+    changed = sorted(before.split("@")[0] for before, after in zip(table, renamed) if before != after)
+    if changed != sorted(FACTORY_LEGACY):
+        raise ValueError(f"glorb_fx renames the stock effects {changed}, ba2decaa renamed {sorted(FACTORY_LEGACY)}")
+    names = [entry.split("@")[0] for entry in renamed]
+    for i, data in effect_ids(fx, glorb):  # appended ids follow the table's end
+        if i < len(names):
+            names[i] = data.split("@")[0]
+        else:
+            names.append(data.split("@")[0])
+    twice = sorted({name for name in names if name != "RSVD" and names.count(name) > 1})
+    if twice:
+        raise ValueError(f"the GLORB build's effect list names {twice} more than once")
+    return changed
+
+
 def verify(database):
     fx = preprocess(database, "FX_fcn.cpp")
     bus = preprocess(database, "bus_manager.cpp")
@@ -692,6 +752,9 @@ def verify(database):
     ids = check_effects(preprocess(database, "FX.cpp"), preprocess(database, "glorb_fx.cpp"), pinned)
     print(f"glorb_fx registers the {len(ids)} strings PORT_EFFECTS lists, string for string; the presets' effects are "
           "at the ids effects.json pins: " + ", ".join(f"{i} {data.split('@')[0]}" for i, data in ids), flush=True)
+    renamed = check_names(preprocess(database, "FX.cpp"), preprocess(database, "glorb_fx.cpp"))
+    print(f"the stock {', '.join(renamed)} are '<name> - Legacy' as on ba2decaa, and no effect name is listed twice",
+          flush=True)
 
 
 if __name__ == "__main__":

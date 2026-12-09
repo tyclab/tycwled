@@ -63,6 +63,28 @@ class Effects(unittest.TestCase):
         ids = engine.check_effects(self.TABLE, source, self.PINNED)
         self.assertEqual([i for i, _ in ids][:6], [142, 169, 170, 171, 220, 221])
 
+    # WLED 16.0.1's stock effects under the names the fork took, at their ids; the other slots under other names
+    STOCK = {8: "Colorloop@!,Saturation;;!;01", 15: "Running@!,Wave width;!,!;!", 52: "Running Dual@!,Wave width;L,!,R;!",
+             67: "Colorwaves@!,Hue;!;!;;pal=26", 173: "Tartan@X scale,Y scale,,,Sharpness;;!;2",
+             175: "Swirl@!,Sensitivity,Blur;,Bg Swirl;!;2v;ix=64,si=0", 177: "Frizzles@X frequency,Y frequency,Blur,,,Smear;;!;2",
+             180: "Hiphotic@X scale,Y scale,,,Speed;!;!;2",
+             183: "Black Hole@Fade rate,Outer Y freq.,Outer X freq.,Inner X freq.,Inner Y freq.,Solid,,Blur;!;!;2;pal=11"}
+
+    def named_table(self, extra=()):
+        stock = {i: f"Stock {i}@!;;!" for i in range(1, 220) if i not in (142, 169, 170, 171)}
+        stock.update(self.STOCK)
+        stock.update(extra)
+        strings = 'static const char _data_FX_MODE_STATIC[] = "Solid";\nstatic const char _data_RESERVED[] = "RSVD";\n'
+        strings += "".join(f'static const char _data_{i}[] = "{text}";\n' for i, text in stock.items())
+        calls = "".join(f"  addEffect({i}, &mode, _data_{i});\n" for i in stock)
+        return strings + "_modeCount(220)\nvoid WS2812FX::setupEffectData() {\n" + calls + "}\n"
+
+    def test_the_stock_effects_the_fork_renamed_are_legacy_and_no_name_is_listed_twice(self):
+        source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
+        self.assertEqual(engine.check_names(self.named_table(), source), sorted(engine.FACTORY_LEGACY))
+        with self.assertRaisesRegex(ValueError, r"names \['Fold'\] more than once"):
+            engine.check_names(self.named_table({60: "Fold@!;;!"}), source)
+
     def test_a_changed_slider_string_or_id_is_refused(self):
         source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
         with self.assertRaisesRegex(ValueError, "registers the string 'Tartan@Y scale.*PORT_EFFECTS has"):

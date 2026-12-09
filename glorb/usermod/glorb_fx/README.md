@@ -41,8 +41,13 @@ Colorwaves, 169 Running, 170 Frizzles, 171 Black Hole, 220 Hiphotic, 221 Tartan,
 ones `effects.json` pins. Read `/json/eff` after flashing and point the port presets
 at whatever IDs your build assigned.
 
-Display names intentionally match the fork, so they duplicate stock names in the
-effect list; the presets reference IDs, not names.
+Display names intentionally match the fork. The fork took eight stock effects'
+names (Black Hole, Colorloop, Colorwaves, Frizzles, Hiphotic, Running, Swirl,
+Tartan) and calls those stock effects `<name> - Legacy`; glorb_fx renames them the
+same way when it starts, before it adds its own. So no name appears twice in the
+effect list, as on the factory image, and a name selects the fork's effect: Home
+Assistant and python-wled take the first id with that name, which was the stock
+one. The presets reference IDs, not names.
 
 ## Instruction cache
 

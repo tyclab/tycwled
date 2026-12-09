@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- On `fleet_glorb` the eight stock effects whose names the fork's effects take (Black Hole, Colorloop,
+  Colorwaves, Frizzles, Hiphotic, Running, Swirl, Tartan) are `<name> - Legacy`, as on the factory image,
+  so an effect chosen by name is the fork's: Home Assistant and python-wled took the first id with the name,
+  the stock one. Their ids stay. No GLORB preset, Home Assistant package or lightshow list selects one of
+  these names. `fleet/check_glorb_engine.py` checks the renames against the factory's and that no name
+  appears twice.
 - The GLORB build runs the factory's WLED 0.14.4 engine around the effects (`fleet/patches/glorb-*.patch`,
   only in `fleet_glorb`). A frame starts once more than 1000 / fps ms have passed, every 24 ms at fps 42
   as on the factory image (24.00 ms in all 24 bench recordings of its 12 presets, whose six effects all

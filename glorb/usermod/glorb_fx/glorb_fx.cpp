@@ -690,6 +690,27 @@ static const char _data_FX_MODE_GLORB_FOLD[] PROGMEM = "Fold@Speed,Hue scale,,,,
 
 #pragma GCC pop_options
 
+// The fork took eight stock effects' names and calls those stock effects "<name> - Legacy" (ba2decaa's strings).
+// So does this build, before it adds its own: a name selects one effect, as Home Assistant and python-wled select by
+// name, first match.
+static void glorb_rename_stock_effects() {
+  static const char *const taken[] = {"Colorloop", "Running", "Colorwaves", "Black Hole", "Frizzles", "Hiphotic",
+                                      "Tartan", "Swirl"};
+  const char **modes = strip.getModeDataSrc();
+  for (unsigned id = 1; id < strip.getModeCount(); id++) {
+    const size_t length = strcspn(modes[id], "@");
+    for (const char *name : taken) {
+      if (strlen(name) != length || strncmp(modes[id], name, length) != 0) continue;
+      char *renamed = new char[strlen(modes[id]) + sizeof(" - Legacy")];
+      memcpy(renamed, modes[id], length);
+      strcpy(renamed + length, " - Legacy");
+      strcat(renamed, modes[id] + length);
+      modes[id] = renamed;
+      break;
+    }
+  }
+}
+
 #ifdef GLORB_ICACHE_32KB
 // With the SDK's 16 KB instruction cache the main loop runs about five times slower than with 32 KB
 // (fleet_glorb on an ESP32-S3, 2026-11-21: 629-663 loops/s against 3,010-3,055). icache_32kb.py links RAM
@@ -728,6 +749,7 @@ class GlorbFxUsermod : public Usermod {
 #ifdef GLORB_ICACHE_32KB
     glorb_icache_32kb();
 #endif
+    glorb_rename_stock_effects();
     strip.addEffect(255, &glorb_mode_colorwaves, _data_FX_MODE_GLORB_COLORWAVES);
     strip.addEffect(255, &glorb_mode_running, _data_FX_MODE_GLORB_RUNNING);
     strip.addEffect(255, &glorb_mode_frizzles, _data_FX_MODE_GLORB_FRIZZLES);
