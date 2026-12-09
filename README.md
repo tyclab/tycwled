@@ -4,6 +4,9 @@ Tools for building WLED images, installing lamp content and comparing liveview c
 The GLORB port implements recovered effect routines; its retained comparisons cover the
 named inputs and software boundaries, not whole-lamp or microphone equivalence.
 
+Per factory preset and layer, what is checked and what the port does differently on purpose:
+[glorb/LEDGER.md](glorb/LEDGER.md). Rules for what may be claimed: [AGENTS.md](AGENTS.md).
+
 ## Read a lamp
 
 Set `LAMP_HOST` to the controller host without a scheme, `CONTROLLER_MAC` to its
