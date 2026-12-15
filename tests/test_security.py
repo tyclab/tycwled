@@ -1,9 +1,11 @@
 """WLED 16 security form behavior, including its global PIN unlock and OTA lock."""
 import copy
+import http.server
 import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -158,6 +160,31 @@ class Security(unittest.TestCase):
             wledlab.cmd_install(self.args)
         self.assertFalse(self.lamp.unlocked)
         self.assertTrue(self.lamp.cfg["ota"]["lock"])
+
+
+
+class EditorDelete(unittest.TestCase):
+    def test_delete_carries_the_same_origin_evidence_wled_16_1_requires(self):
+        # WLED 16.1 answers /edit?func=delete with 403 unless Sec-Fetch-Site, Origin or Referer shows the lamp's own
+        # pages (wled_server.cpp isTrustedSource(request, true)); a bare GET is refused.
+        seen = []
+
+        class Editor(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Sec-Fetch-Site")))
+                trusted = self.headers.get("Sec-Fetch-Site") in ("same-origin", "same-site", "none")
+                self.send_response(200 if trusted else 403)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Editor)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.assertEqual(wledlab.delete_file(f"127.0.0.1:{server.server_port}", "/old.gif"), 200)
+        self.assertEqual(seen, [("/edit?func=delete&path=%2Fold.gif", "same-origin")])
 
 
 if __name__ == "__main__":

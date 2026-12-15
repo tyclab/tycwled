@@ -222,7 +222,10 @@ def delete_file(host, name):
 
 def settings_request(host, path, fields=None):
     data = None if fields is None else urllib.parse.urlencode(fields).encode()
-    request = urllib.request.Request(f"http://{host}{path}", data=data)
+    # Sent as the lamp's own settings pages send them. From WLED 16.1 the editor's delete (a GET) is refused with 403
+    # unless a header shows it comes from the lamp's own pages (wled_server.cpp isTrustedSource, requireEvidence);
+    # 16.0.1 ignores the header.
+    request = urllib.request.Request(f"http://{host}{path}", data=data, headers={"Sec-Fetch-Site": "same-origin"})
     try:
         with urllib.request.urlopen(request, timeout=8) as response:
             response.read()
