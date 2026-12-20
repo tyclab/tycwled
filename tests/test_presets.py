@@ -181,6 +181,14 @@ class Themes(unittest.TestCase):
                      "fleet/overlays/glorb-rechts-presets.json", EXOY):
             self.assertEqual({pal for _, pal, _ in self.looks(path, "6")}, {ocean}, path)
 
+    def test_curtain_ocean_segment_opacity_balances_the_gifs(self):
+        presets = json.load(open(os.path.join(HERE, "..", "curtain", "presets.json")))
+        for slot, preset in presets.items():
+            if not preset:
+                continue
+            want = 45 if slot == "6" else 255
+            self.assertEqual([s["bri"] for s in effect_segments(preset)], [want], f"curtain preset {slot}")
+
     def test_the_exoys_slot_7_runs_on_the_tycstation_palette(self):
         # The usermod palette "TycStation 0" is ID 255 on every lamp (usermods/tycstation_fx/README.md).
         self.assertEqual({pal for _, pal, _ in self.looks(EXOY, "7")}, {255})
