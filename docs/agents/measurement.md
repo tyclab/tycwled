@@ -40,6 +40,44 @@ the [colour contract](../../fleet/colour-contract.md): read it before any statem
   hang while `/json/state` works. Keep DDP packets ≤ 1200 bytes; use an HTTP client that sets
   `TCP_MAXSEG` around 1100.
 
+## A GLORB beside a lamp on the factory firmware
+
+Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks on `fleet-2612230` and
+`fleet-2612231`. Frame values are each lamp's liveview, not LED light and not the operator's eye.
+
+- Start both lamps in one joint call from the same state: both to Solid, then the effect with `"tb": 0`, the same
+  segment colours and the same sliders. Without `tb` each lamp animates from its own clock. An effect that started
+  half a second earlier on one lamp ran 6 s apart (Colorloop). Static shows the segment colour, which a boot preset
+  sets on the factory lamp and nothing sets on a fleet lamp.
+- Black Hole takes the phase of four of its five stars from `millis()`: reboot both lamps in the same call
+  (`{"rb": true}`) before comparing it.
+- 0.14.4 scales its liveview by the master brightness (`ws.cpp:206-208`), 16.0.1 does not: compare at brightness 255
+  or scale by 255 / brightness.
+- 0.14.4 runs AudioReactive's limiter once per main-loop pass, and the limiter counts a pass as at least 1 ms. Its
+  sound response therefore changes with what else the lamp does: sending sound sync, a liveview capture, Wi-Fi
+  traffic. A capture loads the lamp it measures. TycGlorbLinks made 4,192 passes a second while receiving sound.
+- In house mode Evening hatyc's `automation.wohnzimmer_accents_follow_the_room` sends the room look to both GLORBs at
+  each curtain theme change and each Home Assistant start. Read both lamps again after the operator has answered.
+- Sound off: the twelve fork effects fit the factory lamp frame for frame (under 1 of 255 left after alignment,
+  pace within 0.5 %).
+- Sound on, Colorloop, five minutes of music, the port's colour pace against the factory lamp's: each on its own
+  microphone 2.8 % slower (its sound value about 6 % lower while loud; microphone code or capsule not told apart);
+  the factory lamp sending over UDP sound sync and the port receiving, 13 % slower; the port sending and the
+  factory lamp receiving, 1.9 % faster. `fleet-2612231` limits a received volume on the 429 us clock
+  (`glorb-pdm-envelope.patch`); that passes `check_glorb_envelope.py` and is not measured on the lamps.
+- Colorwaves, Running and Colorloop keep their colour phase as a sum per frame of the lamp's own sound value. Neither
+  firmware pulls two lamps back into step with Sound Reactive on. How far two lamps on the factory firmware part is
+  not measured.
+- The factory firmware has seven effects of its own with a Sound Reactive option (Colorloop, Colorwaves, Running,
+  Swirl, Pulse Wave, Gradient Flow, Fold) and the usermods `GLORB`, `Bluetooth Control` and `HomeKit`; the port has
+  the seven effects and none of the three usermods.
+- UDP sound sync packets of 0.14.4 and 16.0.1 are the same (header `00002`). The sender transmits the volume from
+  before its limiter; the receiver limits it itself.
+- A `/json/cfg` write to 0.14.4 that leaves `light.gc` out switches the colour gamma off (`cfg.cpp`), and one that
+  leaves `if.hue.ip` out stores the lamp's own subnet there: send the lamp's current values along. On a fleet build
+  a `um` write that leaves a usermod's block out resets that usermod to the build's defaults (Syslog host): send the
+  whole `um` block.
+
 Identify a controller by MAC or IP (`/json/info`) before any write, never by role words: use the device's reported identity.
 
 For acquisition commands, see [Verifying against a factory lamp](../../README.md#verifying-against-a-factory-lamp).
