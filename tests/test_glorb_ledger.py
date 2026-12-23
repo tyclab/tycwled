@@ -87,9 +87,22 @@ class Lists(unittest.TestCase):
 
     def test_a_hand_edited_page_fails_the_check(self):
         page = ledger.PAGE.read_text()
-        edited = page.replace("| unchecked      |\n", "| accepted       |\n", 1)
+        cell = ledger.build()["rows"][0]["cells"][ledger.EYE]
+        edited = page.replace(cell, "accepted", 1)
         self.assertNotEqual(page, edited)
         self.assertNotEqual(edited, ledger.render(ledger.build()))
+
+    def test_only_accepted_presets_count_as_done(self):
+        slots = [row["slot"] for row in ledger.build()["rows"]]
+        accepted = [{"preset": slot, "column": ledger.EYE, "value": "accepted 2026-12-20 (glorb/all.mp4)"}
+                    for slot in slots]
+        self.assertIn("**Done: yes.**", ledger.render(ledger.build(deviations=[], viewings=accepted)))
+        one_off = accepted[1:] + [{"preset": slots[0], "column": ledger.EYE,
+                                   "value": "off 2026-12-20: other colours"}]
+        self.assertIn("**Done: no: 1 presets are `off` in the operator's eye.**",
+                      ledger.render(ledger.build(deviations=[], viewings=one_off)))
+        self.assertIn("**Done: no: 1 presets are `unchecked` in the operator's eye; 1 presets are `off`",
+                      ledger.render(ledger.build(deviations=[], viewings=one_off[1:])))
 
 
 if __name__ == "__main__":
