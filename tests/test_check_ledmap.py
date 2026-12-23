@@ -30,18 +30,18 @@ class CheckLedmapTests(unittest.TestCase):
         ])
         return status
 
-    def test_matching_current_and_exact_map_succeed(self):
+    def test_matching_abl_estimates_and_map_marker_succeed(self):
         self.assertEqual(self.run_check(), 0)
 
-    def test_current_mismatch_and_unmeasurable_reference_fail(self):
+    def test_abl_ratio_mismatch_and_zero_reference_fail(self):
         for powers in ((100, 150), (0, 100)):
             with self.subTest(powers=powers):
                 self.assertEqual(self.run_check(powers=powers), 1)
 
-    def test_map_with_wrong_bytes_fails(self):
+    def test_map_marker_with_space_is_refused(self):
         self.assertEqual(self.run_check(raw=b'{"map": [0]}'), 1)
 
-    def test_measurement_failure_still_restores_both_lamps(self):
+    def test_estimate_read_failure_still_requests_both_restorations(self):
         self.assertEqual(self.run_check(powers=OSError("offline")), 1)
 
     def test_first_restore_failure_still_restores_target(self):

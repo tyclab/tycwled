@@ -24,13 +24,13 @@ CURTAIN = os.path.dirname(HERE)
 ROWS = os.path.join(os.path.dirname(CURTAIN), "fleet", "squid")
 NAMES = {"a": "squid-breathing", "b": "squid-ink", "c": "squid-deepsea", "e": "squid-eyes", "f": "squid-skin", "w": "squid-skin-water",
          "t": "tycstation"}
-# A pixel whose channels all stay below this is stored as black: the controller's gamma leaves it dark anyway.
+# The looks are drawn values (fleet/colour-contract.md): every lamp gives them the duty that table 2.8 makes of them.
+# A drawn pixel whose channels all stay below this is stored as black: table 2.8 is 0 up to 27.
 BLACK_BELOW = 24
-# Lowest level the controller still lights with gamma 2.8 at the presets' brightness 160; used for the printed share only.
-ON_LEVEL = 41
-# WLED's own table for an output gamma of 2.8 (colour gamma on, as the curtain, the couch and the Moon run).
+# WLED's table 2.8.
 GAMMA_28 = [int((i / 255) ** 2.8 * 255 + 0.5) for i in range(256)]
-# Pale as the lightshow defines it (src/shared/color.ts isPale): the lowest channel is half the highest or more.
+# Pale: the lowest channel is half the highest or more, tested here on drawn values. The lightshow's isPale
+# (src/shared/color.ts) tests the same ratio on duty: about 0.144 for a drawn 0.5 (0.5 ** 2.8; the table rounds).
 PALE = 0.5
 # Canvas mixes colours channel by channel, where the website's blue and violet, or violet and red, meet a little
 # below that line (CSS draws its own gradient the same way). Every drawn colour is held at least as saturated as
@@ -50,11 +50,20 @@ def pale(c):
     return max(c) > 0 and min(c) >= max(c) * PALE
 
 
-def drawn(wire):
-    """The most saturated drawn colour the 2.8 table turns into these wire values, as a lamp at gamma 1.0 shows them:
-    the table folds several drawn values into one at the bottom, and a colour is pale only if none of them is not."""
-    lo = [GAMMA_28.index(v) if v in GAMMA_28 else None for v in wire]
-    hi = [max(i for i, x in enumerate(GAMMA_28) if x == v) if v in GAMMA_28 else None for v in wire]
+def stored(table, lamp_gamma):
+    """A colour table of drawn values as the file holds it. lamp_gamma is draw.js's lampGamma: 2.8 where the lamp's
+    output table 2.8 acts on GIF pixels, so the file holds the drawn values; 1 where no table acts on them (the
+    GLORBs), so the file holds table 2.8 of the drawn values, which is their duty."""
+    if lamp_gamma not in (1, 2.8):
+        raise ValueError(f"no file form for lampGamma {lamp_gamma}")
+    return [tuple(GAMMA_28[v] for v in c) for c in table] if lamp_gamma == 1 else list(table)
+
+
+def drawn(held):
+    """The most saturated drawn colour that table 2.8 turns into the values a lampGamma 1 file holds: the table
+    folds several drawn values into one at the bottom, and a colour is pale only if none of them is not."""
+    lo = [GAMMA_28.index(v) if v in GAMMA_28 else None for v in held]
+    hi = [max(i for i, x in enumerate(GAMMA_28) if x == v) if v in GAMMA_28 else None for v in held]
     if None in lo:
         return None
     top = max(range(3), key=lambda i: hi[i])
@@ -62,7 +71,7 @@ def drawn(wire):
 
 
 def pale_entries(table, lamp_gamma):
-    """The colours of a GIF's table (other than black) that are pale on the lamp the file is for."""
+    """The colours of a GIF's table (other than black) whose drawn values are pale; lamp_gamma as in stored()."""
     out = []
     for c in table:
         if c == (0, 0, 0):
@@ -102,6 +111,8 @@ def render(chrome, workdir):
     r = subprocess.run([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=60000",
                         "--dump-dom", "file://" + page], capture_output=True, env=env, timeout=300)
     os.remove(page)
+    if r.returncode:
+        sys.exit(f"Chromium failed (exit {r.returncode})\n" + r.stderr.decode("utf-8", "replace")[-600:])
     m = re.search(r'<pre id="out">(.*?)</pre>', r.stdout.decode("utf-8", "replace"), re.S)
     if not m:
         sys.exit("Chromium returned no frames\n" + r.stderr.decode()[-600:])
@@ -213,17 +224,17 @@ def main():
     ap.add_argument("--rows-out", default=ROWS, help="where the other lamps' GIFs are written (default: fleet/squid/)")
     a = ap.parse_args()
 
-    ledmap = json.load(open(os.path.join(CURTAIN, "ledmap.json")))["map"]
-    leds = [i for i, v in enumerate(ledmap) if v >= 0]
     rendered, bad = render(a.chrome, a.out), 0
+    if not rendered:
+        sys.exit("Chromium returned no rendered loops")
     os.makedirs(a.rows_out, exist_ok=True)
     for key, r in rendered.items():
-        name, out, cells = (NAMES[key], a.out, leds) if key in NAMES else (key, a.rows_out, range(r["w"] * r["h"]))
+        name, out = (NAMES[key], a.out) if key in NAMES else (key, a.rows_out)
         raw, n, px = base64.b64decode(r["rgb"]), r["n"], r["w"] * r["h"]
+        if n <= 0 or r["w"] <= 0 or r["h"] <= 0 or len(raw) != 3 * n * px:
+            sys.exit(f"{name}: rendered frames missing or incomplete")
         pixels = [(raw[i], raw[i + 1], raw[i + 2]) for i in range(0, len(raw), 3)]
         pixels = [vivid(c) if max(c) >= BLACK_BELOW else (0, 0, 0) for c in pixels]
-        if r["lampGamma"] not in (1, 2.8):
-            sys.exit(f"{name}: no encoding for a lamp gamma of {r['lampGamma']}")
         shots = [pixels[f * px:(f + 1) * px] for f in range(n)]
         if r.get("frameTables") and n > 1:
             tables = [[(0, 0, 0)] + sorted(set(shot) - {(0, 0, 0)}) for shot in shots]
@@ -239,9 +250,10 @@ def main():
             index = {c: i + 1 for c, i in index.items()}
             index[(0, 0, 0)] = 0
             indexes = [index]
-        if r["lampGamma"] == 1:
-            # This lamp sends the file's values to the LEDs as they are: store what 2.8 gives the other lamps.
-            tables = [[tuple(GAMMA_28[v] for v in c) for c in pal] for pal in tables]
+        try:
+            tables = [stored(pal, r["lampGamma"]) for pal in tables]
+        except ValueError as error:
+            sys.exit(f"{name}: {error}")
         pales = [c for pal in tables for c in pale_entries(pal, r["lampGamma"])]
         if pales:
             sys.exit(f"{name}: pale colours {pales[:5]}")
@@ -250,16 +262,16 @@ def main():
         path = os.path.join(out, name + ".gif")
         with open(path, "wb") as f:
             f.write(gif(tables, frames, round(r["delay"] * 100), r["w"], r["h"]))
-        on_level = GAMMA_28[ON_LEVEL] if r["lampGamma"] == 1 else ON_LEVEL
-        on = [sum(max(pal[f[p]]) >= on_level for p in cells) / len(cells) for f, pal in zip(frames, shown)]
         check = "not decoded"
         if a.magick:
-            got = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120).stdout
+            decoded = subprocess.run([a.magick, path, "-coalesce", "-depth", "8", "rgb:-"], capture_output=True, timeout=120)
+            if decoded.returncode:
+                sys.exit(f"{name}: decoder failed (exit {decoded.returncode})\n" + decoded.stderr.decode("utf-8", "replace")[-600:])
+            got = decoded.stdout
             want = b"".join(bytes(pal[i]) for f, pal in zip(frames, shown) for i in f)
-            check = "decodes to the rendered frames" if got == want else "DECODE MISMATCH"
+            check = "decodes to the processed indexed frames" if got == want else "DECODE MISMATCH"
             bad += got != want
-        print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, "
-              f"LEDs on {100 * sum(on) / n:.0f} % (min {100 * min(on):.0f}, max {100 * max(on):.0f}), {check}")
+        print(f"{name}.gif: {n} frames, {r['L']} s, {os.path.getsize(path)} bytes, {check}")
     sys.exit(1 if bad else 0)
 
 

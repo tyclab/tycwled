@@ -115,7 +115,7 @@ def blobs(listing):
     for _, path in listing:
         header = out.readline().split()
         if header[1] == b"missing":
-            continue
+            raise ValueError(f"{path}: missing Git object {header[0].decode()}")
         data = out.read(int(header[2]) + 1)[:-1]
         if header[1] == b"blob":
             yield path, data

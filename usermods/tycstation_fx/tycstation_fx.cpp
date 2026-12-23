@@ -44,7 +44,8 @@ float strength() {
   return 1 - SEGMENT.intensity / 510.f * (1 - drive);
 }
 
-// Whether show() puts the colour gamma on the output; a WLED_GAMMA_AT_SOURCE build (fleet_glorb) never does.
+// Whether the lamp's output table is on: light.gc.col is not 1, and never in a WLED_GAMMA_AT_SOURCE build
+// (fleet_glorb), whatever light.gc reads there (fleet/colour-contract.md).
 bool outputGamma() {
 #ifdef WLED_GAMMA_AT_SOURCE
   return false;
@@ -127,7 +128,7 @@ static const char _data_FX_SQUID_PLANKTON[] PROGMEM = "Squid Plankton@!,Sound,Sp
 class TycStationFx : public Usermod {
   bool encoded = false;
 
-  // The registered stops follow the lamp's colour gamma setting, also when it changes at runtime.
+  // The registered stops follow whether the lamp's output table is on, also when that changes at runtime.
   void loadPalette() {
     uint8_t stops[20];
     tycfx::paletteBytes(outputGamma(), stops);

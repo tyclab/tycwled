@@ -1,9 +1,15 @@
 """The committed look GIFs: the size each lamp's Image effect plays unscaled, the frame count, looping, and never pale."""
+import base64
+import contextlib
 import glob
+import io
 import json
 import os
 import re
 import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -14,9 +20,11 @@ import mkgifs  # noqa: E402
 import wledlab  # noqa: E402
 from test_tycstation_fx import gif_decode  # noqa: E402
 
-# file -> (width, height, frames, the lamp's colour gamma): the curtain's ledmap (its TycStation logo one still frame),
-# the couch strip, a GLORB's raster, the Moon's matrix, an Exoy lamp's matrix (30 edges of 16 LEDs). A lamp at gamma
-# 1.0 (the GLORBs) gets the 2.8 table's values in the file.
+# file -> (width, height, frames, table): the curtain's ledmap (its TycStation logo one still frame), the couch strip, a
+# GLORB's raster, the Moon's matrix, an Exoy lamp's matrix (30 edges of 16 LEDs). table is draw.js's lampGamma
+# (fleet/colour-contract.md): 2.8, the file holds drawn values and its lamp's output table 2.8 makes them duty; 1, no
+# table acts on its lamp's GIF pixels (the GLORBs, whose light.gc reads 2.8 all the same) and the file holds table 2.8
+# of the drawn values. tests/test_colour_contract.py holds this column against each family's row.
 GIFS = {
     "curtain/squid-breathing.gif": (68, 42, 200, 2.8), "curtain/squid-ink.gif": (68, 42, 120, 2.8),
     "curtain/squid-deepsea.gif": (68, 42, 200, 2.8), "curtain/squid-eyes.gif": (68, 42, 200, 2.8),
@@ -30,14 +38,10 @@ GIFS = {
 # Column 0 faces the wall behind both GLORBs and column 10, opposite it, the room (operator, 2026-11-24 test:
 # "green atz wall directly behuind", "blue circles straight up front").
 ROOM_COLUMN = 10
-# A GLORB as it plays its arm waves (fleet_glorb, WLED 0.14.4's engine on 16.0.1): service() draws once more than
-# 1000 / fps ms have passed (glorb-frame-interval.patch); the Image effect (image_loader.cpp, Speed 128) shows the next GIF
-# frame on the first draw at least one GIF delay after the last; the bus scales each channel by the lamp's brightness as
-# NeoPixelBusLg does, (v * (bri + 1)) >> 8 (glorb-output-stage.patch). An LED's light is linear in its wire value.
-# The waves were reviewed on WLED 16's video scaling, whose 23 levels at brightness 45 were 2 counts apart: one step
-# was 2/255 of a channel's full light. The factory scaling has 46 levels there, so 2 counts are one old step of light.
+# Modeled channel steps use (v * (bri + 1)) >> 8 at brightness 45 (glorb-output-stage.patch).
+# This arithmetic does not measure optical changes or frame presentation on a lamp.
 # Each ball has its own file: the colour turns one way round TycGlorbRechts and the other way round TycGlorbLinks.
-GLORB_ARMS, MAX_LIGHT_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
+GLORB_ARMS, MAX_CHANNEL_STEP = {side: f"fleet/squid/squid-arms-{side}-20x6.gif" for side in ("links", "rechts")}, 2 / 255
 
 
 def glorb_fade(colour, bri):
@@ -47,6 +51,63 @@ def glorb_fade(colour, bri):
 def read(path):
     with open(os.path.join(ROOT, path), "rb") as f:
         return f.read()
+
+
+class Generator(unittest.TestCase):
+    def generate(self, rendered, *, decoded=b"\xff\x00\x00", status=0, diagnostic=b""):
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            argv = ["mkgifs.py", "--chrome", "unused", "--magick", "unused",
+                    "--out", directory, "--rows-out", directory]
+            answer = SimpleNamespace(stdout=decoded, returncode=status, stderr=diagnostic)
+            with patch.object(mkgifs, "render", return_value=rendered), \
+                    patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                    patch.object(sys, "argv", argv), contextlib.redirect_stdout(output), \
+                    self.assertRaises(SystemExit) as result:
+                mkgifs.main()
+        return result.exception.code, output.getvalue()
+
+    def loop(self, **fields):
+        return {"n": 1, "delay": .1, "L": .1, "w": 1, "h": 1, "lampGamma": 2.8,
+                "rgb": base64.b64encode(b"\xff\x00\x00").decode()} | fields
+
+    def test_empty_rendering_and_empty_frames_cannot_pass(self):
+        for rendered in ({}, {"proof": self.loop(n=0)}, {"proof": self.loop(w=0)},
+                         {"proof": self.loop(h=0)}, {"proof": self.loop(rgb="")}):
+            with self.subTest(rendered=rendered):
+                code, output = self.generate(rendered, decoded=b"")
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("decodes to", output)
+
+
+    def test_matching_decoder_bytes_require_successful_completion(self):
+        for status in (0, 9):
+            with self.subTest(status=status):
+                code, output = self.generate({"proof": self.loop()}, status=status, diagnostic=b"decoder failed")
+                if status:
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("decoder failed", str(code))
+                    self.assertNotIn("decodes to", output)
+                else:
+                    self.assertEqual(code, 0)
+                    self.assertIn("decodes to", output)
+
+    def test_decoder_verdict_names_processed_indexed_frames(self):
+        rendered = self.loop(rgb=base64.b64encode(b"\xff\xff\xff").decode())
+        code, output = self.generate({"proof": rendered}, decoded=b"\xff\x73\x73")
+        self.assertEqual(code, 0)
+        self.assertIn("decodes to the processed indexed frames", output)
+        self.assertNotIn("decodes to the rendered frames", output)
+
+    def test_renderer_frames_require_successful_completion(self):
+        rendered = '<pre id="out">' + json.dumps({"proof": self.loop()}) + '</pre>'
+        answer = SimpleNamespace(stdout=rendered.encode(), stderr=b"renderer failed", returncode=9)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(mkgifs.subprocess, "run", return_value=answer), \
+                self.assertRaises(SystemExit) as result:
+            mkgifs.render("unused", directory)
+        self.assertNotEqual(result.exception.code, 0)
+        self.assertIn("renderer failed", str(result.exception.code))
 
 
 def gif_delays(raw):
@@ -81,9 +142,9 @@ class SquidGifs(unittest.TestCase):
                 self.assertEqual(wledlab.gif_frames(raw), frames)
                 self.assertIn(b"NETSCAPE2.0\x03\x01\x00\x00\x00", raw, "loops forever")
 
-    def test_the_gamma_one_files_hold_wire_values_and_the_others_hold_drawn_values(self):
+    def test_the_files_no_table_acts_on_hold_duty_and_the_others_hold_drawn_values(self):
         # The row's blue end is the mark's (90, 162, 255) at some level: drawn, its red is about a third of its blue;
-        # after WLED's 2.8 table it is about a twentieth.
+        # after table 2.8 it is about a twentieth.
         for path, (_, _, _, gamma) in GIFS.items():
             if not path.startswith("fleet/squid/squid-arms-"):
                 continue
@@ -94,9 +155,9 @@ class SquidGifs(unittest.TestCase):
                 ratio = min(c[0] / c[2] for c in blues)
                 self.assertTrue(ratio < 0.12 if gamma == 1 else ratio > 0.25, ratio)
 
-    def test_no_pixel_is_pale_on_its_lamp(self):
+    def test_no_committed_gif_pixel_violates_the_drawn_value_pale_rule(self):
         # Operator, 2026-11-18: "no white except it is white really selected"; none of these looks selects white. Every
-        # GIF committed in the table's folders: one the table gives no lamp gamma fails here.
+        # GIF committed in the record's folders: one the record lacks fails here.
         found = sorted({os.path.relpath(gif, ROOT) for path in GIFS
                         for gif in glob.glob(os.path.join(ROOT, os.path.dirname(path), "*.gif"))})
         self.assertTrue(found, "no committed GIF")
@@ -121,9 +182,8 @@ class SquidGifs(unittest.TestCase):
             front = re.search(r"ball: \{ front: (\d+),", f.read())
         self.assertEqual(int(front.group(1)), ROOM_COLUMN, "LOOK.ball.front in draw.js")
 
-    def test_a_glorb_shows_every_arm_wave_frame_for_one_draw(self):
-        # A delay above the draw time shows each frame for two or three draws, unevenly (50 ms on 23 ms: 46 or 69 ms).
-        # The draw time is 1000 / fps + 1 ms (24 ms at fps 42); the bound keeps the stricter 1000 / fps.
+    def test_glorb_arm_wave_frame_delays_do_not_exceed_one_draw_period(self):
+        # File arithmetic: every stored frame delay is at most 1000 // fps ms of the GLORB cfg (23 ms at fps 42).
         with open(os.path.join(ROOT, "glorb", "wled16-port", "cfg-overrides.json")) as f:
             fps = json.load(f)["hw"]["led"]["fps"]
         for path in GLORB_ARMS.values():
@@ -135,17 +195,16 @@ class SquidGifs(unittest.TestCase):
                 with self.subTest(path=path, frame=frame):
                     self.assertLessEqual(delay, 1000 // fps)
 
-    def test_no_glorb_led_moves_by_more_light_than_one_reviewed_step(self):
-        # The two waves were reviewed at 45/255. A later choice on the dimmer changes the scale,
-        # while the same GIF at that reference brightness must still meet the original bound in light.
+    def test_modeled_channel_steps_at_brightness_45_stay_within_two_counts(self):
+        # Apply the modeled brightness scaling to the decoded file pixels.
         with open(os.path.join(ROOT, "glorb", "wled16-port", "ledmap.json")) as f:
             leds = [i for i, v in enumerate(json.load(f)["map"]) if v >= 0]
         for path in GLORB_ARMS.values():
             frames = gif_decode(read(path))
             shown = [[glorb_fade(frame[3 * i:3 * i + 3], 45) for i in leds] for frame in frames]
             step = max(abs(a - b) for f in range(len(shown)) for p, q in zip(shown[f - 1], shown[f])
-                       for a, b in zip(p, q)) / 255  # share of the channel's full light
-            self.assertLessEqual(step, MAX_LIGHT_STEP, path)
+                       for a, b in zip(p, q)) / 255  # normalized channel-byte difference
+            self.assertLessEqual(step, MAX_CHANNEL_STEP, path)
 
     def test_the_colour_turns_opposite_ways_round_the_two_glorbs(self):
         # Operator, 2026-11-25: "clour should rotate in the other direction on left one". The left ball's file is the
@@ -167,7 +226,7 @@ class SquidGifs(unittest.TestCase):
             self.assertLessEqual(apart(links[f], want), 1, f"frame {f}")
         self.assertGreater(apart(links[n // 4], rechts[n // 4]), 1, "the two files are not the same")
 
-    def test_the_check_finds_white_lavender_and_a_pale_wire_value(self):
+    def test_the_check_finds_white_lavender_and_a_pale_colour_held_as_duty(self):
         self.assertEqual(mkgifs.pale_entries([(0, 0, 0), (255, 255, 255), (180, 140, 245), (90, 162, 255)], 2.8),
                          [(255, 255, 255), (180, 140, 245)])
         lavender = tuple(mkgifs.GAMMA_28[v] for v in (180, 140, 245))

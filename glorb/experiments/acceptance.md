@@ -1,21 +1,22 @@
 # GLORB acceptance measurements
 
-The four hardware runs below used 100-second windows per preset.
+The archived runs compare factory and port liveview frames. Final-sweep frame statistics
+reproduce from `captures/gate-final/verify-p*.json` (private); current figures, exact
+image attribution and the retry count survive only in this summary.
 
-| Date       | Run                                   | Result                                                                                                                               |
-| ---------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 2026-08-31 | First structural gate                 | 8/12 passed. Failures were preset 7 (current), 10 (hue and activity), 12 (hue) and 14 (brightness histogram and spatial variation).  |
-| 2026-08-31 | Calibrated gate                       | 8/12 passed. Failures were preset 7 (current), 10 (hue and activity), 11 (peak) and 14 (brightness histogram and spatial variation). |
-| 2026-09-01 | Hole topology fix, firmware `5b2e901` | 11/12 passed in the sweep. Preset 11 had a 2.593 s target stream gap and passed on a separate measurement.                           |
-| 2026-09-01 | Final firmware `7eb5f31`              | 12/12 passed in one sweep, with 120 cells per lamp and no capture retries.                                                           |
+| Date       | Run                                   | Result                                                                                               |
+| ---------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 2026-08-31 | First structural gate                 | 8/12 passed: failures 7 (current), 10 (hue/activity), 12 (hue), 14 (V histogram/spatial variation).  |
+| 2026-08-31 | Calibrated gate                       | 8/12 passed: failures 7 (current), 10 (hue/activity), 11 (peak), 14 (V histogram/spatial variation). |
+| 2026-09-01 | Hole topology fix, firmware `5b2e901` | 11/12 passed; preset 11 had a 2.593 s stream gap and passed separately.                              |
+| 2026-09-01 | Reported firmware `7eb5f31`           | Reported 12/12, 120 cells/lamp, no retries.                                                          |
 
 ## Final sweep
 
 Preset file SHA-256: `5dde8cb917179b40c96d042e6294f2e6d8da5226b5d5eedf95b0d6dbd82b3531`.
 
-Current is the ABL estimate in mA (reference/target). Ratio columns use target/reference.
-The brightness histogram and hue columns are distances. Saturation is an absolute difference.
-RGB sum is reported for comparison and does not gate a preset.
+Current: ABL estimate in mA (reference/target). Ratios: target/reference.
+V histogram and hue: distances; saturation: absolute difference. RGB sum is descriptive.
 
 | Preset | Current (mA) | Current ratio | V hist | Hue  | Spatial ratio | Activity ratio | Peak ratio | Lit ratio | Saturation | Mean V ratio | RGB sum ratio |
 | ------ | ------------ | ------------- | ------ | ---- | ------------- | -------------- | ---------- | --------- | ---------- | ------------ | ------------- |

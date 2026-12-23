@@ -18,6 +18,8 @@ segs = []
 for i in range(seg_count):
     load_addr, data_len = struct.unpack_from("<II", data, off)
     off += 8
+    if off + data_len > len(data):
+        sys.exit(f"segment {i} is truncated: {len(data) - off} of {data_len} bytes")
     seg = data[off:off+data_len]
     off += data_len
     segs.append((load_addr, data_len, seg))

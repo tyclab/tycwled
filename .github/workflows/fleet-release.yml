@@ -1,86 +1,118 @@
 ---
 name: Fleet release
 
-# A tag fleet-YYYYMMDD-<short sha> on a commit of main publishes that commit's fleet images as its release.
-# Pull requests and main pushes that change the build build it without publishing; main's runs fill the cache tags read.
+# A push to main releases the fleet family when the bundle of its commit differs from the newest published one: an image
+# whose source changed or whose published build lacks its record, or any lamp content the manifest lists (cfg, presets,
+# files, the tool). `bundle.py release` decides and names the tag fleet-<YYMMDDN>-<short sha>; this run builds those
+# images with vid YYMMDDN, the others carried, publishes the release and rings tyclamps (fleet/README.md, Release). A
+# push with no difference says so in one line and builds nothing. A tag pushed by hand on a commit of main publishes
+# that commit's bundle. Pull requests that change the build build every image without publishing.
 on:
   push:
     branches: [main]
     tags: ["fleet-*"]
-    paths:
-      - .github/workflows/fleet-release.yml
-      - fleet/build.sh
-      - fleet/check_glorb_mic_filter.py
-      - fleet/check_glorb_engine.py
-      - fleet/check_glorb_envelope.py
-      - fleet/check_glorb_icache.py
-      - fleet/platformio_override.ini
-      - fleet/patches/**
-      - fleet/check_image_heap.py
-      - fleet/image_heap/**
-      - glorb/usermod/**
-      - usermods/**
   pull_request:
     paths:
       - .github/workflows/fleet-release.yml
       - fleet/build.sh
+      - fleet/bundle.py
+      - wledlab.py
       - fleet/check_glorb_mic_filter.py
       - fleet/check_glorb_engine.py
       - fleet/check_glorb_envelope.py
       - fleet/check_glorb_icache.py
+      - fleet/check_colour_contract.py
+      - fleet/colour-contract.json
       - fleet/platformio_override.ini
       - fleet/patches/**
       - fleet/check_image_heap.py
       - fleet/image_heap/**
+      - glorb/patches/**
       - glorb/usermod/**
       - usermods/**
 
 permissions:
   contents: read
 
+# Release runs (main pushes and tags) run one at a time in the order they came and none is cancelled, so two merges
+# close together get two increasing stamps. A pull request's runs queue the same way, per pull request.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('fleet-release-{0}', github.ref) || 'fleet-release' }}
+  queue: max
+
+env:
+  TABLE: fleet/bundle-fleet.json
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        env: [fleet_esp32, fleet_gledopto, fleet_glorb]
     outputs:
-      wled: ${{ steps.wled.outputs.tag }} (${{ steps.wled.outputs.commit }})
-      vid: ${{ steps.build.outputs.vid }}
+      images: ${{ steps.plan.outputs.images }}
+      tag: ${{ steps.plan.outputs.tag }}
+      vid: ${{ steps.plan.outputs.vid }}
+      previous: ${{ steps.plan.outputs.previous }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
-      - name: Check the tag and stamp the build with its date
-        if: github.ref_type == 'tag'
+      - name: Decide the release and list the images it builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [[ $GITHUB_REF_NAME =~ ^fleet-([0-9]{8})-([0-9a-f]{7,40})$ ]] || { echo "::error::tag must be fleet-YYYYMMDD-<short sha>"; exit 1; }
-          day=${BASH_REMATCH[1]} short=${BASH_REMATCH[2]} commit=$(git rev-parse HEAD)
-          [[ $commit == "$short"* ]] || { echo "::error::$GITHUB_REF_NAME names $short but tags $commit"; exit 1; }
-          git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$commit is not on main"; exit 1; }
-          [[ $(date -u -d "$day" +%Y%m%d) == "$day" ]] || { echo "::error::$day is not a date"; exit 1; }
-          # The stamp's last digit counts the day's earlier releases, so two releases never share a stamp:
-          # wled:flash proves the image by the stamp the lamp reports.
-          earlier=0
-          for other in $(git tag -l "fleet-$day-*"); do
-            at=$(git rev-parse "$other^{commit}")
-            if [[ $at != "$commit" ]] && git merge-base --is-ancestor "$at" "$commit"; then earlier=$((earlier + 1)); fi
-          done
-          ((earlier <= 9)) || { echo "::error::ten releases already carry $day"; exit 1; }
-          echo "WLED_VID=$(date -u -d "$day" +%y%m%d)$earlier" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            echo "images=$(python3 fleet/bundle.py needs-build --table "$TABLE")" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          family=$(jq -r .family "$TABLE")
+          # A main push compares with the newest published bundle (a stamp above every tag's), a tag with the one before it.
+          tag=$GITHUB_REF_NAME
+          [[ $GITHUB_REF_TYPE == tag ]] || tag=$family-9999999-0000000
+          previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(any(.assets[]; .name == "bundle.json")) | .tag_name' |
+            python3 fleet/bundle.py previous --family "$family" --tag "$tag")
+          if [[ -z $previous ]]; then
+            echo "::error::no published $family release with a bundle.json is older than $tag: every release builds on the previous bundle"
+            exit 1
+          fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern bundle.json --dir previous
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            images=$(python3 fleet/bundle.py needs-build --table "$TABLE" --tag "$tag" \
+              --commit "$(git rev-parse HEAD)" --previous previous)
+          else
+            plan=$(python3 fleet/bundle.py release --table "$TABLE" --commit "$GITHUB_SHA" --previous previous)
+            if [[ $(jq -r .release <<< "$plan") != true ]]; then
+              echo "Nothing to release: $(jq -r '.why | join("; ")' <<< "$plan")."
+              echo "images=[]" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            tag=$(jq -r .tag <<< "$plan")
+            images=$(jq -c .images <<< "$plan")
+            echo "Releasing $tag: $(jq -r '.why | join("; ")' <<< "$plan")."
+          fi
+          echo "$previous is the previous bundle; built: $images"
+          { echo "images=$images"; echo "tag=$tag"; echo "previous=$previous"; echo "vid=$(cut -d- -f2 <<< "$tag")"; } \
+            >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        env: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check out WLED
         id: wled
         run: |
           git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v16.0.1
           cd ../WLED-v16.0.1
           { echo "commit=$(git rev-parse HEAD)"; echo "tag=$(git describe --tags --exact-match)"; echo "node=$(cat .nvmrc)"; } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.wled.outputs.node }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -94,15 +126,21 @@ jobs:
           key: pio-${{ matrix.env }}-${{ steps.wled.outputs.commit }}-${{ hashFiles('fleet/platformio_override.ini', 'glorb/usermod/glorb_fx/platformio_override.ini') }}
           restore-keys: pio-${{ matrix.env }}-${{ steps.wled.outputs.commit }}-
       - name: Build
-        id: build
         env:
           FLEET_ENV: ${{ matrix.env }}
+          # A release's images are built with its stamp as VERSION, which a lamp reports as /json/info "vid"; other builds with the day's.
+          WLED_VID: ${{ needs.plan.outputs.vid }}
         run: |
           pip install -r ../WLED-v16.0.1/requirements.txt
           fleet/build.sh ../WLED-v16.0.1 "$FLEET_ENV"
-          echo "vid=$(sed -n -E 's/^#define VERSION ([0-9]+)$/\1/p' ../WLED-v16.0.1/wled00/wled.h)" >> "$GITHUB_OUTPUT"
+          vid=$(python3 fleet/bundle.py image-vid --image "fleet/out/$FLEET_ENV.bin")
+          [[ -z $WLED_VID || $vid == "$WLED_VID" ]] || { echo "::error::built vid $vid, the tag's stamp is $WLED_VID"; exit 1; }
           sha256sum fleet/out/*
-      - name: Check GLORB microphone filter, envelope, engine and memory layout
+      # check_colour_contract.py runs the colour contract's rows for this build on the configured source, here and on
+      # the fleet_esp32 leg below; fleet_gledopto has no run of its own. The contract is no image input: a pull request
+      # that changes it builds every image and so runs both, and no release rebuilds an image for it. A release whose
+      # images are all carried skips this job, and with it the check, on that run.
+      - name: Check GLORB microphone filter, envelope, engine, memory layout and colour contract rows
         if: matrix.env == 'fleet_glorb'
         run: |
           python fleet/check_glorb_icache.py fleet/out/fleet_glorb.bin fleet/out/fleet_glorb.elf
@@ -110,6 +148,7 @@ jobs:
           python fleet/check_glorb_mic_filter.py ../WLED-v16.0.1/compile_commands.json
           python fleet/check_glorb_envelope.py ../WLED-v16.0.1/compile_commands.json
           python fleet/check_glorb_engine.py ../WLED-v16.0.1/compile_commands.json
+          python fleet/check_colour_contract.py ../WLED-v16.0.1/compile_commands.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.env }}
@@ -118,41 +157,109 @@ jobs:
           retention-days: 7
       # One classic-ESP32 leg is enough: every env compiles the same image_loader.cpp, and the check models that chip's
       # heap, and an ESP32-S3's with PSRAM. It runs the reversed patches and 27 planted faults too (check_image_heap.py).
-      - name: Check the Image effect's heap floor on the configured source
+      - name: Check the Image effect's heap floor and the colour contract's rows on the configured source
         if: matrix.env == 'fleet_esp32'
         run: |
           pio run --project-dir ../WLED-v16.0.1 --environment fleet_esp32 --target compiledb
           python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json
+          python fleet/check_colour_contract.py ../WLED-v16.0.1/compile_commands.json
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: build
+    needs: [plan, build]
+    # A release that builds nothing (only lamp content changed) skips the build job and still publishes.
+    if: needs.plan.outputs.tag != '' && !cancelled() && needs.plan.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.build.result)
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-latest
+    # ROLLOUT_HOOK_URL is a secret of this environment, which admits main and the fleet-* tags alone, so a run of any
+    # other branch, a pull request's among them, cannot read it.
+    environment: rollout
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.result == 'success'
         with:
           path: out
           merge-multiple: true
-      - name: Publish the images, their ELFs and SHA256SUMS as the tag's release
-        working-directory: out
+      - name: Fetch the previous bundle
         env:
           GH_TOKEN: ${{ github.token }}
-          WLED: ${{ needs.build.outputs.wled }}
-          VID: ${{ needs.build.outputs.vid }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
         run: |
-          files=(fleet_esp32.bin fleet_esp32.elf fleet_gledopto.bin fleet_gledopto.elf fleet_glorb.bin fleet_glorb.elf)
-          sha256sum "${files[@]}" > SHA256SUMS
-          cat SHA256SUMS
-          notes="fleet/build.sh at $GITHUB_SHA on WLED $WLED, build stamp (vid) $VID.
+          set -euo pipefail
+          mkdir -p out previous
+          gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --pattern bundle.tar.gz --dir download
+          tar -xzf download/bundle.tar.gz -C previous
+          status=0
+          python3 fleet/bundle.py verify --bundle previous --files-only || status=$?
+          [[ $status == 3 ]] || { echo "::error::previous bundle file check failed ($status)"; exit 1; }
+      - name: Assemble the bundle
+        run: |
+          set -euo pipefail
+          python3 fleet/bundle.py build --table "$TABLE" --images out --tag "$TAG" \
+            --commit "$(git rev-parse HEAD)" --out bundle --previous previous
+          python3 fleet/bundle.py verify --bundle bundle
+      # A draft gets every asset, then is published: with release immutability on, nothing changes after that.
+      - name: Publish the bundle and the images built here with their ELFs as the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ needs.plan.outputs.images }}
+        run: |
+          set -euo pipefail
+          assets=(bundle/bundle.json bundle/bundle.tar.gz)
+          for env in $(jq -r '.[]' <<< "$IMAGES"); do assets+=("out/$env.bin" "out/$env.elf"); done
+          notes="The fleet family's bundle at $GITHUB_SHA on WLED $(jq -r .wled bundle/bundle.json): bundle.json names every
+          image, cfg, presets and file of each lamp with its sha256, bundle.tar.gz holds them (fleet/README.md, Release).
 
-          | Image | Release name | Lamps |
-          | --- | --- | --- |
-          | fleet_esp32.bin | ESP32 | couch, Moon |
-          | fleet_gledopto.bin | ESP32_Ethernet | curtain, Exoy |
-          | fleet_glorb.bin | ESP32-S3_8MB_qspi | both GLORBs |
+          | Image | Release name | vid | Built by |
+          | --- | --- | --- | --- |
+          $(jq -r '.images | to_entries[] | "| \(.key) | \(.value.release) | \(.value.vid) | \(.value.built_by) |"' bundle/bundle.json)
 
-          Each .elf decodes its image's crash lines. tycpve's wled:flash flashes these images (fleet/README.md, Flash)."
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes "$notes" "${files[@]}" SHA256SUMS
+          Each image built by this release is an asset with its .elf, which decodes its crash lines; a carried image's
+          .elf is an asset of the release that built it."
+          # A tag pushed by hand exists; a main push's release makes its tag on $GITHUB_SHA when it is published, with
+          # this workflow's token, which starts no second run.
+          where=(--verify-tag)
+          [[ $GITHUB_REF_TYPE == tag ]] || where=(--target "$GITHUB_SHA")
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ -z $draft ]]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft "${where[@]}" --title "$TAG" --notes "$notes"
+          elif [[ $draft == true ]]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+          else
+            echo "::error::$TAG is already published"
+            exit 1
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          # tyclamps rolls out only an immutable release: a mutable one is published, but this job ends red.
+          immutable=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .immutable)
+          if [[ $immutable != true ]]; then
+            echo "::error::$TAG is published but not immutable (immutable: ${immutable:-absent}): turn on release immutability in $GITHUB_REPOSITORY's settings (General, Releases), then release again; tyclamps refuses this one"
+            exit 1
+          fi
+          echo "$TAG is published and immutable"
+      # tyclamps takes the release at once: the secret is the trigger webhook of tycstation/lamp-rollout-trigger, whose
+      # pipeline runs tyclamps' Renovate and deploy (tyclamps README, Rollout trigger); the hourly schedule stays the
+      # retry. The address is a credential: the step prints the status code alone.
+      - name: Call tyclamps' rollout trigger
+        env:
+          ROLLOUT_HOOK_URL: ${{ secrets.ROLLOUT_HOOK_URL }}
+        run: |
+          if [ -z "${ROLLOUT_HOOK_URL:-}" ]; then
+            echo "::error::the secret ROLLOUT_HOOK_URL is not set: tyclamps takes $TAG at its hourly schedule"
+            exit 1
+          fi
+          ended=0
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -X POST "$ROLLOUT_HOOK_URL" 2>/dev/null) || ended=$?
+          echo "tyclamps' rollout trigger answered ${code:-nothing} for $TAG; curl ended with ${ended}."
+          [ "$ended" -eq 0 ] || exit 1
+          case "$code" in
+            2??) ;;
+            *) exit 1 ;;
+          esac

@@ -10,10 +10,9 @@ TARGET=<port lamp>` is the acceptance check (~24 min, occupies both lamps, resto
 - NEVER commit anything under `glorb/firmware/` or `*/segments/` — carved vendor firmware, not
   redistributable. gitignored; keep it that way.
 - `wledlab.py` is stdlib-only; keep it that way.
-- Our lamps run `fleet/` builds (stock WLED updates would drop the syslog usermod): a
-  `fleet-YYYYMMDD-<short sha>` tag on main publishes them as a release (`fleet/README.md`,
-  Release), and tycpve's `wled:flash` flashes one lamp at a time with `wledlab.py flash`,
-  which refuses cfg or preset drift.
-- The curtain effect census of 2026-10-07 (census, scored frames, DDP strobe capture and its
-  tools) is archived outside git in `~/.local/share/tycwled/census-2026-10-07/`; its
-  `ARCHIVED.md` lists the known defects. PR #30 closed it unmerged.
+- A merge that changes the fleet bundle publishes `fleet-<YYMMDDN>-<short sha>` by itself (a hand tag is the
+  fallback) for the five fleet lamps; the cube and Exoys use
+  separate family bundles. tycstation/tyclamps pins and deploys these through `wledlab.py deploy`,
+  one lamp at a time (`fleet/README.md`, Release).
+
+The 2026-10-07 curtain effect census and its known-defects list are not in git (PR #30, closed unmerged).

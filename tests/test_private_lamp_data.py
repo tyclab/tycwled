@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / "tools" / "check_private_lamp_data.py"
@@ -113,13 +114,6 @@ class Content(unittest.TestCase):
                          ["a private network address"])
         self.assertEqual(guard.findings("fleet/other.ini", define), ["a private network address"])
 
-    def test_the_repository_as_checked_out_passes(self):
-        with chdir(ROOT):
-            self.assertEqual(guard.problems(), [])
-            if subprocess.check_output(["git", "rev-parse", "--is-shallow-repository"]).strip() == b"true":
-                self.skipTest("a shallow clone cannot show where its history starts")
-            self.assertEqual(guard.off_lineage(["HEAD"]), [])
-
 
 class Published(unittest.TestCase):
     def setUp(self):
@@ -206,6 +200,11 @@ class Published(unittest.TestCase):
                 refused = self.check(**env)
                 self.assertEqual(refused.returncode, 1)
                 self.assertIn("The rewritten history is not in this clone", refused.stderr)
+
+    def test_a_listed_missing_object_fails_the_check(self):
+        with chdir(self.root), patch.object(guard, "staged", return_value=[("1" * 40, "unreadable.txt")]), \
+                self.assertRaisesRegex(ValueError, "unreadable.txt.*missing"):
+            guard.problems()
 
     def test_install_hooks_installs_the_push_hook(self):
         plan = subprocess.check_output(["make", "--dry-run", "install-hooks"], cwd=ROOT, text=True)

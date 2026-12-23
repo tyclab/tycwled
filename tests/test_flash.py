@@ -14,8 +14,55 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import wledlab  # noqa: E402
+from wled16 import recall_fields, segment_fields  # noqa: E402
 
-BASE = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {"AudioReactive": {"enabled": True}}}
+
+class FileReadback(unittest.TestCase):
+    def test_flash_cannot_compare_unavailable_empty_presets(self):
+        from wled16 import Wled16
+        lamp = Wled16({"0": {}}, pin="", ota_lock=False)
+        lamp.files["/presets.json"] = b""
+        with tempfile.TemporaryDirectory() as directory:
+            firmware = os.path.join(directory, "firmware.bin")
+            with open(firmware, "wb") as stream:
+                stream.write(flash_image(vid=2612041))
+            args = SimpleNamespace(expected_vid=2612041, host="lamp", firmware=firmware, mac=None, release=None, cfg_migration=None,
+                                   skip_validation=False, snapshot=directory, timeout=1)
+            with contextlib.ExitStack() as stack:
+                for name in ("get", "post", "readback", "wait_for_restart"):
+                    stack.enter_context(patch.object(wledlab, name, getattr(lamp, name)))
+                stack.enter_context(patch.object(wledlab.subprocess, "run", lamp.run))
+                stack.enter_context(patch.object(wledlab.time, "sleep"))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                with self.assertRaises(ValueError):
+                    wledlab._cmd_flash(args, None)
+                self.assertFalse(any(row[0] == "OTA" for row in lamp.requests))
+
+    def test_http_errors_are_not_file_bytes(self):
+        for status, error in ((404, FileNotFoundError), (403, RuntimeError), (500, RuntimeError)):
+            with self.subTest(status=status), patch.object(wledlab.time, "sleep"), patch.object(wledlab.subprocess, "run", return_value=
+                    SimpleNamespace(returncode=0, stdout=b"body" + str(status).encode(), stderr=b"")):
+                with self.assertRaises(error):
+                    wledlab.readback("lamp", "/presets.json")
+        with patch.object(wledlab.subprocess, "run", return_value=
+                          SimpleNamespace(returncode=0, stdout=b"200", stderr=b"")):
+            self.assertEqual(wledlab.readback("lamp", "/empty"), b"")
+
+    def test_failed_or_partial_reads_are_not_file_bytes(self):
+        for raw in (b"", b"partial"):
+            with self.subTest(raw=raw), patch.object(wledlab.time, "sleep"), patch.object(wledlab.subprocess, "run", return_value=
+                    SimpleNamespace(returncode=28, stdout=raw, stderr=b"timeout")):
+                with self.assertRaisesRegex(RuntimeError, "curl exit 28"):
+                    wledlab.readback("lamp", "/presets.json")
+
+    def test_failed_empty_read_cannot_confirm_empty_upload(self):
+        with patch.object(wledlab, "upload", return_value="uploaded"), \
+                patch.object(wledlab.subprocess, "run", return_value=
+                             SimpleNamespace(returncode=28, stdout=b"", stderr=b"timeout")), \
+                patch.object(wledlab.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(wledlab.put_file("lamp", "/empty", b"", attempts=1))
+
+BASE = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {"AudioReactive": {"enabled": True}}}
 
 
 def djb2(text):
@@ -32,6 +79,16 @@ def image(release="ESP32", at=288, hash_ok=True, version=1):
     desc = b"STSW" + version.to_bytes(4, "little") + b"16.0.1".ljust(48, b"\0") + release.encode().ljust(48, b"\0") \
         + (djb2(release) ^ (0 if hash_ok else 1)).to_bytes(4, "little") + bytes([0, 15, 3])
     return b"\xe9" + bytes(at - 1) + desc + bytes(64)
+
+
+def flash_image(release="ESP32", vid=2611150, payload=b"", raw=None, record=True):
+    """A whole ESP32 application image with the descriptor at byte 288. Without its build record (built before
+    build-vid.patch) the compiled VERSION is spelled vid=<n>, which only the fake lamp reads."""
+    from test_bundle import application_image
+    import struct
+    descriptor = image(release) if raw is None else raw
+    build = struct.pack("<12sI", b"WLED-VID-v1", vid) if record else b"vid=%d" % vid
+    return application_image(descriptor[32:] + build + payload + b"\0")
 
 
 # The lamp's answer to a refused upload (wled_server.cpp serveMessage: PAGE_msg with head, "</h2>", text and the Back
@@ -92,20 +149,27 @@ FACTORY_0154 = {
 
 class CfgDrift(unittest.TestCase):
     def test_build_stamp_and_new_usermod_pass(self):
-        after = {"vid": 2609300, "id": {"mdns": "wled-moon"},
+        after = {"vid": 2609300, "id": {"mdns": "tycmoon"},
                  "um": {"AudioReactive": {"enabled": True}, "Syslog": {"enabled": True, "port": 1515}}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), [])
+        self.assertEqual(wledlab.usermod_settings_added(BASE, after), [])  # a whole new block is not named
+
+    def test_a_setting_new_inside_a_block_that_stays_passes_and_is_named(self):
+        after = copy.deepcopy(BASE)
+        after["um"]["AudioReactive"]["add-palettes"] = False
+        self.assertEqual(wledlab.cfg_drift(BASE, after), [])
+        self.assertEqual(wledlab.usermod_settings_added(BASE, after), ["um.AudioReactive.add-palettes = false"])
 
     def test_changed_setting_is_drift(self):
         after = {"vid": 2606300, "id": {"mdns": "wled-other"}, "um": {"AudioReactive": {"enabled": True}}}
-        self.assertEqual(wledlab.cfg_drift(BASE, after), ['id.mdns: "wled-moon" -> "wled-other"'])
+        self.assertEqual(wledlab.cfg_drift(BASE, after), ['id.mdns: "tycmoon" -> "wled-other"'])
 
     def test_existing_usermod_change_is_drift(self):
-        after = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {"AudioReactive": {"enabled": False}}}
+        after = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {"AudioReactive": {"enabled": False}}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), ["um.AudioReactive.enabled: true -> false"])
 
     def test_lost_key_is_drift(self):
-        after = {"vid": 2606300, "id": {"mdns": "wled-moon"}, "um": {}}
+        after = {"vid": 2606300, "id": {"mdns": "tycmoon"}, "um": {}}
         self.assertEqual(wledlab.cfg_drift(BASE, after), ['um.AudioReactive: {"enabled": true} -> <absent>'])
 
 
@@ -157,13 +221,51 @@ class DeclaredUsermods(unittest.TestCase):
         after = {"vid": 2611150, "um": {"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}}
         self.assertEqual(wledlab.cfg_drift(before, after, self.FLEET), [])
 
-    def test_inside_a_block_that_stays_and_outside_um_everything_is_compared(self):
+    def test_inside_a_block_that_stays_and_outside_um_every_value_is_compared(self):
         after = self.after(Exoy=None, Syslog={"port": 514})
         after["id"]["mdns"] = "other"
         self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET),
                          ['id.mdns: "spare" -> "other"', "um.Syslog.port: 1515 -> 514"])
+
+    def test_a_setting_new_in_a_declared_block_that_stays_passes_and_is_named(self):
+        """The new image's usermod writes the default of a setting it gained on first boot, as a new usermod its block."""
+        after = self.after(Exoy=None, Syslog={"port": 1515, "heap-low-kb": 20})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, self.FLEET), ["um.Syslog.heap-low-kb = 20"])
         after = self.after(Exoy=None, AudioReactive={"enabled": True, "gain": 60})
-        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.AudioReactive.gain: <absent> -> 60"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, self.FLEET), ["um.AudioReactive.gain = 60"])
+
+    def test_a_setting_new_at_any_depth_passes(self):
+        before = copy.deepcopy(self.BEFORE)
+        before["um"]["AudioReactive"] = {"enabled": True, "config": {"squelch": 4}}
+        after = self.after(Exoy=None, AudioReactive={"enabled": True, "config": {"squelch": 4, "gain": 60},
+                                                     "dynamics": {"limiter": True}})
+        self.assertEqual(wledlab.cfg_drift(before, after, self.FLEET), [])
+        self.assertEqual(wledlab.usermod_settings_added(before, after, self.FLEET),
+                         ["um.AudioReactive.config.gain = 60", 'um.AudioReactive.dynamics = {"limiter": true}'])
+
+    def test_a_changed_value_beside_a_new_setting_is_still_drift(self):
+        after = self.after(Exoy=None, Syslog={"port": 514, "heap-low-kb": 20})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.Syslog.port: 1515 -> 514"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, self.after(Syslog={"port": 514, "heap-low-kb": 20})),
+                         ["um.Syslog.port: 1515 -> 514"])
+
+    def test_a_key_lost_beside_a_new_setting_is_still_drift(self):
+        """A renamed setting: the new name passes, the old one that went does not."""
+        after = self.after(Exoy=None, Syslog={"udp-port": 1515})
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, self.FLEET), ["um.Syslog.port: 1515 -> <absent>"])
+        self.assertEqual(wledlab.cfg_drift(self.BEFORE, self.after(Syslog={"udp-port": 1515})),
+                         ["um.Syslog.port: 1515 -> <absent>"])
+
+    def test_a_key_new_outside_um_is_still_drift(self):
+        for usermods, after in ((self.FLEET, self.after(Exoy=None)), (None, self.after())):
+            with self.subTest(usermods=usermods):
+                after["id"]["sui"] = False
+                after["nw"] = {"espnow": False}
+                self.assertEqual(wledlab.cfg_drift(self.BEFORE, after, usermods),
+                                 ["id.sui: <absent> -> false", 'nw: <absent> -> {"espnow": false}'])
+                self.assertEqual(wledlab.usermod_settings_added(self.BEFORE, after, usermods), [])
 
     def test_a_key_lost_inside_a_declared_block_that_stays_is_drift(self):
         """Only a whole block may go: a declared block that stays keeps every key it had."""
@@ -175,7 +277,7 @@ class DeclaredUsermods(unittest.TestCase):
                          ["um.Syslog.port: 1515 -> <absent>"])
 
     def parse(self, *options):
-        with patch.object(sys, "argv", ["wledlab.py", "flash", "--host", "lamp", "--firmware", "f.bin", *options]), \
+        with patch.object(sys, "argv", ["wledlab.py", "flash", "--host", "lamp", "--firmware", "f.bin", "--expected-vid", "2611150", *options]), \
                 patch.object(wledlab, "cmd_flash") as flash:
             wledlab.main()
         return flash.call_args.args[0].usermods
@@ -188,8 +290,9 @@ class DeclaredUsermods(unittest.TestCase):
     def flash(self, after_um, usermods, release="ESP32_Ethernet", presets=b"{}", state_after=None, dark_playlist=None):
         """The flash CLI through a successful upload: the lamp comes back with `after_um` as its usermod blocks, `release`
         and `presets`, the rest of its cfg as before. Returns the exit message (None when it passed) and what it printed."""
-        cfg0 = copy.deepcopy(self.BEFORE)
-        cfg1 = copy.deepcopy(self.BEFORE) | {"vid": 2611150, "um": after_um}
+        # A lamp that was dark on its boot state: the restart leaves it as it was.
+        cfg0 = copy.deepcopy(self.BEFORE) | {"def": {"ps": 0, "on": False, "bri": 16}}
+        cfg1 = copy.deepcopy(cfg0) | {"vid": 2611150, "um": after_um}
         state = {"on": False, "bri": 16, "seg": [{"id": 0, "fx": 0}]}
         info = {"ver": "16.0.1", "vid": 2611140, "release": "ESP32_Ethernet", "mac": "00005e005301", "uptime": 5000}
         printed = io.StringIO()
@@ -201,7 +304,12 @@ class DeclaredUsermods(unittest.TestCase):
             state = {"on": True, "bri": 120, "pl": -1, "seg": [{"id": 0, "fx": 53, "n": "squid-arms-30x16.gif"}]}
             cfg0["def"] = cfg1["def"] = {"on": False, "ps": 250}
             boot_reads = [{"on": False, "pl": 250}, {"on": False, "pl": dark_playlist}]
-        answers = iter([info, cfg0, state, cfg1, *boot_reads, state if state_after is None else state_after])
+        # The look's write first reads what the lamp shows (the boot state, or another writer's; and it ends a segment
+        # the look lacks), then reads the look back.
+        shown = boot_reads[-1] | {"seg": [{"id": 0, "fx": 0}]} if boot_reads else state
+        # The last read is the build the lamp reports once everything else is done (the flash's final comparison).
+        answers = iter([info, cfg0, state, cfg1, *boot_reads, shown, state if state_after is None else state_after,
+                        info | {"vid": 2611150, "uptime": 12, "release": release}])
 
         def get(host, path):
             self.flash_requests.append(("get", host, path))
@@ -213,8 +321,8 @@ class DeclaredUsermods(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32_Ethernet"))
-            argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--release", "ESP32_Ethernet",
+                f.write(flash_image("ESP32_Ethernet"))
+            argv = ["wledlab", "flash", "--host", "lamp", "--firmware", firmware, "--expected-vid", "2611150", "--release", "ESP32_Ethernet",
                     "--snapshot", snap, "--timeout", "1"]
             if usermods is not None:
                 argv += ["--usermods", ",".join(usermods)]
@@ -243,10 +351,11 @@ class DeclaredUsermods(unittest.TestCase):
         self.assertIn("  state: restored\n", printed)
         self.assertEqual(self.flash_requests, [
             ("get", "lamp", "/json/info"), ("get", "lamp", "/json/cfg"), ("get", "lamp", "/json/state"),
-            ("get", "lamp", "/json/cfg"),
+            ("get", "lamp", "/json/cfg"), ("get", "lamp", "/json/state"),
             ("post", "lamp", "/json/state", {"on": False, "bri": 16, "tt": 0,
-                                             "seg": [{"id": 0, "fx": 0, "n": ""}]}),
+                                             "seg": [{"id": 0, "fx": 0, "n": ""}], "v": True}),
             ("get", "lamp", "/json/state"),
+            ("get", "lamp", "/json/info"),  # the build the lamp reports at the end, compared with --expected-vid
         ])
 
     def test_flash_fails_when_the_saved_state_does_not_come_back(self):
@@ -265,7 +374,26 @@ class DeclaredUsermods(unittest.TestCase):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET)
         self.assertIsNone(message, printed)
         self.assertIn("  usermod blocks gone with the old image, which the new one does not carry: Exoy\n", printed)
-        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares)", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings)", printed)
+        self.assertNotIn("new usermod settings of this image", printed)
+
+    def test_the_flash_passes_a_setting_new_in_a_block_that_stays_and_names_it(self):
+        message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515, "heap-low-kb": 20}},
+                                      self.FLEET)
+        self.assertIsNone(message, printed)
+        self.assertEqual(self.flash_exit_code, 0)
+        self.assertNotIn("cfg drift", printed)
+        self.assertIn("  new usermod settings of this image: um.Syslog.heap-low-kb = 20\n", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings) | ", printed)
+        um = copy.deepcopy(self.BEFORE["um"])
+        um["AudioReactive"]["add-palettes"] = False
+        um["Syslog"]["heap-low-kb"] = 20
+        message, printed = self.flash(um, None)
+        self.assertIsNone(message, printed)
+        self.assertNotIn("cfg drift", printed)
+        self.assertIn("  new usermod settings of this image: um.AudioReactive.add-palettes = false, "
+                      "um.Syslog.heap-low-kb = 20\n", printed)
+        self.assertIn("  cfg: unchanged (vid / new usermod blocks and settings only) | ", printed)
 
     def test_the_flash_fails_on_an_undeclared_block_and_without_the_option(self):
         message, printed = self.flash(copy.deepcopy(self.BEFORE["um"]), self.FLEET)
@@ -301,7 +429,8 @@ class DeclaredUsermods(unittest.TestCase):
         message, printed = self.flash({"AudioReactive": {"enabled": True}, "Syslog": {"port": 1515}}, self.FLEET,
                                       presets=b'{"1": {"n": "another look"}}')
         self.assertEqual(message, "flash changed more than the firmware; restore from the snapshot", printed)
-        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares) | presets.json: CHANGED\n", printed)
+        self.assertIn("  cfg: unchanged (vid / usermod blocks as the image declares / new usermod settings) | "
+                      "presets.json: CHANGED\n", printed)
 
 
 def segment(fx, name="", **fields):
@@ -314,12 +443,13 @@ def segment(fx, name="", **fields):
 class BootingLamp:
     """A lamp that takes the image and boots it as WLED 16.0.1 does (wled.cpp, presets.cpp, playlist.cpp, json.cpp):
     into its "def" power and brightness with the default segment, then the boot preset. A recalled preset is applied as
-    a state of its own: its "on" and "bri" win over the request's, its segments replace the lamp's, and the lamp
+    a state of its own: its "on" and "bri" win over the request's, its named segments update while others remain, and the lamp
     reports it as "ps". A preset that holds a playlist starts it from its first entry: "pl" names the playlist, "ps"
     the entry. A segment write sets the fields it names on the segment with its id, clears "ps" unless "pd" names it,
     and ends a running playlist when it names an effect. /json/state leaves out the name of a segment without one.
 
-    A write to a segment the lamp does not have makes it, up to `max_segments` (WLED's getMaxSegments).
+    A write to a segment the lamp does not have makes it, up to `max_segments` (WLED's getMaxSegments), and only with a
+    "stop" above 0; one with "stop": 0 ends the segment (json.cpp deserializeSegment, FX_fcn.cpp setGeometry).
 
     Faults: `untaken` names segment fields a write does not set (each keeps what the boot gave it); `house_rule` is a
     preset a home automation recalls right after a recall of the tool's."""
@@ -328,6 +458,7 @@ class BootingLamp:
         self.state, self.presets, self.vid = copy.deepcopy(state), presets, 2611140
         self.cfg = {"def": {"ps": boot, "on": True, "bri": 128}, "ota": {"lock": False}}
         self.untaken, self.house_rule, self.posts, self.max_segments = set(), None, [], 32
+        self.inactive_segments = {}
 
     def info(self, *args):
         return {"ver": "16.0.1", "vid": self.vid, "release": "ESP32", "mac": "00005e005301",
@@ -342,11 +473,12 @@ class BootingLamp:
         state["seg"] = [{k: v for k, v in seg.items() if k != "n" or v} for seg in state["seg"]]
         return state
 
-    def readback(self, host, name, timeout=10):
+    def readback(self, host, name, timeout=10, attempts=4):
         return json.dumps(self.presets).encode()
 
     def upload(self, cmd, **kw):
         self.vid, boot = 2611150, self.cfg["def"]
+        self.inactive_segments.clear()
         self.state = {"on": boot["on"], "bri": boot["bri"], "ps": -1, "pl": -1, "seg": [segment(0)]}
         if boot["ps"]:
             self.recall(boot["ps"])
@@ -362,13 +494,8 @@ class BootingLamp:
         elif "seg" in body:
             if any("fx" in write for write in body["seg"]):
                 self.state["pl"] = -1
-            for write in body["seg"]:
-                seg = next((seg for seg in self.state["seg"] if seg["id"] == write["id"]), None)
-                if seg is None and len(self.state["seg"]) < self.max_segments:
-                    seg = {}
-                    self.state["seg"].append(seg)
-                if seg is not None:
-                    seg.update({k: copy.deepcopy(v) for k, v in write.items() if k not in self.untaken})
+            segment_fields(self.state, body["seg"], self.inactive_segments, lambda: segment(0),
+                           max_segments=self.max_segments, untaken=self.untaken)
             self.state["ps"] = body.get("pd", -1)
 
     def recall(self, ps):
@@ -376,8 +503,8 @@ class BootingLamp:
         if "playlist" in preset:
             pl, ps = ps, preset["playlist"]["ps"][0]
             preset = self.presets[str(ps)]
-        self.state.update(on=preset.get("on", True), bri=preset.get("bri", self.state["bri"]), ps=ps, pl=pl,
-                          seg=copy.deepcopy(preset["seg"]))
+        recall_fields(self.state, preset, self.inactive_segments, lambda: segment(0), self.max_segments)
+        self.state.update(ps=ps, pl=pl)
 
 
 class LookAfterFlash(unittest.TestCase):
@@ -400,8 +527,8 @@ class LookAfterFlash(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                f.write(flash_image("ESP32"))
+            args = SimpleNamespace(expected_vid=2611150, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=lamp.get), \
                     patch.object(wledlab, "post", side_effect=lamp.post), \
@@ -437,7 +564,7 @@ class LookAfterFlash(unittest.TestCase):
         # Cycle played its second entry, Eyes; started again it shows its first, Edge Lake, at another brightness.
         lamp = self.playing(20, 1)
         self.assert_restored(lamp)
-        self.assertEqual(lamp.posts[-1], {"on": True, "bri": 120, "tt": 0, "ps": 20})
+        self.assertEqual(lamp.posts[-1], {"on": True, "bri": 120, "tt": 0, "ps": 20, "v": True})
         self.assertEqual((lamp.state["pl"], lamp.state["ps"], lamp.state["bri"]), (20, 3, 200))
 
     def test_a_playlist_that_does_not_play_again_differs(self):
@@ -472,13 +599,14 @@ class LookAfterFlash(unittest.TestCase):
         self.assert_differs(lamp)
         self.assertIs(lamp.state["seg"][0]["on"], True)
 
-    def test_a_segment_more_or_fewer_than_before_differs(self):
-        # The boot preset Pair leaves a second segment the look does not have; a lamp at its segment limit does not make
-        # the look's second one.
+    def test_a_segment_the_boot_left_ends_and_one_the_lamp_cannot_make_differs(self):
+        # The boot preset Pair leaves a second segment the look does not have: the look's write ends it. A lamp at its
+        # segment limit does not make the look's second one.
         with self.subTest("more"):
             lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": [segment(9)]}, self.PRESETS, boot=4)
-            self.assert_differs(lamp)
-            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0, 1])
+            self.assert_restored(lamp)
+            self.assertEqual([seg["id"] for seg in lamp.state["seg"]], [0])
+            self.assertEqual(lamp.posts[-1]["seg"][-1], {"id": 1, "stop": 0})
         with self.subTest("fewer"):
             two = [segment(9, stop=34), segment(53, "squid-eyes.gif", id=1, start=34)]
             lamp = BootingLamp({"on": True, "bri": 120, "ps": -1, "pl": -1, "seg": two}, self.PRESETS)
@@ -620,8 +748,8 @@ class SpareMigration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(changed.pop("image", image(info["release"])))
-            args = SimpleNamespace(**{"host": "lamp", "firmware": firmware, "release": None, "mac": None,
+                f.write(flash_image(raw=changed.pop("image", image(info["release"]))))
+            args = SimpleNamespace(**{"expected_vid": 2611150, "host": "lamp", "firmware": firmware, "release": None, "mac": None,
                                       "cfg_migration": None, "skip_validation": False, "snapshot": snap, "timeout": 1,
                                       "credentials_file": None} | changed)
             with patch.object(wledlab, "get", side_effect=[info | {"vid": 2508020, "uptime": 60}, cfg, {"seg": []}]), \
@@ -684,7 +812,7 @@ class SpareMigration(unittest.TestCase):
     def test_a_missing_firmware_file_is_refused_before_the_lamp_is_asked(self):
         """Also with --skip-validation, where no check opens the file: curl would fail and the tool restart the lamp."""
         with tempfile.TemporaryDirectory() as folder:
-            args = SimpleNamespace(host="lamp", firmware=os.path.join(folder, "firmware.bin"), skip_validation=True,
+            args = SimpleNamespace(expected_vid=2611150, host="lamp", firmware=os.path.join(folder, "firmware.bin"), skip_validation=True,
                                    credentials_file="credentials.json")
             with patch.object(wledlab, "get") as get, patch.object(wledlab, "settings_access") as access, \
                     patch.object(wledlab.subprocess, "run") as upload, self.assertRaises(SystemExit) as stop:
@@ -713,8 +841,8 @@ class SpareMigration(unittest.TestCase):
 
 class GammaPlacement(unittest.TestCase):
     """A GLORB's factory gc 2.8 sits on the source in fleet_glorb (/json/info "gamma" "source-0.14.4", the same string in
-    its image); an image without it puts that gamma on every pixel and halves the light. flash resets the lamp's
-    colour gamma to 1 before such an image goes on, and leaves every other case alone."""
+    its image); an image without it is taken for stock WLED 16, whose show() would put that table on the whole frame
+    as well. flash resets the lamp's colour gamma to 1 before such an image goes on, and leaves every other case alone."""
 
     GLORB = {"ver": "16.0.1", "release": "ESP32-S3_8MB_qspi", "mac": "00005e005302"}
 
@@ -736,8 +864,8 @@ class GammaPlacement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image(info["release"]) + (b"gamma\0source-0.14.4\0" if source_image else b""))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                f.write(flash_image(info["release"], vid=2611211, payload=b"gamma\0source-0.14.4\0" if source_image else b""))
+            args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), \
@@ -774,8 +902,8 @@ class GammaPlacement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32-S3_8MB_qspi"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                f.write(flash_image("ESP32-S3_8MB_qspi", vid=2611211))
+            args = SimpleNamespace(expected_vid=2611211, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
@@ -812,7 +940,7 @@ class GammaPlacement(unittest.TestCase):
 
     def test_a_lamp_back_on_the_old_image_gets_its_gamma_back_and_says_so(self):
         message, lamp, printed = self.run_flash(("source", 0))  # accepted, but the old partition booted
-        self.assertIsNone(message, printed)
+        self.assertIn("the lamp runs build 2611300 after the flash; expected 2611211", message)
         self.assertEqual(lamp["gc"]["col"], 2.8)
         self.assertIn("light.gc: back to", printed)
         self.assertIn("cfg: unchanged", printed)
@@ -833,7 +961,8 @@ class GammaPlacement(unittest.TestCase):
         self.assertEqual(cfg["light"]["gc"]["col"], 2.8)
 
     def test_a_lamp_whose_gamma_sits_on_the_output_is_left_alone(self):
-        # The curtain, the couch, the Moon and the Exoys run gc 2.8 on the output on purpose; a GLORB at gc 1 needs nothing.
+        # An image without the marker has its table at the output, where its light.gc belongs (the families in
+        # fleet/colour-contract.md); a GLORB whose light.gc.col reads 1 needs nothing.
         for info, gc in ((self.GLORB | {"release": "ESP32"}, {"col": 2.8, "val": 2.8}),
                          (self.GLORB | {"gamma": "source-0.14.4"}, {"bri": 1, "col": 1, "val": 1})):
             with self.subTest(info=info, gc=gc):
@@ -880,8 +1009,9 @@ class ExoyOriginalBytes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32") + (b"exoy_output\0original-direct\0" if direct_image else b""))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
+                f.write(flash_image("ESP32", vid=2611301 if direct_image else 2611290,
+                                    payload=b"exoy_output\0original-direct\0" if direct_image else b""))
+            args = SimpleNamespace(expected_vid=2611301 if direct_image else 2611290, host="lamp", firmware=firmware, release=None, mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             with patch.object(wledlab, "get", side_effect=get), patch.object(wledlab, "post", side_effect=post), \
                     patch.object(wledlab, "readback", return_value=b"{}"), patch.object(wledlab.subprocess, "run", side_effect=run), \
@@ -923,7 +1053,7 @@ class ExoyOriginalBytes(unittest.TestCase):
 
     def test_a_lamp_back_on_the_old_partition_gets_it_back_and_says_so(self):
         message, lamp, printed = self.run_flash(("old", 0))
-        self.assertIsNone(message, printed)
+        self.assertIn("the lamp runs build 2611301 after the flash; expected 2611290", message)
         self.assertIs(lamp["um"]["Exoy"]["orig_limit"], True)
         self.assertIn("um.Exoy.orig_limit: back to true: the lamp still runs vid 2611301", printed)
         self.assertIn("cfg: unchanged", printed)
@@ -954,7 +1084,7 @@ class ImageRelease(unittest.TestCase):
 
     def test_reads_the_name_where_the_firmware_finds_it(self):
         self.assertEqual(wledlab.image_release(self.write(image("ESP32"))), ("ESP32", 1))
-        self.assertEqual(wledlab.image_release(self.write(image("ESP32-S3_8MB_qspi"))), ("ESP32-S3_8MB_qspi", 1))
+        self.assertEqual(wledlab.image_release(self.write(flash_image("ESP32-S3_8MB_qspi", vid=2611211))), ("ESP32-S3_8MB_qspi", 1))
         self.assertEqual(wledlab.image_release(self.write(image("ESP8266", at=4096))), ("ESP8266", 1))
         self.assertEqual(wledlab.image_release(self.write(image("ESP32", version=2))), ("ESP32", 2))
 
@@ -996,14 +1126,17 @@ class FailedUpload(unittest.TestCase):
                "uploaded='ESP32??'. Enable 'Ignore firmware validation' to proceed anyway. Back\n")
     RESTART = ("lamp", "/json/state", {"rb": True})
     LOOK = ("lamp", "/json/state", {"on": False, "bri": 129, "mainseg": 0, "tt": 0,
-                                    "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}]})
+                                    "seg": [{"id": 0, "fx": 251, "sx": 0, "n": ""}], "v": True})
+    # The boot state the restart leaves (cfg "def"), which the undo reads before it writes the look.
+    BOOT = {"def": {"ps": 0, "on": False, "bri": 129}}
+    BOOTED = {"on": False, "bri": 129, "ps": -1, "pl": -1, "mainseg": 0, "seg": [{"id": 0, "fx": 0}]}
 
     def flash(self, page, info_after, restarted=None, run=None, info=None, state_after=None):
         """cmd_flash with the lamp answering the upload with `page`, the undo's /json/info with `info_after` (an
         exception is raised) and the state read after the look with `state_after` (the state from before). The clock
         stands at 1000 and moves in the tool's sleeps and by two seconds in every state post (a post that had to be
         tried again). Returns the exit message, stderr (`said`), the state posts and the wait_for_restart mock."""
-        answers = [info or self.INFO, {"ota": {}}, self.STATE, info_after, state_after or self.STATE]
+        answers = [info or self.INFO, {"ota": {}}, self.STATE, info_after, self.BOOT, self.BOOTED, state_after or self.STATE]
         clock, said = [1000.0], io.StringIO()
 
         def get(*args, **kwargs):
@@ -1017,8 +1150,8 @@ class FailedUpload(unittest.TestCase):
         with tempfile.TemporaryDirectory() as snap:
             firmware = os.path.join(snap, "firmware.bin")
             with open(firmware, "wb") as f:
-                f.write(image("ESP32"))
-            args = SimpleNamespace(host="lamp", firmware=firmware, release="ESP32", mac=None, cfg_migration=None,
+                f.write(flash_image("ESP32", vid=2611181))
+            args = SimpleNamespace(expected_vid=2611181, host="lamp", firmware=firmware, release="ESP32", mac=None, cfg_migration=None,
                                    skip_validation=False, snapshot=snap, timeout=1, credentials_file=None)
             answer = SimpleNamespace(returncode=0, stdout=page.decode("utf-8", "replace"), stderr="")
             with patch.object(wledlab, "get", side_effect=get), \

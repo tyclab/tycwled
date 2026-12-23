@@ -141,7 +141,7 @@ def verify(database):
                 signed = struct.pack("<512h", *(round(value / step) for value in block))
                 if hashlib.sha256(signed).hexdigest() != digest:
                     raise ValueError(f"{hz} Hz block {index + 1}: signed waveform differs from factory")
-            print(f"{hz} Hz: factory filter response verified")
+            print(f"{hz} Hz: configured reader/filter matches stored virtual-factory PCM vectors for four blocks")
 
 
 if __name__ == "__main__":

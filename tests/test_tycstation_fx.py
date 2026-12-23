@@ -23,7 +23,7 @@ KNEE = float(re.search(r"u < (\.\d+) \? mix\(B, V,", DRAW).group(1))
 # The palette: the gradient out to red over its first half, mirrored back to blue over the second, so an effect that
 # runs round the palette meets no seam.
 STOPS = [(0, BLUE), (round(KNEE * 128), VIOLET), (128, RED), (256 - round(KNEE * 128), VIOLET), (255, BLUE)]
-# WLED 16's output table for gamma 2.8 (colors.cpp calcGammaTable).
+# WLED's table 2.8 (colors.cpp calcGammaTable).
 T28 = [int((i / 255) ** 2.8 * 255 + 0.5) for i in range(256)]
 
 
@@ -104,22 +104,23 @@ class Host(unittest.TestCase):
         self.assertEqual(len(out), n * frames)
         return [out[i * n:(i + 1) * n] for i in range(frames)]
 
-    def test_palette_bytes_follow_the_lamps_colour_gamma(self):
-        # A lamp with colour gamma on gets the stops as drawn and applies its table itself; with it off (the GLORBs)
-        # the colours go through the 2.8 table here, the positions stay.
+    def test_palette_bytes_follow_whether_the_lamps_output_table_is_on(self):
+        # With the lamp's output table on, the stops are the drawn values and that table makes them duty; with it off
+        # the colours go through table 2.8 here, the positions stay. Which lamp family is which:
+        # fleet/colour-contract.md, and tests/test_colour_contract.py runs the usermod's own decision for each.
         for gamma, encode in ((1, lambda v: v), (0, lambda v: T28[v])):
             with self.subTest(gamma=gamma):
                 got = list(subprocess.run([self.exe, "palette", str(gamma)], capture_output=True, check=True).stdout)
                 self.assertEqual(got, [v for at, colour in STOPS for v in (at, *map(encode, colour))])
 
-    def test_gamma_off_puts_a_28_lamps_values_on_the_wire(self):
+    def test_with_the_output_table_off_the_effects_write_table_28_of_the_drawn_values(self):
         for fx, w, h in (("arms", 20, 6), ("skin", 68, 42), ("plankton", 20, 6), ("plankton", 300, 1)):
             with self.subTest(fx=fx, size=(w, h)):
                 for on, off in zip(self.render(fx, w, h, 0.3, 0.7, 6), self.render(fx, w, h, 0.3, 0.7, 6, gamma=False)):
                     self.assertEqual(off, bytes(T28[v] for v in on))
 
     def assertFramesAlign(self, got, want, frame_size, select=lambda frame: frame):
-        # each rendered frame is closest to the drawing's frame of the same time, on the wire of a 2.8 lamp
+        # each rendered frame is closest to the drawing's frame of the same time, compared as duty under table 2.8
         self.assertTrue(got, "no frames in the comparison window")
         self.assertEqual(len(got), len(want))
         for frame in [*got, *want]:

@@ -1,7 +1,7 @@
 const W = 68, H = 42, TAU = Math.PI * 2;
-// The website's tokens --blue, --violet and --red. No other colour is drawn: eyes and highlights take the gradient.
+// Mixed website RGB anchors; these do not implement pure blue/red lamp anchors.
 const B = [90, 162, 255], V = [139, 108, 240], R = [255, 74, 61];
-// What the next round tunes, in one place (operator, 2026-11-23: "not sure about animation and design but make one
+// Loop periods, source frame delays and geometry (operator, 2026-11-23: "not sure about animation and design but make one
 // then we work off that"). L: loop seconds; delay: frame seconds.
 const LOOK = {
   // TycStation on the lamps: the gradient blue, violet, red and back runs `turns` times along the lamp per loop.
@@ -12,12 +12,10 @@ const LOOK = {
   // round) and the back's level. Column 0 faces the wall behind both balls, so the front is 10, the column opposite
   // (operator, 2026-11-24 test: "green atz wall directly behuind", "blue circles straight up front").
   ball: { front: 10, span: 2 / 3, backLevel: .35 },
-  // The GLORBs' arm waves. delay: the lamp's own frame time (fps 42 in its cfg, 43 a second in /json/info); the file
-  // stores it as 2 cs, under one tick, so the Image effect shows each frame for exactly one tick. wave: one wave, half
-  // the speed of LOOK.arms; L: the loop, one turn of the colour round the ball, 10 waves (operator, 2026-11-25, on the
+  // GLORB files store 20 ms delays; render scheduling, Image speed and lateness compensation determine playback.
+  // wave: drawing wave period; L: one colour turn, 10 waves (operator, 2026-11-25, on the
   // lamps: "window sided with colour turning animation should 1/2 speed", "No both glorbs ship window side"). floor:
-  // the glow between crests as a share of the crest in light; below it a 2-count output step at brightness 45 is
-  // more than a fifth of an LED's light.
+  // the channel-value floor between crests as a share of the crest.
   glorb: { L: 40, wave: 4, delay: 1 / 43, floor: .25 },
 };
 const css = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
@@ -256,15 +254,14 @@ const LOOPS = {
       alpha: kf(t, [[0, 0], [3, 0], [5, 1], [11.5, 1], [13.5, 0], [16, 0]]) });
   } },
 
-  // TycStation: the mark where the logo sat, 46 x 40 cells from x 13, y 1, centred on the door (fleet/README.md,
-  // Logo), one still frame in the website's gradient (MARK): no delay, no drift, no sway, no blink.
+  // TycStation: one still frame from the MARK gradient.
   t: { L: 0, delay: 0, stages: ['still'], draw(g) {
     squid(g, { x: 36, y: 15.2, s: .196, sway: 0 });
   } },
 };
 
 // The other lamps (a strip, a small matrix): the mark's gradient along the row, blue end to red end, with arm waves
-// running outward from the middle; half the waves on rows under 16 wide. Drawn for a lamp that applies WLED's 2.8.
+// running outward from the middle; half the waves on rows under 16 wide. Drawn values (fleet/colour-contract.md).
 function armWaves(w, h) {
   const { L, delay, waves } = LOOK.arms, k = TAU * (w >= 16 ? waves : waves / 2) / (w / 2);
   return { w, h, L, delay, draw(g, t) {
@@ -288,7 +285,8 @@ function tycFlow(w, h) {
 // longitude 2π(x + .5) / 20, as the lightshow places it (lightshow #124). look(u, d, t)
 // gives [colour, level] at u, -1 to 1 across the front display, d the angle from the front's centre, lon the column's
 // longitude in turns from the front, -.5 to .5. A back LED shows its mirror image on the front (operator, 2026-11-09:
-// "a 'front' display and backside ambient"). No output gamma: the GLORB build puts none on its wire.
+// "a 'front' display and backside ambient"). lampGamma 1: no table acts on a GLORB's GIF pixels, so mkgifs.py stores
+// table 2.8 of the drawn values, their duty (fleet/colour-contract.md).
 function ball(L, delay, look) {
   const { front, span, backLevel } = LOOK.ball, half = Math.min(1, span) * Math.PI;
   return { w: 20, h: 6, lampGamma: 1, L, delay, draw(g, t) {
@@ -305,10 +303,9 @@ function ball(L, delay, look) {
 // The arm waves on the ball run out from the front's centre over the sphere, a crest half a wave wide over the floor,
 // and the gradient out to red and back to blue (poles) lies once round the ball and turns round it once a loop: `dir`
 // 1 towards higher columns (TycGlorbRechts, by the window), -1 the other way (TycGlorbLinks; operator, 2026-11-25:
-// "clour should rotate in the other direction on left one"). The level is set in light and drawn as its 2.8th root,
-// which the file's 2.8 table turns back into that light; every LED then moves by at most 2 counts a frame at 45
-// (tests/test_squid_gifs.py). One colour table for the whole loop would round the levels by more than that step: each
-// frame carries its own.
+// "clour should rotate in the other direction on left one"). The alpha uses a 1/2.8 power; mkgifs.py
+// applies table 2.8 to channel values. Decoded files meet the two-count step bound at modeled brightness 45
+// (tests/test_squid_gifs.py); this is not an optical measurement. Each frame has its own colour table.
 const ballArms = dir => {
   const { L, wave, delay, floor } = LOOK.glorb, k = TAU * LOOK.arms.waves / (Math.min(1, LOOK.ball.span) * Math.PI);
   return { ...ball(L, delay, (u, d, t, lon) => [poles(lon + .25 - dir * t / L),

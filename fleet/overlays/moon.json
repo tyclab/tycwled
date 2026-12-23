@@ -1,5 +1,19 @@
 {
   "id": {
-    "name": "TycMoon"
+    "name": "TycMoon",
+    "mdns": "tycmoon"
+  },
+  "light": {
+    "gc": {
+      "bri": 1,
+      "col": 2.8,
+      "val": 2.8
+    }
+  },
+  "if": {
+    "live": {
+      "maxbri": true,
+      "no-gc": true
+    }
   }
 }

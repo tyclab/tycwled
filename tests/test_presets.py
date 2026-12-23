@@ -1,11 +1,7 @@
-"""The port's presets must be the factory's presets, field for field.
+"""Reference port segment fields match the factory except fx/pal.
 
-The palettes drifted once because a fitted approximation stood in for the factory bytes and the
-gate had been calibrated against the approximation (NOTES.md section 11). The presets carry the
-same risk: every speed, intensity, floor and segment layout was once tuned against the broken
-measurement chain. These tests pin them to the factory presets verbatim, allowing exactly two
-translations — the effect ID (fork effect -> glorb_fx usermod effect) and the palette ID
-(re-encoded built-in -> verbatim custom slot). Anything else differing is a regression, not a fit.
+The reference port adds on=true and bri=45 at the top level. Fleet overlays have
+separate slot and recall policies. These tests compare the committed JSON files.
 """
 import json
 import os
@@ -15,6 +11,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "glorb"))
 import mkpalettes as mk  # noqa: E402
+from test_look import LampCase, wired  # noqa: E402
+import wledlab  # noqa: E402
 
 FACTORY = json.load(open(os.path.join(HERE, "..", "glorb", "factory-0.14.4-GLORB.1.3", "presets.json")))
 PORT = json.load(open(os.path.join(HERE, "..", "glorb", "wled16-port", "presets.json")))
@@ -24,7 +22,7 @@ TRANSLATED = {"fx", "pal"}
 # The reference port adds power and brightness; fleet overlays keep their own recall policy.
 POWER = {"on": True, "bri": 45}
 EXOY = "fleet/overlays/exoy-presets.json"
-# Every preset file the fleet installs: its brightness (None: it sets none) and the presets that are not looks.
+# Preset sources examined here: brightness (None: unset) and non-look slots. The cube is outside this inventory.
 FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/glorb-rechts-presets.json": (None, ()),
          "curtain/presets.json": (None, ()),
          "fleet/overlays/moon-presets.json": (200, ()),
@@ -36,9 +34,9 @@ FLEET = {"fleet/overlays/glorb-links-presets.json": (None, ()), "fleet/overlays/
          EXOY: (None, ("20", "21", "22", "30", "31", "250"))}
 
 
-# The Image effect's speed on every look: WLED 16.0.1 shows a GIF frame for its delay times (2 - speed / 128)
-# (image_loader.cpp), so 96 plays every GIF at 0.8 of its drawn pace (operator, 2026-11-30: "slow down all
-# animations ... all down 20%").
+# Image speed 96 requests 1.25 times the file delay; render scheduling and lateness compensation affect playback
+# (WLED 16.0.1 image_loader.cpp). Operator, 2026-11-30: "slow down all
+# animations ... all down 20%".
 IMAGE_SPEED = 96
 
 
@@ -72,7 +70,7 @@ class Verbatim(unittest.TestCase):
 
 
 class Power(unittest.TestCase):
-    def test_every_look_of_every_lamp_sets_power_and_its_brightness(self):
+    def test_every_listed_look_sets_power_and_its_configured_brightness(self):
         for path, (brightness, layouts) in FLEET.items():
             presets = json.load(open(os.path.join(HERE, "..", path)))
             looks = {k: p for k, p in presets.items() if p and k not in layouts}
@@ -95,12 +93,11 @@ class Power(unittest.TestCase):
 
 
 class Buttons(unittest.TestCase):
-    """The remote's number buttons 1 to 7 recall presets 1 to 7 on every lamp at once (fleet/README.md, Remote).
+    """The listed non-cube preset sources define looks in slots 1–7.
 
-    A lamp without a preset in a slot stays as it was, so the same button gave different results depending
-    on what was pressed before (2026-11-10). Every lamp therefore has a look on every button, and buttons
-    1 to 5, the curtain's squid looks, play the squid's arm waves on the other lamps. The Exoys follow the
-    rule since 2026-11-18 (operator: "fully integrate both into house modes etc. also on remotes")."""
+    The Exoy source is converted to one lamp by its firmware repository.
+    Operator: "fully integrate both into house modes etc. also on remotes".
+    """
 
     # The Exoy file holds two lamps (X 0-29 the window lamp, from X 30 the kitchen lamp); each lamp's own controller
     # gets tycExoyWled's one-lamp conversion of it, which keeps the parts on X 0-29: the waves play there.
@@ -117,7 +114,7 @@ class Buttons(unittest.TestCase):
     def load(path):
         return json.load(open(os.path.join(HERE, "..", path)))
 
-    def test_every_lamp_has_a_look_on_every_button(self):
+    def test_every_listed_source_has_looks_in_slots_1_to_7(self):
         for path in FLEET:
             presets = self.load(path)
             self.assertEqual([k for k in "1234567" if not presets.get(k)], [], path)
@@ -164,15 +161,14 @@ class Buttons(unittest.TestCase):
 
 
 class Themes(unittest.TestCase):
-    """Slots 6 and 7 are the curtain's themes PS Fuzzy Noise and TycStation on every lamp (hatyc packages/squid.yaml
-    recalls them). Operator, 2026-11-30: "no living room light scenes all devices should match"."""
+    """The listed non-cube sources define slots 6 and 7 for the curtain’s themes. Operator, 2026-11-30: "no living room light scenes all devices should match"."""
 
     @staticmethod
     def looks(path, slot):
         preset = json.load(open(os.path.join(HERE, "..", path)))[slot]
         return [(s["fx"], s["pal"], s["sx"]) for s in effect_segments(preset)]
 
-    def test_every_gif_plays_at_the_slowed_speed(self):
+    def test_every_listed_gif_preset_sets_the_image_speed(self):
         for path in FLEET:
             for k, p in json.load(open(os.path.join(HERE, "..", path))).items():
                 self.assertEqual([s["sx"] for s in effect_segments(p) if s["fx"] == 53 and s["sx"] != IMAGE_SPEED], [],
@@ -184,6 +180,14 @@ class Themes(unittest.TestCase):
         for path in ("fleet/overlays/moon-presets.json", "fleet/overlays/glorb-links-presets.json",
                      "fleet/overlays/glorb-rechts-presets.json", EXOY):
             self.assertEqual({pal for _, pal, _ in self.looks(path, "6")}, {ocean}, path)
+
+    def test_curtain_ocean_segment_opacity_balances_the_gifs(self):
+        presets = json.load(open(os.path.join(HERE, "..", "curtain", "presets.json")))
+        for slot, preset in presets.items():
+            if not preset:
+                continue
+            want = 45 if slot == "6" else 255
+            self.assertEqual([s["bri"] for s in effect_segments(preset)], [want], f"curtain preset {slot}")
 
     def test_the_exoys_slot_7_runs_on_the_tycstation_palette(self):
         # The usermod palette "TycStation 0" is ID 255 on every lamp (usermods/tycstation_fx/README.md).
@@ -209,7 +213,6 @@ class Themes(unittest.TestCase):
             factory, = [s for s in effect_segments(presets["20"]) if s["fx"] == 220]
             self.assertEqual(factory["c3"], 16, path)
             self.assertAlmostEqual(pace(ocean) / pace(factory), 0.8, msg=path)
-
 
 class Playlists(unittest.TestCase):
     """A playlist step whose preset does not exist changes nothing: the lamp keeps the look before for the step's
@@ -268,6 +271,19 @@ class Translation(unittest.TestCase):
                 self.assertEqual(ps["pal"], slot_for[fs["pal"]],
                                  f"preset {k}: factory palette {fs['pal']} should map to custom "
                                  f"{slot_for[fs['pal']]}, found {ps['pal']}")
+
+
+class EmptyChecks(LampCase):
+    def test_empty_effect_map_is_refused(self):
+        path = os.path.join(self.dir, "effects.json")
+        with open(path, "w") as stream:
+            json.dump({}, stream)
+        with wired(self.moon()), self.assertRaisesRegex(ValueError, "empty effect map"):
+            wledlab.effect_id_mismatches("lamp", path)
+
+    def test_empty_presets_are_refused(self):
+        with self.assertRaisesRegex(SystemExit, "no testable presets"):
+            self.install(self.moon(), {"0": {}})
 
 
 if __name__ == "__main__":

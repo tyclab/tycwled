@@ -1,5 +1,6 @@
 {
   "id": {
-    "name": "TycGlorbLinks"
+    "name": "TycGlorbLinks",
+    "mdns": "tycglorblinks"
   }
 }
