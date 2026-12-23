@@ -142,10 +142,13 @@ def table(head, body):
 
 def render(data):
     rows, deviations = data["rows"], data["deviations"]
-    open_eye = sum(row["cells"][EYE] == "unchecked" for row in rows)
+    eye = [row["cells"][EYE] for row in rows]
+    unchecked = eye.count("unchecked")
+    off = sum(not re.fullmatch(ALLOWED[EYE][1], cell) for cell in eye) - unchecked
     unruled = [d["id"] for d in deviations if not d["decision"].startswith("operator")]
-    done = "yes" if not open_eye and not unruled else "no: " + "; ".join(filter(None, [
-        f"{open_eye} presets are `unchecked` in the operator's eye" if open_eye else "",
+    done = "yes" if not unchecked and not off and not unruled else "no: " + "; ".join(filter(None, [
+        f"{unchecked} presets are `unchecked` in the operator's eye" if unchecked else "",
+        f"{off} presets are `off` in the operator's eye" if off else "",
         f"{len(unruled)} deviations have no ruling of his ({', '.join(unruled)})" if unruled else ""]))
     out = [
         "# GLORB ledger",
@@ -154,8 +157,8 @@ def render(data):
         "holds another value. One row per factory preset of GLORB.1.3 (`factory-0.14.4-GLORB.1.3/presets.json`), one",
         "column per layer. A result for one layer says nothing about another layer or about the lamp.",
         "",
-        f"**Done: {done}.** The port is done when the last column holds no `unchecked` and every `known difference` is a",
-        "deviation the operator has ruled on.",
+        f"**Done: {done}.** The port is done when every cell of the last column is `accepted` and every `known difference`",
+        "is a deviation the operator has ruled on.",
         "",
     ]
     out += table(["Column", "Reference", "Values"], [
@@ -171,7 +174,7 @@ def render(data):
         "",
         "No result of a comparison with the factory's effect routines is stored in this repository, so no effect code",
         "cell reads a match. `no sound input`: the effect has no Sound Reactive option. Every factory preset has the",
-        "option off; the cell stays `unchecked` for the two effects that have it.",
+        "option off; for the two effects that have it a viewing with the option switched on fills the cell.",
         "",
         "## Ledger",
         "",
