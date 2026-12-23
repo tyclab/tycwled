@@ -87,11 +87,14 @@ class Routing(unittest.TestCase):
         wrapper = function(source, "glorb_addPixelColorXY")
         self.assertIn("glorb_color_add(", wrapper)
         self.assertNotIn("addPixelColorXY(x", wrapper.split("{", 1)[1])
-        for name in ("blackhole", "frizzles", "tartan"):
+        for name in ("blackhole", "frizzles", "tartan", "swirl"):
             with self.subTest(effect=name):
                 body = function(source, "glorb_mode_" + name)
                 self.assertIn("glorb_addPixelColorXY(", body)
                 self.assertNotRegex(body, r"SEGMENT\.addPixelColor")
+        fold = function(source, "glorb_mode_fold")  # adds at the 1D index of each LED's cell
+        self.assertIn("glorb_color_add(", fold)
+        self.assertNotRegex(fold, r"SEGMENT\.addPixelColor")
 
 
 @unittest.skipUnless(shutil.which("c++"), "no C++ compiler on PATH")

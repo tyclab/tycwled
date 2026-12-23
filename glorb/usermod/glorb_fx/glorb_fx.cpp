@@ -1,18 +1,22 @@
 #include "wled.h"
 #include <atomic>
 
-// GLORB factory effects for WLED 16: the fork's fx 189-195 (0.14.4-GLORB.1.3) reimplemented from
+// GLORB factory effects for WLED 16: the fork's fx 187-198 (0.14.4-GLORB.1.3) reimplemented from
 // glorb/experiments/2026-08-31-reversing/NOTES.md, after stock WLED 0.14.4 (MIT) effects by
-// Stepko/ldirko/Elliott Kember/Andrew Tuline; slider layouts are verbatim from the fork binary.
-// Colorwaves/Running Sound Reactive branches require audioreactive, even though
+// Stepko/ldirko/Elliott Kember/Mark Kriegsman/Andrew Tuline; slider layouts are verbatim from the fork binary.
+// The seven Sound Reactive branches require audioreactive, even though
 // factory presets ship with the toggle off. Constants are pinned to disassembly.
 
 #define PALETTE_SOLID_WRAP (paletteBlend == 1 || paletteBlend == 3)
 
-static void glorb_mode_static_fallback(void) {
+// ---- Static (fork fx 187) and the fallback of the 2D effects -------------
+// The fork registers 0.14.4's mode_static() itself (0x4203df64): SEGCOLOR(0), which fleet_glorb gammas at the
+// source as 0.14.4 does. 0.14.4 calls it again after 350 ms, not every frame; the pixels are the same.
+static void glorb_mode_static(void) {
   SEGMENT.fill(SEGCOLOR(0));
 }
-#define GLORB_FALLBACK { glorb_mode_static_fallback(); return; }
+static const char _data_FX_MODE_GLORB_STATIC[] PROGMEM = "Static@;!;;g";
+#define GLORB_FALLBACK { glorb_mode_static(); return; }
 
 static um_data_t* glorb_getAudioData() {
   um_data_t *um_data;
@@ -86,9 +90,13 @@ static uint32_t glorb_palette_color(uint8_t index, uint8_t brightness, TBlendTyp
 
 // The original Segment wrapper (0x42018ed4) uses scale8(index,240) before
 // linear lookup: its nonwrap factor is241, unlike ColorFromPalette's240.
+// Palette 0 dims the segment colour with FastLED's scale8_video (0x4214ff60); WLED 16's color_fade rounds otherwise.
 static uint32_t glorb_color_from_palette(uint16_t index, bool mapping, bool wrap, uint8_t mcol, uint8_t brightness = 255) {
   if ((SEGMENT.palette == 0 && mcol < 3) || !SEGMENT.hasRGB()) {
-    return SEGMENT.color_from_palette(index, mapping, wrap, mcol, brightness);
+    const uint32_t c = SEGCOLOR(mcol < 3 ? mcol : 0);
+    if (brightness == 255) return c;
+    const auto video = [brightness](uint8_t v) { return uint8_t(((v * brightness) >> 8) + (v && brightness ? 1 : 0)); };
+    return RGBW32(video(R(c)), video(G(c)), video(B(c)), video(W(c)));
   }
   if (mapping && SEGLEN > 1) index = (uint32_t(index) * 255) / (SEGLEN - 1);
   uint8_t slot = index;
@@ -143,6 +151,7 @@ static inline uint32_t glorb_nscale8(uint32_t c, uint8_t s) {
 // This covers normal rendering;
 // realtime mode can bypass mapping when realtimeRespectLedMaps is off.
 static bool glorb_cellMapped(int x, int y) {
+  if ((unsigned)x >= (unsigned)SEG_W || (unsigned)y >= (unsigned)SEG_H) return false;  // 0.14.4 drops these too
   const Segment &seg = SEGMENT;
   const unsigned logical = (seg.startY + (unsigned)y) * Segment::maxWidth + seg.start + (unsigned)x;
   return strip.getMappedPixelIndex(logical) < strip.getLengthTotal();
@@ -417,6 +426,290 @@ static void glorb_mode_tartan(void) {
 }
 static const char _data_FX_MODE_GLORB_TARTAN[] PROGMEM = "Tartan@X scale,Y scale,Sharpness,Speed;!;!;2g";
 
+// The float effects below must round as the factory build did: its compiler fused a*b+c into MADD.S (one rounding),
+// which fmaf() states here; every other product rounds on its own, on the ESP32 as on a host.
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+
+// UTRUNC.S, the factory's float-to-unsigned conversion: truncation, a negative value converts as a signed integer.
+// The host branch is QEMU's model of it (target/xtensa ftoui_s, tests/tcg/xtensa/test_fp0_conv.S).
+static inline uint32_t glorb_utrunc(float f) {
+#ifdef __XTENSA__
+  return (uint32_t)f;
+#else
+  if (!(f < 4294967296.0f)) return UINT32_MAX;
+  if (!(f > -2147483648.0f)) return 0x80000000u;
+  return f >= 0.0f ? (uint32_t)f : (uint32_t)(int32_t)f;
+#endif
+}
+
+// ---- Colorloop (fork fx 188) — exact lift, 0x4203df90 ------------------
+// One palette colour for the whole segment, triangle(step) >> 8, each pixel eased 32/256 toward it. sx=Speed (step
+// (sx>>1)+10 per frame), ix=Intensity (below 128 the colour goes 32-(ix>>2) of 256 toward white), check1=Sound
+// Reactive: above volumeSmth 64, ix*vol/128 adds up to 128 steps and darkens by up to 192. Stock Colorloop
+// (mode_rainbow) shares only the name.
+static void glorb_mode_colorloop(void) {
+  uint16_t counter = (SEGMENT.speed >> 1) + 10;
+  uint8_t pbri = 255;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    const float vol = *(float*)um_data->u_data[0];  // volumeSmth
+    if (vol > 64.0f) {
+      const float level = (float)SEGMENT.intensity * vol * 0.0078125f;
+      counter += level < 0.0f ? 0 : level > 128.0f ? 128 : glorb_utrunc(level);
+      pbri = 255 - (level < 0.0f ? 0 : level > 192.0f ? 192 : glorb_utrunc(level));
+    }
+  }
+  counter += SEGENV.step;
+  uint32_t color = glorb_color_from_palette(glorb_triwave16(counter) >> 8, false, PALETTE_SOLID_WRAP, 0, pbri);
+  if (SEGMENT.intensity < 128 && !SEGMENT.check1) color = glorb_color_blend(color, 0xFFFFFF, 32 - (SEGMENT.intensity >> 2));
+  for (int i = 0; i < (int)SEGLEN; i++) SEGMENT.setPixelColor(i, glorb_color_blend(SEGMENT.getPixelColor(i), color, 32));
+  SEGENV.step = counter;
+}
+static const char _data_FX_MODE_GLORB_COLORLOOP[] PROGMEM = "Colorloop@Speed,Intensity,,,,Sound Reactive;!;!;g";
+
+// ---- Swirl (fork fx 194) — exact lift, 0x420436e0 ------------------------
+// The fork's own Swirl (stock moved to "Swirl - Legacy"): sx=Speed, ix=Sensitivity, c1=Blur ((c1>>1)+32),
+// check1=Sound Reactive. Delta vs stock mode_2DSwirl: X spans [2, 2*(cols-2)] and its mirror 2*(cols-1)-x, both
+// wrapped %cols (Y and its mirror are not, so points past the bottom row drop); without Sound Reactive the volume
+// is 0 and volumeRaw is beatsin8(5,32,64), with it AudioReactive's volumeSmth and volumeRaw as in stock.
+static void glorb_mode_swirl(void) {
+  if (!strip.isMatrix || !SEGMENT.is2D()) GLORB_FALLBACK;
+  const int cols = SEG_W;
+  const int rows = SEG_H;
+  if (SEGENV.call == 0) SEGMENT.fill(BLACK);
+  glorb_blur2d((SEGMENT.custom1 >> 1) + 32);
+  const uint8_t i = glorb_beatsin8(27 * SEGMENT.speed / 255, 2, 2 * (cols - 2));
+  const uint8_t j = glorb_beatsin8(41 * SEGMENT.speed / 255, 1, rows - 2);
+  const uint8_t ni = 2 * (cols - 1) - i;
+  const uint8_t nj = 2 * (cols - 1) - j;
+  const uint16_t ms = millis();  // millis() as in stock and the fork (0x420842f4), not strip.now
+  float volumeSmth = 0.0f;
+  int16_t volumeRaw = glorb_beatsin8(5, 32, 64);
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    volumeSmth = *(float*)um_data->u_data[0];
+    volumeRaw = *(int16_t*)um_data->u_data[1];
+  }
+  const uint8_t bri = volumeRaw * SEGMENT.intensity / 64;
+  const uint8_t xy[6][2] = {{uint8_t(i % cols), j}, {uint8_t(j % cols), i}, {uint8_t(ni % cols), nj},
+                            {uint8_t(nj % cols), ni}, {uint8_t(i % cols), nj}, {uint8_t(ni % cols), j}};
+  const uint8_t divisor[6] = {11, 13, 17, 29, 37, 41};
+  for (unsigned k = 0; k < 6; k++) {
+    const uint8_t index = glorb_utrunc(fmaf(volumeSmth, 4.0f, (float)(ms / divisor[k])));
+    glorb_addPixelColorXY(xy[k][0], xy[k][1], glorb_palette_color(index, bri, LINEARBLEND));
+  }
+}
+static const char _data_FX_MODE_GLORB_SWIRL[] PROGMEM = "Swirl@Speed,Sensitivity,Blur,,,Sound Reactive;!;!;2vg";
+
+// Pulse Wave, Gradient Flow and Fold light the 80 LEDs by their place on the ball: unit-sphere positions and the
+// mapped cells of the 20x6 grid, both as the factory image holds them (0x3c167530, 0x3c1678f0 in the debug build).
+static const float glorb_led_xyz[80][3] = {
+    {0.3f, 0.0f, -0.954f}, {0.093f, 0.286f, -0.954f}, {-0.243f, 0.177f, -0.954f}, {-0.243f, -0.177f, -0.954f},
+    {0.093f, -0.286f, -0.954f}, {0.607f, 0.0f, -0.795f}, {0.706f, 0.295f, -0.644f}, {0.498f, 0.58f, -0.644f},
+    {0.188f, 0.577f, -0.795f}, {-0.062f, 0.763f, -0.644f}, {-0.398f, 0.653f, -0.644f}, {-0.491f, 0.357f, -0.795f},
+    {-0.744f, 0.177f, -0.644f}, {-0.744f, -0.177f, -0.644f}, {-0.491f, -0.357f, -0.795f}, {-0.398f, -0.653f, -0.644f},
+    {-0.062f, -0.763f, -0.644f}, {0.188f, -0.577f, -0.795f}, {0.498f, -0.58f, -0.644f}, {0.706f, -0.295f, -0.644f},
+    {0.982f, 0.0f, -0.188f}, {0.892f, 0.295f, -0.344f}, {0.799f, 0.58f, -0.158f}, {0.556f, 0.757f, -0.344f},
+    {0.304f, 0.934f, -0.188f}, {-0.005f, 0.939f, -0.344f}, {-0.305f, 0.939f, -0.158f}, {-0.548f, 0.763f, -0.344f},
+    {-0.795f, 0.577f, -0.188f}, {-0.895f, 0.286f, -0.344f}, {-0.987f, 0.0f, -0.158f}, {-0.895f, -0.286f, -0.344f},
+    {-0.795f, -0.577f, -0.188f}, {-0.548f, -0.763f, -0.344f}, {-0.305f, -0.939f, -0.158f}, {-0.005f, -0.939f, -0.344f},
+    {0.304f, -0.934f, -0.188f}, {0.556f, -0.757f, -0.344f}, {0.799f, -0.58f, -0.158f}, {0.892f, -0.295f, -0.344f},
+    {0.987f, 0.0f, 0.158f}, {0.895f, 0.286f, 0.344f}, {0.795f, 0.577f, 0.188f}, {0.548f, 0.763f, 0.344f},
+    {0.305f, 0.939f, 0.158f}, {0.005f, 0.939f, 0.344f}, {-0.304f, 0.934f, 0.188f}, {-0.556f, 0.757f, 0.344f},
+    {-0.799f, 0.58f, 0.158f}, {-0.892f, 0.295f, 0.344f}, {-0.982f, 0.0f, 0.188f}, {-0.892f, -0.295f, 0.344f},
+    {-0.799f, -0.58f, 0.158f}, {-0.556f, -0.757f, 0.344f}, {-0.304f, -0.934f, 0.188f}, {0.005f, -0.939f, 0.344f},
+    {0.305f, -0.939f, 0.158f}, {0.548f, -0.763f, 0.344f}, {0.795f, -0.577f, 0.188f}, {0.895f, -0.286f, 0.344f},
+    {0.744f, 0.177f, 0.644f}, {0.491f, 0.357f, 0.795f}, {0.398f, 0.653f, 0.644f}, {0.062f, 0.763f, 0.644f},
+    {-0.188f, 0.577f, 0.795f}, {-0.498f, 0.58f, 0.644f}, {-0.706f, 0.295f, 0.644f}, {-0.607f, 0.0f, 0.795f},
+    {-0.706f, -0.295f, 0.644f}, {-0.498f, -0.58f, 0.644f}, {-0.188f, -0.577f, 0.795f}, {0.062f, -0.763f, 0.644f},
+    {0.398f, -0.653f, 0.644f}, {0.491f, -0.357f, 0.795f}, {0.744f, -0.177f, 0.644f}, {0.243f, 0.177f, 0.954f},
+    {-0.093f, 0.286f, 0.954f}, {-0.3f, 0.0f, 0.954f}, {-0.093f, -0.286f, 0.954f}, {0.243f, -0.177f, 0.954f}};
+static const uint8_t glorb_led_cell[80] = {
+    0, 4, 8, 12, 16, 20, 21, 23, 24, 25, 27, 28, 29, 31, 32, 33, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46,
+    47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+    74, 75, 76, 77, 78, 79, 81, 82, 83, 85, 86, 87, 89, 90, 91, 93, 94, 95, 97, 98, 99, 102, 106, 110, 114, 118};
+
+// WLED 0.14.4 wled_math.cpp cos_t()/sin_t() (MIT), which WLED 16 replaced: a 6-term series in float after a
+// reduction in double (Arduino's PI constants are doubles).
+static constexpr double GLORB_PI = 3.1415926535897932384626433832795;
+static constexpr double GLORB_HALF_PI = 1.5707963267948966192313216916398;
+static constexpr double GLORB_TWO_PI = 6.283185307179586476925286766559;
+static float glorb_cos_t(float phi) {
+  float x = phi - (int)(phi / GLORB_TWO_PI) * GLORB_TWO_PI;
+  if (x < 0) x = -1 * x;
+  int8_t sign = 1;
+  if (x > GLORB_PI) {
+    x -= GLORB_PI;
+    sign = -1;
+  }
+  const float xx = x * x;
+  return sign * (1 - ((xx) / (2)) + ((xx * xx) / (24)) - ((xx * xx * xx) / (720)) + ((xx * xx * xx * xx) / (40320))
+                 - ((xx * xx * xx * xx * xx) / (3628800)) + ((xx * xx * xx * xx * xx * xx) / (479001600)));
+}
+static float glorb_sin_t(float x) {
+  return glorb_cos_t(GLORB_HALF_PI - x);
+}
+
+// ---- Pulse Wave (fork fx 196) — exact lift, 0x42042bf0 ------------------
+// Fork-own: a wave over the ball's surface in t = step/1000, step += (sx>>3)+8 a frame. ix=Hue scale (a pixel's
+// level spans 255/2^(7-(ix>>5)) of the palette, from where sin(2pi t/100) puts the span). check1=Sound Reactive:
+// step += (sx>>4)+8+volumeSmth/4.
+static void glorb_mode_pulsewave(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 4 : 3)) + 8;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) >> 2;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float width = 1 << (7 - (SEGMENT.intensity >> 5));
+  const float start = (255.0f - 255.0f / width) * fmaf(glorb_sin_t(t * 0.01f * GLORB_TWO_PI), 0.5f, 0.5f);
+  const float ax = glorb_sin_t(t * 0.5f), ay = glorb_cos_t(t * 0.33f), az = glorb_sin_t(t * 0.25f);
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const float level = fmaf(glorb_sin_t(fmaf(az, p[2], fmaf(ax, p[0], ay * p[1])) + t), 0.5f, 0.5f) * 255.0f;
+    SEGMENT.setPixelColor(glorb_led_cell[i], glorb_color_from_palette(uint8_t(glorb_utrunc(level / width + start)),
+                                                                      false, PALETTE_SOLID_WRAP, 0, glorb_utrunc(level)));
+  }
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_PULSEWAVE[] PROGMEM = "Pulse Wave@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
+// ---- Gradient Flow (fork fx 197) — exact lift, 0x4203e130 ---------------
+// Fork-own: each LED's palette index is the mean of three sin16 waves of its position, drifting with t = step/1000
+// (step += (sx>>4)+5 a frame). ix=Hue scale (position weight ix/100). check1=Sound Reactive: step +=
+// (sx>>5)+5+volumeSmth/5. The phases leave the 16-bit range and wrap, negative ones as UTRUNC.S converts them.
+static void glorb_mode_gradientflow(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 5 : 4)) + 5;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) / 5;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float scale = (float)SEGMENT.intensity * 0.01f;
+  const float ax = glorb_cos_t(t), ay = glorb_sin_t(t), az = glorb_sin_t(t * 0.7f);
+  const float by = -(t * 0.7f), bz = t * 1.1f;
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const int16_t wx = glorb_sin16(glorb_utrunc((fmaf(scale, p[0], ax) + t) * 10430.378f));
+    const int16_t wy = glorb_sin16(glorb_utrunc(fmaf(fmaf(scale, p[1], ay), 1.3f, by) * 10430.378f));
+    const int16_t wz = glorb_sin16(glorb_utrunc(fmaf(fmaf(scale, p[2], az), 0.7f, bz) * 10430.378f));
+    const float mean = fmaf(wz, 0x1p-15f, fmaf(wx, 0x1p-15f, wy * 0x1p-15f)) * 0.333333f;
+    SEGMENT.setPixelColor(glorb_led_cell[i], glorb_color_from_palette(uint8_t(glorb_utrunc(fmaf(mean, 0.5f, 0.5f) * 255.0f)),
+                                                                      false, PALETTE_SOLID_WRAP, 0));
+  }
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_GRADIENTFLOW[] PROGMEM = "Gradient Flow@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
+// newlib's expf (fdlibm e_expf.c, (C) 1993 Sun Microsystems: "Permission to use, copy, modify, and distribute this
+// software is freely granted, provided that this notice is preserved."), as the factory compiled it (0x42130900):
+// fused where fmaf() stands. Its wrapper returns this unchanged, _LIB_VERSION being _IEEE_ in the image.
+static float glorb_expf(float x) {
+  static const float halF[2] = {0.5f, -0.5f}, ln2HI[2] = {6.9313812256e-01f, -6.9313812256e-01f},
+                     ln2LO[2] = {9.0580006145e-06f, -9.0580006145e-06f};
+  uint32_t sx;
+  memcpy(&sx, &x, sizeof sx);
+  const uint32_t xsb = sx >> 31, hx = sx & 0x7fffffff;
+  if (hx > 0x7f800000) return x + x;
+  if (hx == 0x7f800000) return xsb ? 0.0f : x;
+  if ((int32_t)sx > 0x42b17217) return INFINITY;
+  if (xsb && hx > 0x42cff1b5) return 0.0f;
+  float hi = 0.0f, lo = 0.0f;
+  int32_t k = 0;
+  if (hx > 0x3eb17218) {
+    if (hx < 0x3F851592) {
+      hi = x - ln2HI[xsb];
+      lo = ln2LO[xsb];
+      k = 1 - xsb - xsb;
+    } else {
+      k = (int32_t)fmaf(x, 1.4426950216e+00f, halF[xsb]);
+      const float t = k;
+      hi = fmaf(-t, ln2HI[0], x);
+      lo = t * ln2LO[0];
+    }
+    x = hi - lo;
+  } else if (hx < 0x31800000) {
+    if (1.0e+30f + x > 1.0f) return 1.0f + x;
+  }
+  const float t = x * x;
+  const float poly = fmaf(fmaf(fmaf(fmaf(t, 4.1381369442e-08f, -1.6533901999e-06f), t, 6.6137559770e-05f), t,
+                               -2.7777778450e-03f), t, 1.6666667163e-01f);
+  const float c = fmaf(-poly, t, x);
+  if (k == 0) return 1.0f - ((x * c) / (c - 2.0f) - x);
+  const float y = 1.0f - ((lo - (x * c) / (2.0f - c)) - hi);
+  uint32_t hy;
+  memcpy(&hy, &y, sizeof hy);
+  float out;
+  if (k >= -125) {
+    hy += (uint32_t)k << 23;
+    memcpy(&out, &hy, sizeof out);
+    return out;
+  }
+  hy += (uint32_t)(k + 100) << 23;
+  memcpy(&out, &hy, sizeof out);
+  return out * 7.8886090522e-31f;
+}
+
+// ---- Fold (fork fx 198) — exact lift, 0x4203e350 ------------------------
+// Fork-own: a plane through the ball's centre tumbles (normal sin(4t)cos t, sin(4t)sin t, cos 4t; t = step/1000,
+// step += (sx>>5)+3 a frame); each LED adds the palette colour of its two Gaussian bands around the plane's poles,
+// then everything fades by 64. ix=Hue scale (band colours (255-ix)/2 apart, drifting with sin(2pi t/20)).
+// check1=Sound Reactive: step += (sx>>6)+3+volumeSmth/12.
+static void glorb_mode_fold(void) {
+  uint16_t inc = (SEGMENT.speed >> (SEGMENT.check1 ? 6 : 5)) + 3;
+  if (SEGMENT.check1) {
+    um_data_t *um_data = glorb_getAudioData();
+    inc += uint16_t(glorb_utrunc(*(float*)um_data->u_data[0])) / 12;  // volumeSmth
+  }
+  const uint32_t step = SEGENV.step + inc;
+  const float t = (float)step * 0.001f;
+  const float nx = glorb_sin_t(t * 4.0f) * glorb_cos_t(t), ny = glorb_sin_t(t * 4.0f) * glorb_sin_t(t);
+  const float nz = glorb_cos_t(t * 4.0f);
+  const float low = (255 - SEGMENT.intensity) >> 1;
+  const float base = fmaf(fmaf(glorb_sin_t(t * 0.05f * GLORB_TWO_PI), 0.5f, 0.5f), (255.0f - low) - low, low);
+  for (unsigned i = 0; i < 80; i++) {
+    const float *p = glorb_led_xyz[i];
+    const float d = fmaf(nz, p[2], fmaf(nx, p[0], ny * p[1]));
+    const float up = glorb_expf(-((1.0f - d) * (1.0f - d)) * 4.5f) * 255.0f;
+    const float down = glorb_expf(-((d + 1.0f) * (d + 1.0f)) * 4.5f) * 255.0f;
+    const float level = up + down;
+    const float hue = level > 0.0f ? fmaf(base, up, (255.0f - base) * down) / level : base;
+    const uint8_t pbri = level > 255.0f ? 255 : glorb_utrunc(level);
+    const int cell = glorb_led_cell[i];
+    SEGMENT.setPixelColor(cell, glorb_color_add(SEGMENT.getPixelColor(cell),
+                                                glorb_color_from_palette(uint8_t(glorb_utrunc(hue)), false, PALETTE_SOLID_WRAP, 0, pbri)));
+  }
+  glorb_fadeToBlackBy(64);
+  SEGENV.step = step;
+}
+static const char _data_FX_MODE_GLORB_FOLD[] PROGMEM = "Fold@Speed,Hue scale,,,,Sound Reactive;!;!;g";
+
+#pragma GCC pop_options
+
+// The fork took eight stock effects' names and calls those stock effects "<name> - Legacy" (ba2decaa's strings).
+// So does this build, before it adds its own: a name selects one effect, as Home Assistant and python-wled select by
+// name, first match.
+static void glorb_rename_stock_effects() {
+  static const char *const taken[] = {"Colorloop", "Running", "Colorwaves", "Black Hole", "Frizzles", "Hiphotic",
+                                      "Tartan", "Swirl"};
+  const char **modes = strip.getModeDataSrc();
+  for (unsigned id = 1; id < strip.getModeCount(); id++) {
+    const size_t length = strcspn(modes[id], "@");
+    for (const char *name : taken) {
+      if (strlen(name) != length || strncmp(modes[id], name, length) != 0) continue;
+      char *renamed = new char[strlen(modes[id]) + sizeof(" - Legacy")];
+      memcpy(renamed, modes[id], length);
+      strcpy(renamed + length, " - Legacy");
+      strcat(renamed, modes[id] + length);
+      modes[id] = renamed;
+      break;
+    }
+  }
+}
+
 #ifdef GLORB_ICACHE_32KB
 // With the SDK's 16 KB instruction cache the main loop runs about five times slower than with 32 KB
 // (fleet_glorb on an ESP32-S3, 2026-11-21: 629-663 loops/s against 3,010-3,055). icache_32kb.py links RAM
@@ -455,12 +748,19 @@ class GlorbFxUsermod : public Usermod {
 #ifdef GLORB_ICACHE_32KB
     glorb_icache_32kb();
 #endif
+    glorb_rename_stock_effects();
     strip.addEffect(255, &glorb_mode_colorwaves, _data_FX_MODE_GLORB_COLORWAVES);
     strip.addEffect(255, &glorb_mode_running, _data_FX_MODE_GLORB_RUNNING);
     strip.addEffect(255, &glorb_mode_frizzles, _data_FX_MODE_GLORB_FRIZZLES);
     strip.addEffect(255, &glorb_mode_blackhole, _data_FX_MODE_GLORB_BLACKHOLE);
     strip.addEffect(255, &glorb_mode_hiphotic, _data_FX_MODE_GLORB_HIPHOTIC);
     strip.addEffect(255, &glorb_mode_tartan, _data_FX_MODE_GLORB_TARTAN);
+    strip.addEffect(255, &glorb_mode_static, _data_FX_MODE_GLORB_STATIC);
+    strip.addEffect(255, &glorb_mode_colorloop, _data_FX_MODE_GLORB_COLORLOOP);
+    strip.addEffect(255, &glorb_mode_swirl, _data_FX_MODE_GLORB_SWIRL);
+    strip.addEffect(255, &glorb_mode_pulsewave, _data_FX_MODE_GLORB_PULSEWAVE);
+    strip.addEffect(255, &glorb_mode_gradientflow, _data_FX_MODE_GLORB_GRADIENTFLOW);
+    strip.addEffect(255, &glorb_mode_fold, _data_FX_MODE_GLORB_FOLD);
   }
   void loop() override {
     ++loops;
