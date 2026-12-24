@@ -186,8 +186,7 @@ For saved captures, use `python3 wledlab.py rescore --help`.
   with 0.14.4's current limit, instead of WLED 16's video scaling (rounded, the
   lowest bit kept on every channel above a quarter of the brightest, which at
   brightness 45 lit 14 % more LEDs). AudioReactive's limiter runs once per
-  429 µs microphone step, as 0.14.4 runs it once per main-loop pass, also on a
-  volume received over UDP sound sync. WLED 16's
+  429 µs microphone step, as 0.14.4 runs it once per main-loop pass. WLED 16's
   built-in palette tables (0, 6, 11, 12 and 13-71) still differ from 0.14.4's;
   the ported factory presets use none of them: they name the custom palettes 200–195.
 - **Unmapped raster cells are part of the algorithm.** The ledmap sends 40 of

@@ -67,8 +67,10 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
   microphone 2.8 % slower (its sound value about 6 % lower while loud; on the bench below the port's code gives the
   factory's value on the same electrical sound, and TycGlorbLinks hears less on the factory firmware too, see below);
   the factory lamp sending over UDP sound sync and the port receiving, 13 % slower; the port sending and the
-  factory lamp receiving, 1.9 % faster. `fleet-2612231` limits a received volume on the 429 us clock
-  (`glorb-pdm-envelope.patch`); that passes `check_glorb_envelope.py` and is not measured on the lamps.
+  factory lamp receiving, 1.9 % faster. Bench, LED wire, 2026-12-24, Colorloop fed the same sound-sync packets
+  (level 200 for 0.5 s, 0 for 0.5 s, 200 for 2 s, 0 for 2 s), four runs per firmware, colour passes a minute: the
+  factory image 5.75 to 5.76, `fleet-2612230` 5.55 to 5.66, `fleet-2612231` 5.92 to 5.98. `fleet-2612231` limited a
+  received volume on the 429 us clock (#243); that is reverted, a received volume is limited by WLED 16's own code.
 - Colorwaves, Running and Colorloop keep their colour phase as a sum per frame of the lamp's own sound value. Neither
   firmware pulls two lamps back into step with Sound Reactive on.
 - Bench, 2026-12-24: one ESP32-S3 ran the factory image and `fleet-2612231` in turn, two runs each, while a second

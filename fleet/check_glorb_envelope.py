@@ -192,41 +192,6 @@ int main(int argc, char **argv) {
 """
 
 
-# The receive path (UDP sound sync): the sender transmits the volume from before its limiter and 0.14.4 limits what it
-# receives once per main-loop pass, as it does its own microphone's. Measured 2026-12-23 on the two GLORBs with the
-# port receiving the factory lamp's sound (WLED 16's per-pass limiter, about 3,550 passes a second): Colorloop's
-# colour ran 13 % slower on the port than on the sender, 0.2 % apart with sound off.
-def receive_path(source):
-    """The configured limiter and the receive path's clock as one host program; the receive branch must use that clock."""
-    head = re.search(r"void loop\(\)\s*override\s*\{", source)
-    if not head:
-        raise ValueError("AudioReactive's loop() is missing")
-    loop = function(source[head.start():].replace("override", "", 1), "void loop")
-    start = loop.find("syncVolumeSmth = volumeSmth;")
-    branch = loop[start:start + 600] if start >= 0 else ""
-    if "limitReceivedEnvelope(volumeSmth);" not in branch or "limitSampleDynamics();" in branch:
-        raise ValueError("The GLORB receive path does not limit on the envelope clock")
-    limiter = function(source, "void limitSampleDynamics").replace("unsigned long", "uint32_t")
-    return "\n".join([limiter, function(source, "void limitReceivedEnvelope")])
-
-
-RECEIVE_DRIVER = r"""
-int main(int argc, char **argv) {
-    const uint32_t loopUs = std::strtoul(argv[1], nullptr, 10);
-    double fallS = -1;
-    for (nowUs = 0; nowUs < 4000000; nowUs += loopUs) {
-        volumeSmth = nowUs < 2000000 ? 200.0f : 0.0f;  // the received volume, as the branch restores it each pass
-        limitReceivedEnvelope(volumeSmth);
-        if (nowUs >= 2000000 && fallS < 0 && volumeSmth <= 0.0f) fallS = (nowUs - 2000000) / 1e6;
-    }
-    const double want = std::ceil(200.0 / (196.0 / 1400.0)) * PERIOD_US / 1e6;
-    std::printf("receiving, main loop every %u us: volume falls 200 -> 0 in %.4f s (the microphone path: %.4f s)\n",
-                loopUs, fallS, want);
-    if (fallS < 0 || std::fabs(fallS - want) > (PERIOD_US + loopUs) / 1e6) return 1;
-}
-"""
-
-
 def verify(database):
     source = configured_source(database)
     clock = firmware_clock(source)
@@ -245,12 +210,7 @@ def verify(database):
         subprocess.run(["c++", "-std=c++17", "-O2", cpp, "-o", binary], check=True)
         for interval in (50, 280, PERIOD_US, 900, 1550, 5000):
             subprocess.run([binary, str(interval)], check=True)
-        cpp.write_text(LIMITER + f"constexpr uint32_t PERIOD_US = {PERIOD_US};\n" + constants + "\n"
-                       + receive_path(source) + RECEIVE_DRIVER)
-        subprocess.run(["c++", "-std=c++17", "-O2", cpp, "-o", binary], check=True)
-        for interval in (50, 280, PERIOD_US, 900, 1550, 5000):
-            subprocess.run([binary, str(interval)], check=True)
-    print("Extracted envelope/limiter code passes host clock, rollover, stall and receive cases", flush=True)
+    print("Extracted envelope/limiter code passes host clock, rollover and stall cases", flush=True)
 
 
 if __name__ == "__main__":
