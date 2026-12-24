@@ -61,13 +61,32 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
 - Sound off: the twelve fork effects fit the factory lamp frame for frame (under 1 of 255 left after alignment,
   pace within 0.5 %).
 - Sound on, Colorloop, five minutes of music, the port's colour pace against the factory lamp's: each on its own
-  microphone 2.8 % slower (its sound value about 6 % lower while loud; microphone code or capsule not told apart);
+  microphone 2.8 % slower (its sound value about 6 % lower while loud; on the bench below the port's code gives the
+  factory's value on the same electrical sound, and the two lamps' capsules and places are not compared yet);
   the factory lamp sending over UDP sound sync and the port receiving, 13 % slower; the port sending and the
   factory lamp receiving, 1.9 % faster. `fleet-2612231` limits a received volume on the 429 us clock
   (`glorb-pdm-envelope.patch`); that passes `check_glorb_envelope.py` and is not measured on the lamps.
 - Colorwaves, Running and Colorloop keep their colour phase as a sum per frame of the lamp's own sound value. Neither
-  firmware pulls two lamps back into step with Sound Reactive on. How far two lamps on the factory firmware part is
-  not measured.
+  firmware pulls two lamps back into step with Sound Reactive on.
+- Bench, 2026-12-24: one ESP32-S3 ran the factory image and `fleet-2612231` in turn, two runs each, while a second
+  board fed its microphone pins the same PDM bits from the firmware's first microphone clock on (a fixed 64 s loop
+  of beats, a pad tone, a break and a silence at 345, 689 and 1,378 Hz). Shift is the time offset at which one
+  run's liveview frames fit the other's best, followed over two minutes.
+  - Sound option off: every pair of runs stays locked, shift constant within 0.1 s, under 4 of 255 left.
+  - Sound option on, the factory image against itself: the shift grows by 1.0 s (Colorloop), 1.3 s (Pulse Wave) and
+    1.25 s (Fold). The port against itself: 0.05 to 0.25 s. The port against the factory image: 0 to 1.7 s,
+    depending on which factory run. Colorwaves and Running stay locked in every pair, within 0.15 s.
+  - Colorloop's sound value, read from the mean brightness of its dimming: factory 173.9 and 176.1, port 173.8 and
+    173.1. Its colour pace per section of the loop agrees within 0.2 s per pass (9.5 s on the beat, 10.4 s on the
+    louder beat, 10.7 to 10.9 s on a soft beat after silence).
+    With sound the factory firmware does not repeat itself on identical input, so about a second of drift in two
+    minutes between two lamps is what two factory lamps do as well. Not in the bench: music, the capsule, the room,
+    and more than two runs per firmware. Two lamps on the factory firmware with music are not measured.
+- Bench traps: opening the USB serial port of a bare ESP32-S3 board resets it (`rst:0x15`), so reset it through its
+  UART bridge and stay off the USB port during a run. While the S3 is in reset its clock pin floats, and the
+  generator can count a short burst of stray clocks. A LittleFS image edited with littlefs-python needs
+  `disk_version=0x00020000`; without it the file system becomes version 2.1, the firmware cannot mount it and
+  starts with defaults as `WLED-AP`.
 - The factory firmware has seven effects of its own with a Sound Reactive option (Colorloop, Colorwaves, Running,
   Swirl, Pulse Wave, Gradient Flow, Fold) and the usermods `GLORB`, `Bluetooth Control` and `HomeKit`; the port has
   the seven effects and none of the three usermods.
