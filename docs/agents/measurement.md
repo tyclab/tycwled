@@ -103,9 +103,10 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   Colorloop, Pulse Wave, Gradient Flow and Fold are equal in every byte of every frame between the port and the
   original, Running in 95 to 100 % of the frames (the original against itself: 95 %). Frizzles, Tartan and Swirl fit
   at a fixed shift of 1.4 s with 0.5 to 0.8, 0.1 to 0.5 and 1.6 to 1.8 left (the original against itself 0.8, 0.1,
-  0.5): at the same picture the port's clock is 1.4 s further on. After the reset the port sends a black frame at
-  0.83 s and its first picture at 1.55 s, the original its first picture at 1.18 s. Colorwaves, Hiphotic and Black
-  Hole mix a frame counter with the clock and fit at no single shift from a boot start.
+  0.5): at the same picture the port's clock is 1.4 s further on. After a reset the port sends a black frame about
+  0.35 s before the moment the original shows its first picture, and its own first picture about 0.37 s after it.
+  Colorwaves, Hiphotic and Black Hole mix a frame counter with the clock and fit at no single shift from a boot
+  start.
 - The same by one call with `"tb": 0` after the boot (`factory-call-1`, `port-call-1`, one run each, no repeat of
   the original): Colorwaves 0.07 left, Hiphotic 0.03, Running and Colorloop equal in every byte.
 - The twelve shipped presets by call, brightness 128 (`factory-presets-*`, `port-presets-*`): presets 4 and 5
@@ -126,8 +127,9 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   14,958, 14,953, 15,281; port 15,899, 15,328, 15,633 (2.5 to 6.3 % above the original's lowest, the means 3.7 %
   apart). Boot start, 7 to 67 s: original 15,432, 15,605, 15,882; port 16,012, 15,372, 15,385 (the means 0.3 %
   apart). Not shown: that the port's sound value is the original's, or that it is higher.
-- Frame timing: both firmwares average 24.00 ms a frame. Intervals over 25 ms are 0.04 to 0.16 % of the original's
-  and 0.9 to 1.4 % of the port's (most 1 to 2 ms late, the largest 64 ms, no frame missing). Cause not traced.
+- Frame timing: both firmwares average 24.00 ms a frame. In the runs with sound and the preset runs, intervals
+  over 25 ms are 0.04 to 0.07 % of the original's and 0.9 to 1.0 % of the port's (on the port most 1 to 2 ms late,
+  the largest 64 ms, no frame missing). Cause not traced.
 - Sound-sync receive, Colorloop fed the same packets (level 200 for 0.5 s, 0 for 0.5 s, 200 for 2 s, 0 for 2 s),
   four runs per firmware, colour passes a minute (`compare-sync-243.txt`): the original 5.75 to 5.76,
   `fleet-2612230` 5.55 to 5.66, `fleet-2612231` 5.92 to 5.98. `fleet-2612231` limited a received volume on the
