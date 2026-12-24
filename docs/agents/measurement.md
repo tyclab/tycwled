@@ -91,8 +91,9 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
     (0.3 passes apart), on TycGlorbLinks' the receiver 2.0 % slower (0.14 passes). On TycGlorbLinks' microphone the
     value was above the threshold for 2 to 4 % of the time, on TycGlorbRechts' for 10 to 14 %.
 
-  Two lamps on the factory firmware part as well, because TycGlorbLinks hears less. Capsule or place is not
-  measured (the lamps were not swapped), and the three runs heard different passages of the music.
+  Two lamps on the factory firmware part as well, because TycGlorbLinks hears less. During these runs it hung on
+  the PC's USB cable from the flash, TycGlorbRechts on its own supply. Capsule, place or supply is not measured (the
+  lamps were not swapped), and the three runs heard different passages of the music.
 
 - Bench traps: opening the USB serial port of a bare ESP32-S3 board resets it (`rst:0x15`), so reset it through its
   UART bridge and stay off the USB port during a run. While the S3 is in reset its clock pin floats, and the
