@@ -101,11 +101,18 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
     higher on TycGlorbLinks in 87 % of the cases; the two level curves move together (correlation 0.92, no delay).
     TycGlorbLinks' colour was 4.7 % faster, 12 % in the loud passages.
 
+  - Both lamps side by side on the same PC's USB, Colorloop, 3 minutes each: TycGlorbLinks' colour 0.4 % slower,
+    0.07 passes apart at the end; after the two had traded places 2.7 % faster, within 0.1 passes for 150 s. Level
+    while above the threshold 133 against 141, then 132 against 129; AGC gain 3.33 against 3.59, then 3.90 against
+    4.11. The level difference changed sides with the swap, the gain difference did not. Per half minute the pace
+    still differs by up to 7 % in either direction.
+
   Two lamps on the factory firmware part as well: their firmware, settings, gamma and frame rate are equal, and the
-  sound level each one works with differs in size. Which lamp has the higher level is not fixed (TycGlorbRechts in
-  the morning, TycGlorbLinks at noon). The firmware shows the level only after its gain; the raw microphone signal,
-  capsule, place and supply are not measured. During these runs TycGlorbLinks hung on the PC's USB cable from the
-  flash.
+  sound level each one works with differs in size. Where the lamp stands makes most of it: apart in the room the
+  colour pace differed by 15 % and 4.7 % (the higher level on TycGlorbRechts in the morning, on TycGlorbLinks at
+  noon), side by side by under 3 %. The firmware shows the level only after its gain; the raw microphone signal is
+  not measured. Both lamps were erased and written with the same installer images, so nothing in them is set per
+  device.
 
 - Bench traps: opening the USB serial port of a bare ESP32-S3 board resets it (`rst:0x15`), so reset it through its
   UART bridge and stay off the USB port during a run. While the S3 is in reset its clock pin floats, and the
