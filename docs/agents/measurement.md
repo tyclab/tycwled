@@ -58,8 +58,11 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
   traffic. A capture loads the lamp it measures. TycGlorbLinks made 4,192 passes a second while receiving sound.
 - In house mode Evening hatyc's `automation.wohnzimmer_accents_follow_the_room` sends the room look to both GLORBs at
   each curtain theme change and each Home Assistant start. Read both lamps again after the operator has answered.
-- Sound off: the twelve fork effects fit the factory lamp frame for frame (under 1 of 255 left after alignment,
-  pace within 0.5 %).
+- Sound off, the port beside the factory lamp, by effect: Colorloop, Swirl, Pulse Wave, Gradient Flow and Fold fit
+  frame for frame (0.4 to 0.8 of 255 left after alignment, pace 0.995 to 1.000); Static is identical with the same
+  segment colour; Black Hole's star rates and hue shares are equal, not compared frame for frame; Colorwaves' colour
+  travels 29.8 against 30.2 palette steps a second. Hiphotic, Frizzles and Tartan have no frame comparison, only the
+  operator's eye. Running is compared on the bench only.
 - Sound on, Colorloop, five minutes of music, the port's colour pace against the factory lamp's: each on its own
   microphone 2.8 % slower (its sound value about 6 % lower while loud; on the bench below the port's code gives the
   factory's value on the same electrical sound, and TycGlorbLinks hears less on the factory firmware too, see below);
