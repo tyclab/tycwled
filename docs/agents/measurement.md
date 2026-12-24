@@ -90,6 +90,11 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
   - Both on one microphone over UDP sound sync, 2.5 minutes each: on TycGlorbRechts' the receiver 3.2 % slower
     (0.3 passes apart), on TycGlorbLinks' the receiver 2.0 % slower (0.14 passes). On TycGlorbLinks' microphone the
     value was above the threshold for 2 to 4 % of the time, on TycGlorbRechts' for 10 to 14 %.
+  - Presets 1 and 3 (Colorwaves - Analogous, Colorwaves - Sunset) with the Sound Reactive option on, each lamp on
+    its own microphone, music both lamps hear: the operator's eye says off for both. The time shift at which the two
+    pictures fit: preset 1 under 0.3 s for the first 40 s, 3 s after a minute, 5.75 s after two; preset 3 3.4 s
+    within 20 s and more than 5 s after 40 s. With a TV too quiet for the microphones he saw both presets as the
+    same.
 
   Two lamps on the factory firmware part as well, because TycGlorbLinks hears less. During these runs it hung on
   the PC's USB cable from the flash, TycGlorbRechts on its own supply. Capsule, place or supply is not measured (the
