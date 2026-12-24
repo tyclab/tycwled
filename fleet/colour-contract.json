@@ -224,7 +224,7 @@
         "vendor-effect": {
           "acts": "nowhere",
           "curve": "none",
-          "but": "the six factory effects (glorb_fx) take segment colours and palettes as the rows above leave them"
+          "but": "the twelve factory effects (glorb_fx) take segment colours and palettes as the rows above leave them"
         },
         "realtime": {
           "acts": "nowhere",
