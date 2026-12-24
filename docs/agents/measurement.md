@@ -62,7 +62,7 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
   pace within 0.5 %).
 - Sound on, Colorloop, five minutes of music, the port's colour pace against the factory lamp's: each on its own
   microphone 2.8 % slower (its sound value about 6 % lower while loud; on the bench below the port's code gives the
-  factory's value on the same electrical sound, and the two lamps' capsules and places are not compared yet);
+  factory's value on the same electrical sound, and TycGlorbLinks hears less on the factory firmware too, see below);
   the factory lamp sending over UDP sound sync and the port receiving, 13 % slower; the port sending and the
   factory lamp receiving, 1.9 % faster. `fleet-2612231` limits a received volume on the 429 us clock
   (`glorb-pdm-envelope.patch`); that passes `check_glorb_envelope.py` and is not measured on the lamps.
@@ -81,7 +81,19 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
     louder beat, 10.7 to 10.9 s on a soft beat after silence).
     With sound the factory firmware does not repeat itself on identical input, so about a second of drift in two
     minutes between two lamps is what two factory lamps do as well. Not in the bench: music, the capsule, the room,
-    and more than two runs per firmware. Two lamps on the factory firmware with music are not measured.
+    and more than two runs per firmware.
+- Both lamps on 0.14.4-GLORB.1.3, 2026-12-24, Colorloop with Sound Reactive, music from one PC in the room, joint
+  start:
+  - Each on its own microphone, 4.5 minutes: TycGlorbLinks' colour 15 % slower, slower in 9 of 9 half-minute
+    windows, 3.4 passes apart at the end. Its sound value was above Colorloop's threshold of 64 for 16 % of the
+    time, TycGlorbRechts' for 38 %. The operator's eye: drifts.
+  - Both on one microphone over UDP sound sync, 2.5 minutes each: on TycGlorbRechts' the receiver 3.2 % slower
+    (0.3 passes apart), on TycGlorbLinks' the receiver 2.0 % slower (0.14 passes). On TycGlorbLinks' microphone the
+    value was above the threshold for 2 to 4 % of the time, on TycGlorbRechts' for 10 to 14 %.
+
+  Two lamps on the factory firmware part as well, because TycGlorbLinks hears less. Capsule or place is not
+  measured (the lamps were not swapped), and the three runs heard different passages of the music.
+
 - Bench traps: opening the USB serial port of a bare ESP32-S3 board resets it (`rst:0x15`), so reset it through its
   UART bridge and stay off the USB port during a run. While the S3 is in reset its clock pin floats, and the
   generator can count a short burst of stray clocks. A LittleFS image edited with littlefs-python needs
