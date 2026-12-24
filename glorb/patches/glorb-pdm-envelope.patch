@@ -46,7 +46,7 @@ diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/
      }
  
  
-@@ -1341,6 +1342,51 @@ class AudioReactive : public Usermod {
+@@ -1341,6 +1342,31 @@ class AudioReactive : public Usermod {
      // usermod functions//
      //////////////////////
  
@@ -73,32 +73,12 @@ diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/
 +        pdmVolumeSmth = volumeSmth;
 +      }
 +    }
-+
-+    // A received volume takes the limiter on the same clock. 0.14 limits what it receives once per main-loop pass as
-+    // well, and the sender transmits the value from before its own limiter: left to the main loop's rate, a lamp
-+    // with more passes a second lets the received volume fall faster than the sender's own.
-+    void limitReceivedEnvelope(float received)
-+    {
-+      constexpr uint32_t periodUs = UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US;
-+      constexpr uint32_t blockUs = uint32_t(samplesFFT * 1000000UL / SAMPLE_RATE);
-+      const int64_t nowUs = esp_timer_get_time();
-+      static int64_t previousUs = nowUs - periodUs;
-+
-+      if (nowUs - previousUs > blockUs) previousUs = nowUs - periodUs;
-+      while (nowUs - previousUs >= periodUs) {
-+        previousUs += periodUs;
-+        volumeSmth = received;
-+        limitSampleDynamics(static_cast<uint32_t>(previousUs / 1000), true);
-+        pdmVolumeSmth = volumeSmth;
-+      }
-+      volumeSmth = pdmVolumeSmth;
-+    }
 +#endif
 +
    public:
      //Functions called by WLED or other usermods
  
-@@ -1587,6 +1633,12 @@ class AudioReactive : public Usermod {
+@@ -1587,6 +1613,12 @@ class AudioReactive : public Usermod {
            //}
          #endif
  
@@ -111,7 +91,7 @@ diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/
          // run filters, and repeat in case of loop delays (hick-up compensation)
          if (userloopDelay <2) userloopDelay = 0;      // minor glitch, no problem
          if (userloopDelay >200) userloopDelay = 200;  // limit number of filter re-runs  
-@@ -1595,6 +1647,7 @@ class AudioReactive : public Usermod {
+@@ -1595,6 +1627,7 @@ class AudioReactive : public Usermod {
            agcAvg(t_now - userloopDelay);      // Calculated the PI adjusted value as sampleAvg
            userloopDelay -= 2;                 // advance "simulated time" by 2ms
          } while (userloopDelay > 0);
@@ -119,7 +99,7 @@ diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/
          lastUMRun = t_now;                    // update time keeping
  
          // update samples for effects (raw, smooth) 
-@@ -1605,6 +1658,10 @@ class AudioReactive : public Usermod {
+@@ -1605,6 +1638,10 @@ class AudioReactive : public Usermod {
          if (soundAgc) my_magnitude *= multAgc;
          if (volumeSmth < 1 ) my_magnitude = 0.001f;  // noise gate closed - mute
  
@@ -130,15 +110,3 @@ diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/
          limitSampleDynamics();
        }  // if (!disableSoundProcessing)
  #endif
-@@ -1633,7 +1690,11 @@ class AudioReactive : public Usermod {
-           }
-           if (have_new_sample) syncVolumeSmth = volumeSmth;   // remember received sample
-           else volumeSmth = syncVolumeSmth;                   // restore originally received sample for next run of dynamics limiter
-+#ifdef UM_AUDIOREACTIVE_PDM_ENVELOPE_PERIOD_US
-+          limitReceivedEnvelope(volumeSmth);                  // the limiter on the microphone path's clock
-+#else
-           limitSampleDynamics();                              // run dynamics limiter on received volumeSmth, to hide jumps and hickups
-+#endif
-       }
- 
-       #if defined(MIC_LOGGER) || defined(MIC_SAMPLING_LOG) || defined(FFT_SAMPLING_LOG)
