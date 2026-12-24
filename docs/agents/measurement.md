@@ -76,9 +76,9 @@ comparison outputs and tools are in the operator's Documente, `tycstation/Notize
 
 Colorloop with Sound Reactive, joint start, the colour pace of one lamp against the other:
 
-- Both lamps on 0.14.4-GLORB.1.3, each on its own microphone: apart in the room TycGlorbLinks 15 % slower in the
-  morning (4.5 minutes, 3.4 passes apart at the end) and 4.7 % faster at noon; side by side on one PC's USB 0.4 %
-  slower, after trading places 2.7 % faster. Both on one microphone over UDP sound sync: the receiver 2.0 and 3.2 %
+- Both lamps on 0.14.4-GLORB.1.3, each on its own microphone: apart in the room TycGlorbLinks 15 to 17 % slower in
+  the morning (4.5 minutes, 3.4 passes apart at the end) and 4.7 % faster at noon; side by side on one PC's USB
+  0.4 % slower, after trading places 2.7 % faster. Both on one microphone over UDP sound sync: the receiver 2.0 and 3.2 %
   slower. The operator's eye on the first: drifts. Both lamps' settings, gamma, frame rate and firmware are equal.
 - Presets 1 and 3 (Colorwaves) with the Sound Reactive option on, two factory lamps, music: the operator's eye says
   off for both; with a TV too quiet for the microphones, the same.
@@ -86,8 +86,10 @@ Colorloop with Sound Reactive, joint start, the colour pace of one lamp against 
   microphone the port 2.8 % slower; the factory lamp sending over UDP sound sync and the port receiving, 13 %
   slower; the port sending and the factory lamp receiving, 1.9 % faster.
 
-Two lamps on the factory firmware part as well, and where each one stands makes most of it. The raw microphone
-signal is not measured; the firmware shows only its gain (`AGC Gain`, 3.0 to 4.1 on both lamps).
+Two lamps on the factory firmware part as well. What sets the size is not separated: the place, the music and
+restarts changed between these runs, and the direction turned from morning to noon with both lamps where they
+were. The raw microphone signal is not measured; the firmware shows only its gain (`AGC Gain`, 3.0 to 4.1 on both
+lamps).
 
 ### One board, both firmwares, on the LED wire (2026-12-24)
 
@@ -95,31 +97,39 @@ One ESP32-S3 ran the factory image and `fleet-2612231` in turn. A second board f
 64 s PDM loop from the firmware's first microphone clock on and records the LED data line (8 MHz, each bit by the
 majority of six samples), every frame with the sound position it started at. `bench/tap_check.py` proves the tap
 before a set of runs. Two or three runs per firmware; the original against itself is the baseline for every
-figure. Differences are means per colour value, of 255.
+figure. Differences are means per colour value, of 255, over the bus's 120 positions, of which 80 carry an LED.
 
 - Sound off, each effect from the boot preset, default sliders, 48 s (`factory-off-*`, `port-off-*`): Static,
   Colorloop, Pulse Wave, Gradient Flow and Fold are equal in every byte of every frame between the port and the
   original, Running in 95 to 100 % of the frames (the original against itself: 95 %). Frizzles, Tartan and Swirl fit
   at a fixed shift of 1.4 s with 0.5 to 0.8, 0.1 to 0.5 and 1.6 to 1.8 left (the original against itself 0.8, 0.1,
-  0.5): from power-on the port shows its first frame 1.4 s later. Colorwaves, Hiphotic and Black Hole mix a frame
-  counter with the clock and fit at no single shift from a boot start.
-- The same by one call with `"tb": 0` after the boot (`factory-call-1`, `port-call-1`): Colorwaves 0.07 left,
-  Hiphotic 0.03, Running and Colorloop equal in every byte.
+  0.5): at the same picture the port's clock is 1.4 s further on. After a reset the port sends a black frame about
+  0.35 s before the moment the original shows its first picture, and its own first picture about 0.37 s after it.
+  Colorwaves, Hiphotic and Black Hole mix a frame counter with the clock and fit at no single shift from a boot
+  start.
+- The same by one call with `"tb": 0` after the boot (`factory-call-1`, `port-call-1`, one run each, no repeat of
+  the original): Colorwaves 0.07 left, Hiphotic 0.03, Running and Colorloop equal in every byte.
 - The twelve shipped presets by call, brightness 128 (`factory-presets-*`, `port-presets-*`): presets 4 and 5
-  (Running) equal in every byte. The others 0.01 to 0.45 where the original against itself has 0.02 to 0.43; in
-  presets 1, 2 and 3 13 to 21 % of the values are off by one step against 1 to 10 %, with a signed mean of 0.00 to
-  0.06 per channel. Preset 10 (Black Hole, five stars) has 1.8 left when the port's call comes 0.17 s earlier after
+  (Running) equal in every byte. The others 0.01 to 0.45 where the original against itself has 0.02 to 0.43.
+  Presets 1, 2 and 3 lie above their own baseline (0.10 to 0.20 against 0.02 to 0.07): 13 to 21 % of the values
+  are off by one step against 1 to 10 %, with a signed mean of 0.00 to 0.06 per channel. Preset 10 (Black Hole, five stars) has 1.8 left when the port's call comes 0.17 s earlier after
   the boot than the original's, and 0.10 to 0.46 when it comes at the same moment (`port-bh10-*`).
 - Sound option on, the effect called when the board has clocked out 10 s of sound, 60 s, three runs per firmware
-  (`factory-callon-*`, `port-callon-*`, `compare-sound-callon-all.txt`): the original does not repeat itself. Two
-  of its runs part by up to 0.5 s in Colorloop and Colorwaves, 0.9 s in Running, 0.8 s in Gradient Flow and 0.3 s in
-  Pulse Wave and Fold; Swirl stays locked. The port parts from the original by up to 0.5 s (Colorloop), 0.7 s
-  (Colorwaves), 1.0 s (Running), 0.4 s (Pulse Wave), 0.6 s (Gradient Flow) and 0.8 s (Fold); Swirl stays locked
-  with 0.4 to 1.3 left. Colorloop makes 5.08 to 5.16 passes a minute on the original and 5.10 to 5.13 on the port.
-- The sound value itself, read back from Fold's counter (`bench/fold_counter.py`; with the sound option off it reads
-  the 7 steps a frame the code adds, on both firmwares). Summed over the minute, from the call start: the original's
-  three runs differ by 1.2 %, the port's lie 1.4, 2.4 and 3.4 % above the original's lowest. From a boot start: the
-  original's differ by 1.7 %, the port's lie 0.0, 0.0 and 2.5 % above. Six runs a firmware do not separate the two.
+  (`factory-callon-*`, `port-callon-*`, `compare-sound-callon-all.txt`): the original does not repeat itself. Drift
+  is how far the best time shift moves between two 12 s windows 44 s apart; the largest among the original's three
+  pairs and among the nine port / original pairs: Colorloop 0.52 and 0.50 s, Colorwaves 0.50 and 0.68, Running 0.94
+  and 0.98, Swirl 0.00 and 0.02, Pulse Wave 0.30 and 0.42, Gradient Flow 0.78 and 0.60, Fold 0.34 and 0.82. Three
+  runs a firmware show neither that the port equals the original with sound nor that it differs. Colorloop makes
+  5.08 to 5.16 passes a minute on the original and 5.10 to 5.13 on the port.
+- What sound added to Fold's counter (`bench/fold_counter.py` reads the counter back from the frames; the code adds
+  5 + volumeSmth / 12 in whole steps per frame, so this is a coarse reading of the sound value; with the sound
+  option off it reads the code's 7 steps a frame on both firmwares). Call start, 11 to 71 s of sound: original
+  14,958, 14,953, 15,281; port 15,899, 15,328, 15,633 (2.5 to 6.3 % above the original's lowest, the means 3.7 %
+  apart). Boot start, 7 to 67 s: original 15,432, 15,605, 15,882; port 16,012, 15,372, 15,385 (the means 0.3 %
+  apart). Not shown: that the port's sound value is the original's, or that it is higher.
+- Frame timing: both firmwares average 24.00 ms a frame. In the runs with sound and the preset runs, intervals
+  over 25 ms are 0.04 to 0.07 % of the original's and 0.9 to 1.0 % of the port's (on the port most 1 to 2 ms late,
+  the largest 64 ms, no frame missing). Cause not traced.
 - Sound-sync receive, Colorloop fed the same packets (level 200 for 0.5 s, 0 for 0.5 s, 200 for 2 s, 0 for 2 s),
   four runs per firmware, colour passes a minute (`compare-sync-243.txt`): the original 5.75 to 5.76,
   `fleet-2612230` 5.55 to 5.66, `fleet-2612231` 5.92 to 5.98. `fleet-2612231` limited a received volume on the
@@ -142,8 +152,8 @@ Bench traps:
   compare those from a call.
 
 Open: Swirl with sound off from a boot start (1.6 to 1.8 against the original's 0.5), the one-step differences in
-presets 1 to 3, the port's sound-sync receive (1.5 to 3.7 % slower than the original) and the raw microphone signal
-of the two lamps are not traced.
+presets 1 to 3, the port's late frames, its sound value against the original's, its sound-sync receive (1.5 to
+3.7 % slower than the original on `fleet-2612230`) and the raw microphone signal of the two lamps are not traced.
 
 Identify a controller by MAC or IP (`/json/info`) before any write, never by role words: use the device's reported identity.
 
