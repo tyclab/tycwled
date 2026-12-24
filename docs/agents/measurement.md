@@ -95,10 +95,17 @@ Measured on 2026-12-23, TycGlorbRechts on 0.14.4-GLORB.1.3 beside TycGlorbLinks 
     pictures fit: preset 1 under 0.3 s for the first 40 s, 3 s after a minute, 5.75 s after two; preset 3 3.4 s
     within 20 s and more than 5 s after 40 s. With a TV too quiet for the microphones he saw both presets as the
     same.
+  - Colorloop again at noon with both lamps' own readings polled at the same time (`/json/info`: `AGC Gain`, frames
+    per second), 2 minutes: frames per second 42.7 and 42.6; AGC gain TycGlorbLinks 3.48 (2.76 to 4.94),
+    TycGlorbRechts 3.03 (2.78 to 3.24); sound level while above the threshold 120 against 98, at the same moment
+    higher on TycGlorbLinks in 87 % of the cases; the two level curves move together (correlation 0.92, no delay).
+    TycGlorbLinks' colour was 4.7 % faster, 12 % in the loud passages.
 
-  Two lamps on the factory firmware part as well, because TycGlorbLinks hears less. During these runs it hung on
-  the PC's USB cable from the flash, TycGlorbRechts on its own supply. Capsule, place or supply is not measured (the
-  lamps were not swapped), and the three runs heard different passages of the music.
+  Two lamps on the factory firmware part as well: their firmware, settings, gamma and frame rate are equal, and the
+  sound level each one works with differs in size. Which lamp has the higher level is not fixed (TycGlorbRechts in
+  the morning, TycGlorbLinks at noon). The firmware shows the level only after its gain; the raw microphone signal,
+  capsule, place and supply are not measured. During these runs TycGlorbLinks hung on the PC's USB cable from the
+  flash.
 
 - Bench traps: opening the USB serial port of a bare ESP32-S3 board resets it (`rst:0x15`), so reset it through its
   UART bridge and stay off the USB port during a run. While the S3 is in reset its clock pin floats, and the
