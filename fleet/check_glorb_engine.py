@@ -650,7 +650,9 @@ def effect_ids(fx, glorb):
     free = [i for i in range(1, count) if i not in taken]
     strings = dict(re.findall(r"(_data_FX_MODE_GLORB_\w+)\[\][^=;]*=\s*\"([^\"]*)\"", glorb))
     ids, size = [], count
-    for data in re.findall(r"\baddEffect\(\s*255\s*,\s*&\w+\s*,\s*(_data_FX_MODE_GLORB_\w+)\s*\)", glorb):
+    for mode, data in re.findall(r"\baddEffect\(\s*255\s*,\s*&(\w+)\s*,\s*(_data_FX_MODE_GLORB_\w+)\s*\)", glorb):
+        if mode != "glorb_mode_" + data.removeprefix("_data_FX_MODE_GLORB_").lower():
+            raise ValueError(f"glorb_fx registers {mode} under {data}")
         if free:
             ids.append((free.pop(0), strings[data]))
         else:
