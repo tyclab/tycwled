@@ -96,6 +96,11 @@ class Effects(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "effects.json pins"):
             engine.check_effects(self.TABLE.replace("addEffect(1,", "addEffect(142,"), source, self.PINNED)
 
+    def test_an_effect_registered_with_another_effects_function_is_refused(self):
+        source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
+        with self.assertRaisesRegex(ValueError, "registers glorb_mode_static under _data_FX_MODE_GLORB_FOLD"):
+            engine.check_effects(self.TABLE, source.replace("&glorb_mode_fold,", "&glorb_mode_static,"), self.PINNED)
+
 
 class BusWriters(unittest.TestCase):
     FX = "void WS2812FX::show() { BusManager::setPixelColor(0, 0); bypass(); }\n"
