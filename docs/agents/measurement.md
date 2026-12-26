@@ -51,8 +51,8 @@ comparison outputs and tools are in the operator's Documente, `tycstation/Notize
 - Start both lamps in one joint call from the same state: both to Solid, then the effect with `"tb": 0`, the same
   segment colours and the same sliders. Without `tb` each lamp animates from its own clock. Static shows the
   segment colour, which a boot preset sets on the factory lamp and nothing sets on a fleet lamp.
-- Black Hole's star `i` takes its phase from `i * (millis() >> 7)`, which `tb` does not reset: reboot both lamps in
-  the same call (`{"rb": true}`) before comparing it.
+- Black Hole's star `i` takes its phase from `i * (millis() >> 7)`, and Swirl its colours from `millis()`, which
+  `tb` does not reset: reboot both lamps in the same call (`{"rb": true}`) before comparing them.
 - 0.14.4 scales its liveview by the master brightness (`ws.cpp:206-208`), 16.0.1 does not: compare at brightness 255
   or scale by 255 / brightness.
 - 0.14.4 runs AudioReactive's limiter once per main-loop pass, and the limiter counts a pass as at least 1 ms. Its
@@ -106,7 +106,12 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   0.5): at the same picture the port's clock is 1.4 s further on. After a reset the port sends a black frame about
   0.35 s before the moment the original shows its first picture, and its own first picture about 0.37 s after it.
   Colorwaves, Hiphotic and Black Hole mix a frame counter with the clock and fit at no single shift from a boot
-  start.
+  start. Swirl draws its positions on the effect clock and its colours on `millis()`: between the port and the
+  original its brightness pattern and its colour mix fit at shifts 1.03 to 1.09 s apart, between two runs of one
+  firmware at the same shift, and so does Frizzles (one clock) in every pair (`bench/two_clocks.py`). The effect
+  clock starts anew when the lamp goes from dark to lit (`stateUpdated()` in `led.cpp`, 0.14.4 and 16.0.1 alike),
+  `millis()` does not: after a boot the port's effect clock stands 1.05 s further behind `millis()` than the
+  original's.
 - The same by one call with `"tb": 0` after the boot (`factory-call-1`, `port-call-1`, one run each, no repeat of
   the original): Colorwaves 0.07 left, Hiphotic 0.03, Running and Colorloop equal in every byte.
 - The twelve shipped presets by call, brightness 128 (`factory-presets-*`, `port-presets-*`): presets 4 and 5
@@ -129,7 +134,8 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   apart). Not shown: that the port's sound value is the original's, or that it is higher.
 - Frame timing: both firmwares average 24.00 ms a frame. In the runs with sound and the preset runs, intervals
   over 25 ms are 0.04 to 0.07 % of the original's and 0.9 to 1.0 % of the port's (on the port most 1 to 2 ms late,
-  the largest 64 ms, no frame missing). Cause not traced.
+  the largest 64 ms, no frame missing). On the port a late frame is followed by one about 1 ms short, so the 24 ms
+  grid holds; they come 0.1 to 3 s apart at no fixed rhythm, with Static as well. Cause not traced.
 - Sound-sync receive, Colorloop fed the same packets (level 200 for 0.5 s, 0 for 0.5 s, 200 for 2 s, 0 for 2 s),
   four runs per firmware, colour passes a minute (`compare-sync-243.txt`): the original 5.75 to 5.76,
   `fleet-2612230` 5.55 to 5.66, `fleet-2612231` 5.92 to 5.98. `fleet-2612231` limited a received volume on the
@@ -151,8 +157,8 @@ Bench traps:
 - From a boot start no shift lays the port on the original in an effect that mixes clock, frame counter and sound;
   compare those from a call.
 
-Open: Swirl with sound off from a boot start (1.6 to 1.8 against the original's 0.5), the one-step differences in
-presets 1 to 3, the port's late frames, its sound value against the original's, its sound-sync receive (1.5 to
+Open: where in its boot the port starts its effect clock 1.05 s later against `millis()` than the original (Swirl
+from a boot start, 1.6 to 1.8 against the original's 0.5), the one-step differences in presets 1 to 3, the port's late frames, its sound value against the original's, its sound-sync receive (1.5 to
 3.7 % slower than the original on `fleet-2612230`) and the raw microphone signal of the two lamps are not traced.
 
 Identify a controller by MAC or IP (`/json/info`) before any write, never by role words: use the device's reported identity.
