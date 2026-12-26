@@ -2509,6 +2509,7 @@ def read_bundle(directory, lamp):
         image = manifest["images"][entry["image"]]
         part = {key: manifest[key] for key in ("family", "tag", "commit", "wled")}
         part |= {"release": image["release"], "vid": image["vid"], "usermods": image.get("usermods"),
+                 "collector": manifest.get("collector"),
                  "image": bundle_file(directory, image),
                  "effects": bundle_file(directory, image["effects"]) if image.get("effects") else None,
                  "cfg": [bundle_file(directory, item) for item in entry.get("cfg") or []],
@@ -2662,8 +2663,10 @@ def _deploy(a, workdir, report, stage, looks):
         raise DeployEnd("latched", reason)
     flash = info.get("vid") != lamp["vid"]
     cfg = overrides = None
-    if lamp["cfg"]:
-        merged = {}
+    # A lamp keeps its stored syslog host over a new image's default (syslog_events.cpp readFromConfig), so the build's
+    # collector (bundle.json) is written as the first cfg file would be: a lamp's own file that names one wins.
+    merged = {"um": {"Syslog": lamp["collector"]}} if lamp["collector"] and "Syslog" in (lamp["usermods"] or ()) else {}
+    if lamp["cfg"] or merged:
         for path in lamp["cfg"]:
             with open(path) as f:
                 merged = _merged(merged, json.load(f))  # a later file's key wins, as the bundle's order says

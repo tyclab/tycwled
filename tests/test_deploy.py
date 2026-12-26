@@ -30,7 +30,7 @@ def marker(tag, state):
 
 
 def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": {"name": "TycMoon"}},), release="ESP32",
-                 image_release=None, effects=None, schema=1, record=True):
+                 image_release=None, effects=None, schema=1, record=True, collector=None, usermods=("AudioReactive", "Syslog")):
     """A bundle directory as contract C1 lays it out, with the Moon as its one lamp."""
     def put(relative, data):
         path = os.path.join(folder, relative)
@@ -41,14 +41,14 @@ def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": 
 
     built = put("images/fleet_esp32.bin", flash_image(image_release or release, vid=vid, payload=b"usermods=AudioReactive,Syslog",
                                                       record=record))
-    built |= {"release": release, "vid": vid, "usermods": ["AudioReactive", "Syslog"], "source": "0" * 64,
+    built |= {"release": release, "vid": vid, "usermods": list(usermods), "source": "0" * 64,
               "built_by": tag, "effects": put("images/effects.json", json.dumps(effects).encode()) if effects else None}
     moon = {"image": "fleet_esp32",
             "cfg": [put(f"lamps/moon/cfg/{n}-moon.json", json.dumps(c).encode()) for n, c in enumerate(cfg)],
             "presets": put("lamps/moon/presets.json", json.dumps(presets).encode()),
             "files": [put(f"lamps/moon/files/{name}", raw) | {"name": name} for name, raw in files]}
     manifest = {"schema": schema, "family": "fleet", "tag": tag, "commit": "0" * 40, "wled": "16.0.1", "tool": None,
-                "images": {"fleet_esp32": built}, "lamps": {"moon": moon}}
+                "images": {"fleet_esp32": built}, "lamps": {"moon": moon}} | ({"collector": collector} if collector else {})
     with open(os.path.join(folder, "bundle.json"), "w") as f:
         json.dump(manifest, f)
     return folder
@@ -667,6 +667,28 @@ class Deploy(Rollout):
                 self.assertEqual(self.deploy(lamp, write_bundle(os.path.join(self.dir, f"cfg{len(cfg)}"), B, cfg=cfg))["result"],
                                  "deployed")
                 self.assertEqual((lamp.cfg["id"]["name"], lamp.cfg["def"]["bri"]), (name, bri))
+
+    def test_the_builds_syslog_collector_replaces_the_one_the_lamp_stored(self):
+        # syslog_events.cpp readFromConfig: the stored host wins over a new image's default, so a moved collector
+        # reached no lamp (2026-12-21: eight lamps kept sending to the address the image no longer names).
+        collector, stored = {"host": "192.0.2.41", "port": 1515}, {"host": "192.0.2.9", "port": 514, "hostname": "tycmoon"}
+        for label, extra, cfg, want in (
+                ("moved", {}, ({"id": {"name": "TycMoon"}},), stored | collector),
+                ("a cfg file's host wins", {}, ({"um": {"Syslog": {"host": "192.0.2.77"}}},), stored | {"host": "192.0.2.77", "port": 1515}),
+                ("no cfg file", {}, (), stored | collector),
+                ("an image without the usermod", {"usermods": ("AudioReactive",)}, ({"id": {"name": "TycMoon"}},), stored),
+                ("a bundle without a collector", {"collector": None}, ({"id": {"name": "TycMoon"}},), stored)):
+            with self.subTest(label):
+                lamp = self.moon()
+                lamp.cfg["um"]["Syslog"] = dict(stored)
+                bundle = write_bundle(os.path.join(self.dir, label), B, cfg=cfg, **({"collector": collector} | extra))
+                line = self.deploy(lamp, bundle)
+                self.assertEqual((line["result"], line["flashed"]), ("deployed", False), line)
+                self.assertEqual(lamp.cfg["um"], {"AudioReactive": {"enabled": True}, "Syslog": want})
+                self.assertEqual("cfg" in line["written"], want != stored)
+                posts = len([r for r in lamp.requests if r[:2] == ("POST", "/json/cfg")])
+                self.assertEqual(self.deploy(lamp, bundle, "--force")["written"], [])  # what the lamp reads back is not written
+                self.assertEqual(len([r for r in lamp.requests if r[:2] == ("POST", "/json/cfg")]), posts)
 
     def test_a_lamp_found_unlocked_ends_locked_also_when_its_rollout_fails(self):
         lamp = self.moon(pin="", ota_lock=False)
