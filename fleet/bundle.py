@@ -34,6 +34,10 @@ TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})
 # WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
 # FX.cpp at the version's tag). Any other id is a usermod's, and only the image's effect map vouches for it.
 WLED_EFFECTS = {"16.0.1": (220, frozenset({142, 169, 170, 171}))}
+# The syslog collector the fleet's images are built with: the fleet's build flags, the base's for a port.
+COLLECTOR_FLAGS = "fleet/platformio_override.ini"
+COLLECTOR_HOST = re.compile(rb'SYSLOG_EVENTS_HOST=\\"([0-9.]+)\\"')
+COLLECTOR_PORT = re.compile(rb"SYSLOG_EVENTS_PORT=([0-9]+)")
 
 
 class BundleError(Exception):
@@ -211,6 +215,15 @@ def next_stamp(repo, family, day):
     return stamp
 
 
+def collector(sources):
+    """The syslog host and port the build flags name, as the lamp's um.Syslog holds them, or None. A lamp keeps its
+    stored host over a new image's default (syslog_events.cpp readFromConfig), so the rollout writes this one."""
+    path = next((p for p in ("base:" + COLLECTOR_FLAGS, COLLECTOR_FLAGS) if p in sources.blobs), None)
+    flags = sources.read(path) if path else b""
+    host, port = COLLECTOR_HOST.search(flags), COLLECTOR_PORT.search(flags)
+    return ({"host": host[1].decode()} | ({"port": int(port[1])} if port else {})) if host else None
+
+
 def content_changes(table, sources, decisions, previous_doc):
     """What a bundle of `sources` would hold beside its images that the previous bundle does not: the tool, a lamp's
     image, cfg, presets or files, an image gone from the table."""
@@ -220,6 +233,8 @@ def content_changes(table, sources, decisions, previous_doc):
     tool = hashed("wledlab.py", sources.read("wledlab.py")) if "wledlab.py" in sources.blobs else None
     if tool != previous_doc.get("tool"):
         out.append("the tool wledlab.py")
+    if collector(sources) != previous_doc.get("collector"):
+        out.append("the syslog collector")
     out += [f"image {name}: no longer in the table" for name in sorted(set(previous_doc["images"]) - set(decisions))]
     lamps, old = lamp_entries(table, sources, None, hashed), previous_doc["lamps"]
     for key in sorted(set(lamps) | set(old)):
@@ -428,7 +443,7 @@ def build(a):
 
     doc = {"schema": SCHEMA, "family": table["family"], "tag": a.tag, "commit": commit, "wled": table["wled"],
            "tool": put("wledlab.py", sources.read("wledlab.py")) if "wledlab.py" in sources.blobs else None,
-           "images": {}, "lamps": {}}
+           "collector": collector(sources), "images": {}, "lamps": {}}
     images = {}
     for name, image in table["images"].items():
         d = decisions[name]

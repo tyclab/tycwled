@@ -87,6 +87,10 @@ A release of the fleet family is one bundle: `bundle.json` names each image, the
 cfg files (in order, a later file's key winning), presets and files with their sha256, and `bundle.tar.gz` holds it
 and every file it names.
 
+`bundle.json` also names the syslog collector of the build flags (`platformio_override.ini`), and `deploy` writes it
+to `um.Syslog` on a lamp whose image carries the usermod, before the lamp's cfg files: a lamp keeps its stored host
+over a new image's default, so a moved collector reaches the lamps with the release that moves it.
+
 A tag `fleet-<YYMMDDN>-<short sha>` on a commit of main (the day and a digit that rises within it), the workflow's
 own or one pushed by hand, names the commit whose bundle is published. The workflow refuses a tag whose short sha is not the tagged commit, whose commit is not on main, whose stamp is not above the stamp of every
 family tag on main, or when a family tag on main sits on a commit that is neither the tagged one nor its ancestor: a
