@@ -40,6 +40,37 @@ the [colour contract](../../fleet/colour-contract.md): read it before any statem
   hang while `/json/state` works. Keep DDP packets ≤ 1200 bytes; use an HTTP client that sets
   `TCP_MAXSEG` around 1100.
 
+## A port beside its original firmware: what carries over
+
+What the GLORB comparison of December 2026 showed and what holds for any lamp's port; numbers and recordings are in
+the next section. The Exoy and HyperCube repositories say what differs for their lamps (README, "Before a side-by-side
+with the original").
+
+- The original against itself comes first. Two lamps on the factory firmware with music and their own microphones
+  lay 15 % apart, 0.4 % side by side on the PC's USB, 2.7 % after trading places. Without sound two equal calls of
+  the original gave Hiphotic identical in 93 % of the frames and Colorwaves-Sunset in none (it adds clock terms up
+  frame by frame, so one frame's difference stays; 11 % of the values one step off). With sound no effect repeated
+  in three runs. A port's difference says something only beyond the original's own, recorded the same way.
+- An effect reads up to five inputs: frame counter, effect clock, `millis()`, random numbers, sound. The way it is
+  started sets them apart: after a boot the port's effect clock stood 1.05 s further behind `millis()`, a switch-on
+  from dark restarts the effect clock, a preset called by number starts 20 to 24 ms after its clock value on the
+  original and 32 to 40 ms on the port. 12 to 24 ms of clock alone put 10 to 19 % of the values one step off.
+- Identical frames under pinned inputs settle effect code on hardware; a percentage does not. One board ran both
+  firmwares in turn, got the values and the clock value in one call, and its LED wire was recorded: Hiphotic came
+  out identical in every frame without its clock wave, and with it in every frame at one clock value (1.4 to 5.7 %
+  of the values one step off at the others). A setting that takes one input out of an effect separates code from
+  timing.
+- A difference that grows with a clock offset, or follows the rhythm of a clock wave, is timing: sweep the clock
+  value before reading code (0, 40, 80 and 160 ms left 0.004, 0.38, 0.69 and 1.33 of 255).
+- Differences that were not effect code: the first picture after a reset 0.37 s later, about 1 % late frames, a
+  preset's load time, the clocks' distance after a boot, one black frame first, received sound sync 1.5 to 3.7 %
+  slower, the current limit (white leaves as 150).
+- The recording: check the tap before every session (`tap_check.py`: solid colours, single cells, frame rate, wire
+  against preview), number frames by the recorder's counter (15 of 48 recordings lost frames in the transfer), and
+  take the wire, not the liveview.
+- Two reviews found five statements of the sessions too strong. A number carries its layer, the number of pairs and
+  the original's own value beside it.
+
 ## A GLORB beside a lamp on the factory firmware
 
 Each value names its source: a lamp's liveview, the bench board's LED wire or the operator's eye. Recordings,
