@@ -79,6 +79,7 @@ import colorsys
 import contextlib
 import hashlib
 import http.client
+import ipaddress
 import json
 import math
 import os
@@ -243,6 +244,22 @@ def load_credentials(path):
     if not isinstance(password, str) or not 16 <= len(password) <= 32 or not password.isascii():
         raise ValueError("credentials need a 16–32 character ASCII OTA password")
     return credentials
+
+
+def syslog_collector(credentials):
+    """The syslog collector a rollout names beside the lamp's PIN and OTA password, as um.Syslog holds it, or None. The
+    usermod sends to an IPv4 address alone (syslog_events.cpp: a lookup would stall the LEDs)."""
+    collector = credentials.get("collector")
+    if collector is None:
+        return None
+    host, port = (collector.get("host"), collector.get("port")) if isinstance(collector, dict) else (None, None)
+    try:
+        ipaddress.IPv4Address(host if isinstance(host, str) else "")
+    except ValueError:
+        raise ValueError("the collector needs host as an IPv4 address") from None
+    if type(port) is not int or not 0 < port < 65536:
+        raise ValueError("the collector needs a port from 1 to 65535")
+    return {"host": host, "port": port}
 
 
 # The OTA switches and their fields in the security form. With OTA locked WLED 16.0.1 takes them from that form
@@ -2509,7 +2526,6 @@ def read_bundle(directory, lamp):
         image = manifest["images"][entry["image"]]
         part = {key: manifest[key] for key in ("family", "tag", "commit", "wled")}
         part |= {"release": image["release"], "vid": image["vid"], "usermods": image.get("usermods"),
-                 "collector": manifest.get("collector"),
                  "image": bundle_file(directory, image),
                  "effects": bundle_file(directory, image["effects"]) if image.get("effects") else None,
                  "cfg": [bundle_file(directory, item) for item in entry.get("cfg") or []],
@@ -2625,13 +2641,40 @@ def lamp_vid(host):
         return None
 
 
+def deploy_cfg(lamp, collector):
+    """The bundle's cfg files for the lamp merged in order, a later file's key winning, over the rollout's syslog
+    collector. The images name none and a lamp keeps the one it stored (syslog_events.cpp readFromConfig), so it is
+    written as the first cfg file would be: a lamp's own file that names one wins."""
+    merged = {"um": {"Syslog": collector}} if collector else {}
+    for path in lamp["cfg"]:
+        with open(path) as f:
+            merged = _merged(merged, json.load(f))
+    return merged
+
+
+def holds_collector(host, merged):
+    """Whether the lamp's stored um.Syslog has the host and port `merged`, the cfg a rollout would write, names."""
+    def block(cfg):
+        um = cfg.get("um") if isinstance(cfg, dict) else None
+        syslog = um.get("Syslog") if isinstance(um, dict) else None
+        return syslog if isinstance(syslog, dict) else {}
+    try:
+        stored = block(get(host, "/json/cfg"))
+    except (OSError, http.client.HTTPException) as error:
+        raise DeployEnd("unreachable", f"{host} does not answer the read of its cfg ({type(error).__name__})") from None
+    return all(stored.get(key) == value for key, value in block(merged).items() if key in ("host", "port"))
+
+
 def _deploy(a, workdir, report, stage, looks):
     lamp = read_bundle(a.bundle, a.lamp)
     report["to_vid"] = lamp["vid"]
     try:
         credentials = load_credentials(a.credentials_file)
+        collector = syslog_collector(credentials)
     except (OSError, ValueError) as error:
         raise DeployEnd("failed", f"credentials: {error}", "refusal") from None
+    if "Syslog" not in (lamp["usermods"] or ()):
+        collector = None  # the image has no usermod to send with
     try:
         info = get(a.host, "/json/info")
     except (OSError, http.client.HTTPException) as error:
@@ -2647,9 +2690,13 @@ def _deploy(a, workdir, report, stage, looks):
     stage[0] = "marker"
     marker = read_marker(a.host)
     same_tag = marker is not None and marker.get("tag") == lamp["tag"]
+    moved = ""
     if same_tag and marker.get("state") == "done" and info.get("vid") == lamp["vid"] and not a.force:
-        report["reason"] = "build number and done marker match; installed files and locks not checked"
-        return "current"
+        # A lamp that lost the collector sends nothing and says nothing, so with one to hold its stored one is read too.
+        if not collector or holds_collector(a.host, deploy_cfg(lamp, collector)):
+            report["reason"] = "build number and done marker match; installed files and locks not checked"
+            return "current"
+        moved = "; its stored syslog collector is another"
     if same_tag and marker.get("state") == "deploying" and not a.force:
         reason = f"a rollout of {lamp['tag']} broke off on this lamp; --force rolls it out again"
         # A rollout that broke off between the OTA unlock and its relock left the lamp open: this run's one write.
@@ -2663,13 +2710,8 @@ def _deploy(a, workdir, report, stage, looks):
         raise DeployEnd("latched", reason)
     flash = info.get("vid") != lamp["vid"]
     cfg = overrides = None
-    # A lamp keeps its stored syslog host over a new image's default (syslog_events.cpp readFromConfig), so the build's
-    # collector (bundle.json) is written as the first cfg file would be: a lamp's own file that names one wins.
-    merged = {"um": {"Syslog": lamp["collector"]}} if lamp["collector"] and "Syslog" in (lamp["usermods"] or ()) else {}
+    merged = deploy_cfg(lamp, collector)
     if lamp["cfg"] or merged:
-        for path in lamp["cfg"]:
-            with open(path) as f:
-                merged = _merged(merged, json.load(f))  # a later file's key wins, as the bundle's order says
         cfg = os.path.join(workdir, "cfg.json")
         with open(cfg, "w") as f:
             json.dump(merged, f)
@@ -2681,7 +2723,7 @@ def _deploy(a, workdir, report, stage, looks):
     if hold:
         raise DeployEnd("held", hold)
     report["reason"] = (f"flash {info.get('vid')} to {lamp['vid']}, then install" if flash else "install") + \
-        ("" if marker is None else f"; marker {marker.get('tag')} {marker.get('state')}")
+        ("" if marker is None else f"; marker {marker.get('tag')} {marker.get('state')}") + moved
     if a.plan:
         return "pending"
     files = os.path.join(workdir, "files")
@@ -2873,7 +2915,9 @@ def main():
     s.add_argument("--bundle", required=True, help="directory of the unpacked bundle (bundle.json, schema 1)")
     s.add_argument("--lamp", required=True, help="the lamp's key in bundle.json")
     s.add_argument("--host", required=True); s.add_argument("--mac", required=True)
-    s.add_argument("--credentials-file", required=True, help="private JSON containing pin and ota_password")
+    s.add_argument("--credentials-file", required=True,
+                   help="private JSON containing pin and ota_password, and with collector {host, port} the syslog "
+                        "collector the lamp is to send to")
     s.add_argument("--plan", action="store_true", help="say what the lamp would get; write and unlock nothing")
     s.add_argument("--force", action="store_true", help="roll out also a lamp that is current or latched")
     s.add_argument("--workdir", help="where snapshots and temporary files go (default: a new temporary directory, "

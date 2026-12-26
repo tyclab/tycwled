@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -30,7 +31,7 @@ def marker(tag, state):
 
 
 def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": {"name": "TycMoon"}},), release="ESP32",
-                 image_release=None, effects=None, schema=1, record=True, collector=None, usermods=("AudioReactive", "Syslog")):
+                 image_release=None, effects=None, schema=1, record=True, usermods=("AudioReactive", "Syslog")):
     """A bundle directory as contract C1 lays it out, with the Moon as its one lamp."""
     def put(relative, data):
         path = os.path.join(folder, relative)
@@ -48,7 +49,7 @@ def write_bundle(folder, tag, vid=OLD, presets=PRESETS, files=EYES, cfg=({"id": 
             "presets": put("lamps/moon/presets.json", json.dumps(presets).encode()),
             "files": [put(f"lamps/moon/files/{name}", raw) | {"name": name} for name, raw in files]}
     manifest = {"schema": schema, "family": "fleet", "tag": tag, "commit": "0" * 40, "wled": "16.0.1", "tool": None,
-                "images": {"fleet_esp32": built}, "lamps": {"moon": moon}} | ({"collector": collector} if collector else {})
+                "images": {"fleet_esp32": built}, "lamps": {"moon": moon}}
     with open(os.path.join(folder, "bundle.json"), "w") as f:
         json.dump(manifest, f)
     return folder
@@ -67,11 +68,16 @@ def unlocks(lamp):
 class Rollout(LampCase):
     def setUp(self):
         super().setUp()
-        self.credentials = os.path.join(self.dir, "credentials.json")
-        with open(self.credentials, "w") as f:
-            json.dump({"pin": PIN, "ota_password": OTA_PASSWORD}, f)
+        self.credentials = self.private()
         self.a = write_bundle(os.path.join(self.dir, "a"), A)
         self.b = write_bundle(os.path.join(self.dir, "b"), B, vid=NEW, presets=SLOWER)
+
+    def private(self, **more):
+        """The lamp's private file as a rollout writes it: PIN and OTA password, and what `more` names beside them."""
+        path = os.path.join(self.dir, f"credentials-{len(os.listdir(self.dir))}.json")
+        with open(path, "w") as f:
+            json.dump({"pin": PIN, "ota_password": OTA_PASSWORD} | more, f)
+        return path
 
     def moon(self, tag=A, state="done", **kwargs):
         """The Moon as bundle A left it, its marker naming `tag`."""
@@ -390,6 +396,19 @@ class Deploy(Rollout):
             "a path outside the bundle": dict(outside=True),
             "a release in the manifest the lamp does not run": dict(bundle=dict(release="ESP32_Ethernet", image_release="ESP32")),
             "credentials without a PIN": dict(credentials={"pin": "0000", "ota_password": OTA_PASSWORD}),
+            "a collector by name": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                     "collector": {"host": "syslog.example", "port": 1515}}),
+            "a collector without a port": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                            "collector": {"host": "192.0.2.41"}}),
+            "a collector with port 0": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                         "collector": {"host": "192.0.2.41", "port": 0}}),
+            "a collector with a port as text": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                                 "collector": {"host": "192.0.2.41", "port": "1515"}}),
+            "a collector that is no object": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                               "collector": "192.0.2.41:1515"}),
+            "a collector by name for an image without the usermod": dict(
+                bundle=dict(usermods=("AudioReactive",)),
+                credentials={"pin": PIN, "ota_password": OTA_PASSWORD, "collector": {"host": "syslog.example", "port": 1515}}),
             "a cfg the lamp's build cannot take": dict(bundle=dict(vid=OLD, cfg=({"wledlab": {"info": {"gamma": "x"}}},))),
         }
         for name, case in cases.items():
@@ -668,27 +687,83 @@ class Deploy(Rollout):
                                  "deployed")
                 self.assertEqual((lamp.cfg["id"]["name"], lamp.cfg["def"]["bri"]), (name, bri))
 
-    def test_the_builds_syslog_collector_replaces_the_one_the_lamp_stored(self):
-        # syslog_events.cpp readFromConfig: the stored host wins over a new image's default, so a moved collector
-        # reached no lamp (2026-12-21: eight lamps kept sending to the address the image no longer names).
+    def test_the_rollouts_syslog_collector_replaces_the_one_the_lamp_stored(self):
+        # syslog_events.cpp readFromConfig: the stored host wins over the image's, so a moved collector reached no lamp
+        # (2026-12-21: eight lamps kept sending to an address nothing answered on). The images name none.
         collector, stored = {"host": "192.0.2.41", "port": 1515}, {"host": "192.0.2.9", "port": 514, "hostname": "tycmoon"}
-        for label, extra, cfg, want in (
-                ("moved", {}, ({"id": {"name": "TycMoon"}},), stored | collector),
-                ("a cfg file's host wins", {}, ({"um": {"Syslog": {"host": "192.0.2.77"}}},), stored | {"host": "192.0.2.77", "port": 1515}),
-                ("no cfg file", {}, (), stored | collector),
-                ("an image without the usermod", {"usermods": ("AudioReactive",)}, ({"id": {"name": "TycMoon"}},), stored),
-                ("a bundle without a collector", {"collector": None}, ({"id": {"name": "TycMoon"}},), stored)):
+        for label, extra, cfg, named, want in (
+                ("moved", {}, ({"id": {"name": "TycMoon"}},), collector, stored | collector),
+                ("a cfg file's host wins", {}, ({"um": {"Syslog": {"host": "192.0.2.77"}}},), collector,
+                 stored | {"host": "192.0.2.77", "port": 1515}),
+                ("no cfg file", {}, (), collector, stored | collector),
+                ("an image without the usermod", {"usermods": ("AudioReactive",)}, ({"id": {"name": "TycMoon"}},), collector, stored),
+                ("a rollout that names none", {}, ({"id": {"name": "TycMoon"}},), None, stored),
+                ("a collector in the bundle", {"manifest": {"collector": collector}}, ({"id": {"name": "TycMoon"}},), None, stored)):
             with self.subTest(label):
                 lamp = self.moon()
                 lamp.cfg["um"]["Syslog"] = dict(stored)
-                bundle = write_bundle(os.path.join(self.dir, label), B, cfg=cfg, **({"collector": collector} | extra))
-                line = self.deploy(lamp, bundle)
+                bundle = write_bundle(os.path.join(self.dir, label), B, cfg=cfg, **{k: v for k, v in extra.items() if k != "manifest"})
+                if "manifest" in extra:
+                    with open(os.path.join(bundle, "bundle.json")) as f:
+                        manifest = json.load(f) | extra["manifest"]
+                    with open(os.path.join(bundle, "bundle.json"), "w") as f:
+                        json.dump(manifest, f)
+                private = self.private(**({"collector": named} if named else {}))
+                line = self.deploy(lamp, bundle, credentials=private)
                 self.assertEqual((line["result"], line["flashed"]), ("deployed", False), line)
                 self.assertEqual(lamp.cfg["um"], {"AudioReactive": {"enabled": True}, "Syslog": want})
                 self.assertEqual("cfg" in line["written"], want != stored)
                 posts = len([r for r in lamp.requests if r[:2] == ("POST", "/json/cfg")])
-                self.assertEqual(self.deploy(lamp, bundle, "--force")["written"], [])  # what the lamp reads back is not written
+                self.assertEqual(self.deploy(lamp, bundle, "--force", credentials=private)["written"], [])  # what the lamp reads back is not written
                 self.assertEqual(len([r for r in lamp.requests if r[:2] == ("POST", "/json/cfg")]), posts)
+
+    def test_a_current_lamp_that_lost_the_rollouts_collector_gets_it_again(self):
+        # The image names no collector, so nothing but the rollout brings back one a lamp lost or one that moved.
+        collector = {"host": "192.0.2.41", "port": 1515}
+        private = self.private(collector=collector)
+        for label, stored, result in (("holds it", collector | {"hostname": "tycmoon"}, "current"),
+                                      ("another host", {"host": "192.0.2.9", "port": 1515}, "deployed"),
+                                      ("another port", {"host": "192.0.2.41", "port": 514}, "deployed"),
+                                      ("none", {"host": "", "port": 514}, "deployed")):
+            with self.subTest(label):
+                lamp = self.moon()
+                lamp.cfg["um"]["Syslog"] = dict(stored)
+                plan = self.deploy(lamp, self.a, "--plan", credentials=private)
+                self.assertEqual((plan["result"], writes(lamp)), ("current" if result == "current" else "pending", []), plan)
+                line = self.deploy(lamp, self.a, credentials=private)
+                self.assertEqual((line["result"], line["flashed"]), (result, False), line)
+                self.assertEqual(lamp.cfg["um"]["Syslog"], stored | collector)
+                self.assertEqual("its stored syslog collector is another" in plan["reason"], result == "deployed")
+                self.assertEqual(self.deploy(lamp, self.a, credentials=private)["result"], "current")
+        lamp = self.moon()
+        self.assertEqual(self.deploy(lamp, self.a)["result"], "current")  # a rollout that names none reads no cfg
+        self.assertEqual([r[1] for r in lamp.requests], ["/json/info", "/tyclamps.json"])
+
+    def test_a_current_lamp_is_held_to_the_collector_its_rollout_would_write(self):
+        private = self.private(collector={"host": "192.0.2.41", "port": 1515})
+        # A cfg file's host wins in the rollout, so a lamp that holds that host is current, hour after hour.
+        own = write_bundle(os.path.join(self.dir, "own"), A, cfg=({"um": {"Syslog": {"host": "192.0.2.77"}}},))
+        lamp = self.moon()
+        lamp.cfg["um"]["Syslog"] = {"host": "192.0.2.77", "port": 1515}
+        self.assertEqual((self.deploy(lamp, own, credentials=private)["result"], writes(lamp)), ("current", []))
+        # A lamp whose cfg lost the block, or the whole usermod part, gets the collector again.
+        for label, um in (("no block", {"AudioReactive": {"enabled": True}}), ("no usermod part", None)):
+            with self.subTest(label):
+                lamp = self.moon()
+                lamp.cfg["um"] = um
+                self.assertEqual(self.deploy(lamp, self.a, "--plan", credentials=private)["result"], "pending")
+        # A cfg read that does not arrive is no reason to roll out and none to fail.
+        lamp = self.moon()
+        real = lamp.get
+
+        def get(host, path):
+            if path == "/json/cfg":
+                raise urllib.error.URLError("the answer did not arrive")
+            return real(host, path)
+
+        lamp.get = get
+        line = self.deploy(lamp, self.a, credentials=private)
+        self.assertEqual((line["result"], writes(lamp), unlocks(lamp)), ("unreachable", [], []), line)
 
     def test_a_lamp_found_unlocked_ends_locked_also_when_its_rollout_fails(self):
         lamp = self.moon(pin="", ota_lock=False)

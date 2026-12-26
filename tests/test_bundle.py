@@ -55,8 +55,6 @@ FILES = {
     "CHANGELOG.md": "# Changelog\n",
 }
 IMAGE_PAYLOADS = {"img_a": b"image a", "img_b": b"image b reports source-0.14.4"}
-# The fleet's build flags as fleet/platformio_override.ini writes them, with a documentation address.
-FLAGS = '[fleet]\nbuild_flags = -D SYSLOG_EVENTS_HOST=\\"192.0.2.41\\" -D SYSLOG_EVENTS_PORT=1515\n'
 
 
 def application_image(segment):
@@ -224,16 +222,14 @@ class Manifest(unittest.TestCase):
         self.assertFalse([name for name in members if name.endswith(".elf")])
         self.assertEqual(run("verify", "--bundle", out)[0], 0)
 
-    def test_the_manifest_names_the_syslog_collector_of_the_build_flags(self):
-        for flags, collector in ((FLAGS, {"host": "192.0.2.41", "port": 1515}),
-                                 (FLAGS.replace(" -D SYSLOG_EVENTS_PORT=1515", ""), {"host": "192.0.2.41"}),
-                                 ("[fleet]\nbuild_flags = -D SYSLOG_EVENTS_PANIC_HOOK\n", None), (None, None)):
-            with self.subTest(flags=flags):
-                repo = Repo(self, files={"fleet/platformio_override.ini": flags})
-                commit = repo.commit()
-                code, out, err = repo.build(self, repo.tag("2612010", commit), commit)
-                self.assertEqual(code, 0, err)
-                self.assertEqual(manifest(out)["collector"], collector)
+    def test_the_manifest_names_no_syslog_collector(self):
+        # The bundle is published; where the lamps send their syslog is the rollout's to say (wledlab.py deploy).
+        flags = '[fleet]\nbuild_flags = -D SYSLOG_EVENTS_HOST=\\"192.0.2.41\\" -D SYSLOG_EVENTS_PORT=1515\n'
+        repo = Repo(self, files={"fleet/platformio_override.ini": flags})
+        commit = repo.commit()
+        code, out, err = repo.build(self, repo.tag("2612010", commit), commit)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("192.0.2.41", json.dumps(manifest(out)))
 
     def test_a_repository_without_the_tool_carries_none(self):
         repo = Repo(self, files={"wledlab.py": None})
@@ -887,8 +883,7 @@ class AutoRelease(unittest.TestCase):
         for files, why in (({"overlays/moon-presets.json": presets}, ["lamp moon: presets"]),
                            ({"overlays/moon.json": {"id": {"name": "Mond"}}}, ["lamp moon: cfg", "lamp spare: cfg"]),
                            ({"squid/arms.gif": b"GIF89a arms 2"}, ["lamp glorb: files", "lamp moon: files"]),
-                           ({"wledlab.py": "print('tool 2')\n"}, ["the tool wledlab.py"]),
-                           ({"fleet/platformio_override.ini": FLAGS}, ["the syslog collector"])):
+                           ({"wledlab.py": "print('tool 2')\n"}, ["the tool wledlab.py"])):
             with self.subTest(why=why):
                 commit = repo.commit(files)
                 plan = self.release(repo, commit, previous)
@@ -1113,7 +1108,7 @@ class TagRule(unittest.TestCase):
 
 class Base(unittest.TestCase):
     def test_a_base_path_reads_the_checkout_the_port_builds_on(self):
-        base = Repo(self, files={"fleet/overlays/cube.json": {"def": {"on": False}}, "fleet/platformio_override.ini": FLAGS})
+        base = Repo(self, files={"fleet/overlays/cube.json": {"def": {"on": False}}})
         base.commit()
         table = copy.deepcopy(TABLE)
         table["inputs"].append("base:fleet/patches/**")
@@ -1128,7 +1123,6 @@ class Base(unittest.TestCase):
         doc = manifest(out)
         self.assertEqual(doc["lamps"]["spare"]["cfg"], [
             {"path": "lamps/spare/cfg/0-cube.json", "sha256": sha(json.dumps({"def": {"on": False}}).encode())}])
-        self.assertEqual(doc["collector"], {"host": "192.0.2.41", "port": 1515})  # the flags the port's image is built with
         hashes = []
         for patch in ("a\n", "b\n"):
             base.commit({"fleet/patches/a.patch": patch})

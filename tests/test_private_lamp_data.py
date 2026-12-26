@@ -107,12 +107,9 @@ class Content(unittest.TestCase):
         self.assertEqual(guard.findings(guard.FACTORY_CONFIG, BACKUP),
                          ["a Wi-Fi network name or BSSID", "a location"])
 
-    def test_only_the_collector_define_may_hold_an_address(self):
+    def test_the_build_flags_may_name_no_syslog_collector(self):
         define = f'build_flags = -D SYSLOG_EVENTS_HOST=\\"{LAN}\\" -D SYSLOG_EVENTS_PORT=1515\n'.encode()
-        self.assertEqual(guard.findings(guard.COLLECTOR_CONFIG, define), [])
-        self.assertEqual(guard.findings(guard.COLLECTOR_CONFIG, define + f"; lamp at {LAN}\n".encode()),
-                         ["a private network address"])
-        self.assertEqual(guard.findings("fleet/other.ini", define), ["a private network address"])
+        self.assertEqual(guard.findings("fleet/platformio_override.ini", define), ["a private network address"])
 
 
 class Published(unittest.TestCase):
