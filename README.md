@@ -30,7 +30,7 @@ git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v1
 fleet/build.sh ../WLED-v16.0.1 glorb_port
 ```
 
-`build.sh` needs `pio` and `node` on PATH. `glorb_port` carries neither the fleet's syslog collector nor the
+`build.sh` needs `pio` and `node` on PATH. `glorb_port` carries neither the fleet's syslog usermod nor the
 TycStation effects. `audioreactive` must stay in `custom_usermods`. Upload `fleet/out/glorb_port.bin` at
 `http://<lamp>/update`; OTA leaves presets, palettes and the ledmap in place. If the lamp answers "Access Denied —
 Client is not on local subnet", flash from the lamp's own subnet or clear `ota.same-subnet` first.

@@ -20,7 +20,6 @@ import zipfile
 # First commit of the rewritten history. Every later commit must descend from it.
 REWRITTEN_FROM = "88431022f4de464f06a5ee22a75d6c96665d23f3"
 FACTORY_CONFIG = "glorb/factory-0.14.4-GLORB.1.3/cfg.json"
-COLLECTOR_CONFIG = "fleet/platformio_override.ini"
 PRIVATE_PATH = re.compile(r"(^|/)(captures/|pre-flash-backup/|(struct|verify)-p[0-9]+\.json(\.gz)?\Z|cfg\.json\Z)")
 
 # Values that identify nobody: RFC 7042 documentation MACs, the null and broadcast MAC,
@@ -35,7 +34,6 @@ COORDINATE = re.compile(QUOTE + rb"l[tn]" + QUOTE + rb"\s*:\s*(-?[0-9]+(?:\.[0-9
 PRIVATE_V4 = re.compile(rb"(?<![0-9.])(?:10(?:\.[0-9]{1,3}){3}|192\.168(?:\.[0-9]{1,3}){2}"
                         rb"|172\.(?:1[6-9]|2[0-9]|3[01])(?:\.[0-9]{1,3}){2})(?![0-9.])")
 PRIVATE_V6 = re.compile(rb"(?i)(?<![0-9a-f:])f[cd][0-9a-f]{2}:[0-9a-f]{0,4}:[0-9a-f:]+")
-COLLECTOR = re.compile(rb"SYSLOG_EVENTS_HOST=\\?\"[0-9.]+\\?\"")
 UNREADABLE = {b"\x28\xb5\x2f\xfd": "zstd", b"7z\xbc\xaf\x27\x1c": "7z", b"Rar!\x1a\x07": "rar"}
 
 
@@ -91,8 +89,6 @@ def findings(path, data):
         found.add("a raw capture or device backup")
     try:
         for text in layers(data):
-            if path == COLLECTOR_CONFIG:
-                text = COLLECTOR.sub(b"", text)
             if recording(text):
                 found.add("a raw lamp recording")
             if any(not PUBLIC_MAC.match(mac) for mac in MAC.findall(text) + MAC_FIELD.findall(text)):
