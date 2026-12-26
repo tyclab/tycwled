@@ -222,6 +222,15 @@ class Manifest(unittest.TestCase):
         self.assertFalse([name for name in members if name.endswith(".elf")])
         self.assertEqual(run("verify", "--bundle", out)[0], 0)
 
+    def test_the_manifest_names_no_syslog_collector(self):
+        # The bundle is published; where the lamps send their syslog is the rollout's to say (wledlab.py deploy).
+        flags = '[fleet]\nbuild_flags = -D SYSLOG_EVENTS_HOST=\\"192.0.2.41\\" -D SYSLOG_EVENTS_PORT=1515\n'
+        repo = Repo(self, files={"fleet/platformio_override.ini": flags})
+        commit = repo.commit()
+        code, out, err = repo.build(self, repo.tag("2612010", commit), commit)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("192.0.2.41", json.dumps(manifest(out)))
+
     def test_a_repository_without_the_tool_carries_none(self):
         repo = Repo(self, files={"wledlab.py": None})
         commit = repo.commit()

@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -399,6 +400,15 @@ class Deploy(Rollout):
                                                      "collector": {"host": "syslog.example", "port": 1515}}),
             "a collector without a port": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
                                                             "collector": {"host": "192.0.2.41"}}),
+            "a collector with port 0": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                         "collector": {"host": "192.0.2.41", "port": 0}}),
+            "a collector with a port as text": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                                 "collector": {"host": "192.0.2.41", "port": "1515"}}),
+            "a collector that is no object": dict(credentials={"pin": PIN, "ota_password": OTA_PASSWORD,
+                                                               "collector": "192.0.2.41:1515"}),
+            "a collector by name for an image without the usermod": dict(
+                bundle=dict(usermods=("AudioReactive",)),
+                credentials={"pin": PIN, "ota_password": OTA_PASSWORD, "collector": {"host": "syslog.example", "port": 1515}}),
             "a cfg the lamp's build cannot take": dict(bundle=dict(vid=OLD, cfg=({"wledlab": {"info": {"gamma": "x"}}},))),
         }
         for name, case in cases.items():
@@ -728,6 +738,32 @@ class Deploy(Rollout):
         lamp = self.moon()
         self.assertEqual(self.deploy(lamp, self.a)["result"], "current")  # a rollout that names none reads no cfg
         self.assertEqual([r[1] for r in lamp.requests], ["/json/info", "/tyclamps.json"])
+
+    def test_a_current_lamp_is_held_to_the_collector_its_rollout_would_write(self):
+        private = self.private(collector={"host": "192.0.2.41", "port": 1515})
+        # A cfg file's host wins in the rollout, so a lamp that holds that host is current, hour after hour.
+        own = write_bundle(os.path.join(self.dir, "own"), A, cfg=({"um": {"Syslog": {"host": "192.0.2.77"}}},))
+        lamp = self.moon()
+        lamp.cfg["um"]["Syslog"] = {"host": "192.0.2.77", "port": 1515}
+        self.assertEqual((self.deploy(lamp, own, credentials=private)["result"], writes(lamp)), ("current", []))
+        # A lamp whose cfg lost the block, or the whole usermod part, gets the collector again.
+        for label, um in (("no block", {"AudioReactive": {"enabled": True}}), ("no usermod part", None)):
+            with self.subTest(label):
+                lamp = self.moon()
+                lamp.cfg["um"] = um
+                self.assertEqual(self.deploy(lamp, self.a, "--plan", credentials=private)["result"], "pending")
+        # A cfg read that does not arrive is no reason to roll out and none to fail.
+        lamp = self.moon()
+        real = lamp.get
+
+        def get(host, path):
+            if path == "/json/cfg":
+                raise urllib.error.URLError("the answer did not arrive")
+            return real(host, path)
+
+        lamp.get = get
+        line = self.deploy(lamp, self.a, credentials=private)
+        self.assertEqual((line["result"], writes(lamp), unlocks(lamp)), ("unreachable", [], []), line)
 
     def test_a_lamp_found_unlocked_ends_locked_also_when_its_rollout_fails(self):
         lamp = self.moon(pin="", ota_lock=False)

@@ -64,8 +64,8 @@ comparison outputs and tools are in the operator's Documente, `tycstation/Notize
   each curtain theme change and each Home Assistant start. Read both lamps again after the operator has answered.
 - A `/json/cfg` write to 0.14.4 that leaves `light.gc` out switches the colour gamma off (`cfg.cpp`), and one that
   leaves `if.hue.ip` out stores the lamp's own subnet there: send the lamp's current values along. On a fleet build
-  a `um` write that leaves a usermod's block out resets that usermod to the build's defaults (Syslog host): send the
-  whole `um` block.
+  a `um` write that leaves a usermod's block out resets that usermod to the build's defaults (Syslog: no host, so the
+  lamp sends nothing until a rollout names the collector again): send the whole `um` block.
 - The factory firmware has twelve effects of its own, seven with a Sound Reactive option (Colorloop, Colorwaves,
   Running, Swirl, Pulse Wave, Gradient Flow, Fold), and the usermods `GLORB`, `Bluetooth Control` and `HomeKit`;
   the port has the twelve effects and none of the three usermods.

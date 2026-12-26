@@ -2641,20 +2641,40 @@ def lamp_vid(host):
         return None
 
 
+def deploy_cfg(lamp, collector):
+    """The bundle's cfg files for the lamp merged in order, a later file's key winning, over the rollout's syslog
+    collector. The images name none and a lamp keeps the one it stored (syslog_events.cpp readFromConfig), so it is
+    written as the first cfg file would be: a lamp's own file that names one wins."""
+    merged = {"um": {"Syslog": collector}} if collector else {}
+    for path in lamp["cfg"]:
+        with open(path) as f:
+            merged = _merged(merged, json.load(f))
+    return merged
+
+
+def holds_collector(host, merged):
+    """Whether the lamp's stored um.Syslog has the host and port `merged`, the cfg a rollout would write, names."""
+    def block(cfg):
+        um = cfg.get("um") if isinstance(cfg, dict) else None
+        syslog = um.get("Syslog") if isinstance(um, dict) else None
+        return syslog if isinstance(syslog, dict) else {}
+    try:
+        stored = block(get(host, "/json/cfg"))
+    except (OSError, http.client.HTTPException) as error:
+        raise DeployEnd("unreachable", f"{host} does not answer the read of its cfg ({type(error).__name__})") from None
+    return all(stored.get(key) == value for key, value in block(merged).items() if key in ("host", "port"))
+
+
 def _deploy(a, workdir, report, stage, looks):
     lamp = read_bundle(a.bundle, a.lamp)
     report["to_vid"] = lamp["vid"]
     try:
         credentials = load_credentials(a.credentials_file)
-        collector = syslog_collector(credentials) if "Syslog" in (lamp["usermods"] or ()) else None
+        collector = syslog_collector(credentials)
     except (OSError, ValueError) as error:
         raise DeployEnd("failed", f"credentials: {error}", "refusal") from None
-    # The images name no syslog collector and a lamp keeps the one it stored (syslog_events.cpp readFromConfig), so the
-    # rollout's own is written as the first cfg file would be: a lamp's own file that names one wins.
-    merged = {"um": {"Syslog": collector}} if collector else {}
-    for path in lamp["cfg"]:
-        with open(path) as f:
-            merged = _merged(merged, json.load(f))  # a later file's key wins, as the bundle's order says
+    if "Syslog" not in (lamp["usermods"] or ()):
+        collector = None  # the image has no usermod to send with
     try:
         info = get(a.host, "/json/info")
     except (OSError, http.client.HTTPException) as error:
@@ -2673,8 +2693,7 @@ def _deploy(a, workdir, report, stage, looks):
     moved = ""
     if same_tag and marker.get("state") == "done" and info.get("vid") == lamp["vid"] and not a.force:
         # A lamp that lost the collector sends nothing and says nothing, so with one to hold its stored one is read too.
-        stored = get(a.host, "/json/cfg").get("um", {}).get("Syslog", {}) if collector else {}
-        if not collector or all(stored.get(key) == merged["um"]["Syslog"][key] for key in collector):
+        if not collector or holds_collector(a.host, deploy_cfg(lamp, collector)):
             report["reason"] = "build number and done marker match; installed files and locks not checked"
             return "current"
         moved = "; its stored syslog collector is another"
@@ -2691,6 +2710,7 @@ def _deploy(a, workdir, report, stage, looks):
         raise DeployEnd("latched", reason)
     flash = info.get("vid") != lamp["vid"]
     cfg = overrides = None
+    merged = deploy_cfg(lamp, collector)
     if lamp["cfg"] or merged:
         cfg = os.path.join(workdir, "cfg.json")
         with open(cfg, "w") as f:

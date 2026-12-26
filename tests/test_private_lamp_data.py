@@ -87,7 +87,7 @@ class Content(unittest.TestCase):
                              ("a Wi-Fi network name or BSSID", json.dumps(dict(ssid="home network"))),
                              ("a Wi-Fi network name or BSSID", json.dumps(json.dumps(dict(bssid="any")))),
                              ("a location", json.dumps(dict(lt=-12.5))), ("a location", str(dict(ln=7)))):
-            for path in ("README.md", "tests/test_example.py", "notes/run.log", "fleet/platformio_override.ini"):
+            for path in ("README.md", "tests/test_example.py", "notes/run.log"):
                 with self.subTest(text=text, path=path):
                     self.assertEqual(guard.findings(path, text.encode()), [reason])
 
@@ -106,6 +106,10 @@ class Content(unittest.TestCase):
         self.assertEqual(guard.findings("glorb/backup/cfg.json", FACTORY), [PATH_ONLY])
         self.assertEqual(guard.findings(guard.FACTORY_CONFIG, BACKUP),
                          ["a Wi-Fi network name or BSSID", "a location"])
+
+    def test_the_build_flags_may_name_no_syslog_collector(self):
+        define = f'build_flags = -D SYSLOG_EVENTS_HOST=\\"{LAN}\\" -D SYSLOG_EVENTS_PORT=1515\n'.encode()
+        self.assertEqual(guard.findings("fleet/platformio_override.ini", define), ["a private network address"])
 
 
 class Published(unittest.TestCase):
