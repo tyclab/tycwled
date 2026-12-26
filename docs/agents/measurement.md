@@ -119,6 +119,17 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   Presets 1, 2 and 3 lie above their own baseline (0.10 to 0.20 against 0.02 to 0.07): 13 to 21 % of the values
   are off by one step against 1 to 10 %, with a signed mean of 0.00 to 0.06 per channel. Preset 10 (Black Hole, five stars) has 1.8 left when the port's call comes 0.17 s earlier after
   the boot than the original's, and 0.10 to 0.46 when it comes at the same moment (`port-bh10-*`).
+- Presets 1 to 3 again, 40 s each, 48 recordings (`wire-20261226`, `clock-gap-presets.txt`): a preset call sets
+  the clock in the request (`"tb"`) and starts the effect later, from the main loop after the file read
+  (`handlePresets()`, 0.14.4 and 16.0.1 alike). The original's preset call equals a direct call of the same values
+  with the clock 20 to 24 ms ahead, the port's one with 32 to 40 ms (63 to 92 % of the frames identical, against
+  0.3 to 1.2 % at clock 0). A clock offset of 12 to 24 ms alone puts 10 to 19 % of the values one step off on
+  either firmware. With the values sent directly and the same clock value, port and original are identical in
+  every frame without Hiphotic's clock wave (intensity 200, four pairs) and in all 1,963 frames with it at 80 ms;
+  at 20, 24, 40 and 160 ms 1.4 to 2.8 % of the values are one step off, at 0 ms 4.6 to 5.7 % (the original
+  against itself 0.4 %, the port 0.8 %). Colorwaves adds clock terms up frame by frame, so one frame's difference
+  stays: the original against itself has 0.7 % (preset 1) and 11.3 % (preset 3) one step off, port against
+  original 3.1 to 5.4 % and 1.7 to 10.6 %, none further off.
 - Sound option on, the effect called when the board has clocked out 10 s of sound, 60 s, three runs per firmware
   (`factory-callon-*`, `port-callon-*`, `compare-sound-callon-all.txt`): the original does not repeat itself. Drift
   is how far the best time shift moves between two 12 s windows 44 s apart; the largest among the original's three
@@ -156,10 +167,15 @@ Bench traps:
   The serial link over usbip can replay a chunk of the run before: take only what follows the recorder's HELLO.
 - From a boot start no shift lays the port on the original in an effect that mixes clock, frame counter and sound;
   compare those from a call.
+- A preset called by its number starts 20 to 40 ms after its clock value is set, and not equally late on both
+  firmwares: to compare frame by frame, send the preset's values in the call that carries `"tb"`.
+- The serial link drops single frames under load: number frames by the recorder's counter (`pair_course.py`).
 
-Open: where in its boot the port starts its effect clock 1.05 s later against `millis()` than the original (Swirl
-from a boot start, 1.6 to 1.8 against the original's 0.5), the one-step differences in presets 1 to 3, the port's late frames, its sound value against the original's, its sound-sync receive (1.5 to
-3.7 % slower than the original on `fleet-2612230`) and the raw microphone signal of the two lamps are not traced.
+Open: where in its boot the port starts its effect clock 1.05 s later against `millis()` than the original (Swirl from
+a boot start, 1.6 to 1.8 against the original's 0.5), why the port starts a preset's effect 8 to 20 ms later after the
+call than the original, the 4.6 to 5.7 % between the two at clock 0, the port's late frames, its sound value against
+the original's, its sound-sync receive (1.5 to 3.7 % slower than the original on `fleet-2612230`) and the raw
+microphone signal of the two lamps are not traced.
 
 Identify a controller by MAC or IP (`/json/info`) before any write, never by role words: use the device's reported identity.
 
