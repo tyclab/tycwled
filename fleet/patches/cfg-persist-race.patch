@@ -1,0 +1,89 @@
+diff --git a/wled00/cfg.cpp b/wled00/cfg.cpp
+index 2e458e7..fc611de 100644
+--- a/wled00/cfg.cpp
++++ b/wled00/cfg.cpp
+@@ -820,12 +820,20 @@ bool deserializeConfigFromFS() {
+ }
+ 
+ void serializeConfigToFS() {
++  // Clear before snapshotting state so a concurrent settings handler (Core 0)
++  // that mutates config and sets configNeedsWrite = true while flash writes
++  // run is not wiped out at the end of this save.
++  configNeedsWrite = false;
++  __sync_synchronize();
+   serializeConfigSec();
+   backupConfig(); // backup before writing new config
+ 
+   DEBUG_PRINTLN(F("Writing settings to /cfg.json..."));
+ 
+-  if (!requestJSONBufferLock(JSON_LOCK_CFG_SER)) return;
++  if (!requestJSONBufferLock(JSON_LOCK_CFG_SER)) {
++    configNeedsWrite = true;
++    return;
++  }
+ 
+   JsonObject root = pDoc->to<JsonObject>();
+ 
+@@ -835,8 +843,6 @@ void serializeConfigToFS() {
+   if (f) serializeJson(root, f);
+   f.close();
+   releaseJSONBufferLock();
+-
+-  configNeedsWrite = false;
+ }
+ 
+ void serializeConfig(JsonObject root) {
+@@ -1318,6 +1324,7 @@ bool deserializeConfigSec() {
+   #ifndef WLED_DISABLE_OTA
+   CJSON(aOtaEnabled, ota[F("aota")]);
+   #endif
++  CJSON(otaSameSubnet, ota[F("same-subnet")]);
+ 
+   releaseJSONBufferLock();
+   return true;
+@@ -1326,7 +1333,10 @@ bool deserializeConfigSec() {
+ void serializeConfigSec() {
+   DEBUG_PRINTLN(F("Writing settings to /wsec.json..."));
+ 
+-  if (!requestJSONBufferLock(JSON_LOCK_CFG_SEC_SER)) return;
++  if (!requestJSONBufferLock(JSON_LOCK_CFG_SEC_SER)) {
++    configNeedsWrite = true;
++    return;
++  }
+ 
+   JsonObject root = pDoc->to<JsonObject>();
+ 
+@@ -1360,6 +1370,7 @@ void serializeConfigSec() {
+   #ifndef WLED_DISABLE_OTA
+   ota[F("aota")] = aOtaEnabled;
+   #endif
++  ota[F("same-subnet")] = otaSameSubnet;
+ 
+   File f = WLED_FS.open(FPSTR(s_wsec_json), "w");
+   if (f) serializeJson(root, f);
+diff --git a/wled00/wled.cpp b/wled00/wled.cpp
+index 308c939..fe79c1b 100644
+--- a/wled00/wled.cpp
++++ b/wled00/wled.cpp
+@@ -252,7 +252,7 @@ void WLED::loop()
+   }
+ #endif
+ 
+-  if (doReboot && (!doInitBusses || !configNeedsWrite)) // if busses have to be inited & saved, wait until next iteration
++  if (doReboot && !doInitBusses && !configNeedsWrite) // if busses have to be inited & saved, wait until next iteration
+     reset();
+ 
+ // DEBUG serial logging (every 30s)
+diff --git a/wled00/wled.h b/wled00/wled.h
+index 7f264a2..7b82133 100644
+--- a/wled00/wled.h
++++ b/wled00/wled.h
+@@ -887,7 +887,7 @@ WLED_GLOBAL byte errorFlag _INIT(0);
+ WLED_GLOBAL String messageHead, messageSub;
+ WLED_GLOBAL byte optionType;
+ 
+-WLED_GLOBAL bool configNeedsWrite  _INIT(false);        // flag to initiate saving of config
++WLED_GLOBAL volatile bool configNeedsWrite  _INIT(false);        // flag to initiate saving of config
+ WLED_GLOBAL bool doReboot          _INIT(false);        // flag to initiate reboot from async handlers
+ 
+ // status led
