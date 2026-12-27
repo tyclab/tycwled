@@ -1,0 +1,192 @@
+diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
+index 1ba808d..a486701 100644
+--- a/wled00/bus_manager.cpp
++++ b/wled00/bus_manager.cpp
+@@ -230,6 +230,7 @@ void BusDigital::applyBriLimit(uint8_t newBri) {
+     unsigned hwLen = _len;
+     if (_type == TYPE_WS2812_1CH_X3) hwLen = NUM_ICS_WS2812_1CH_3X(_len); // only needs a third of "RGB" LEDs for NeoPixelBus
+     for (unsigned i = 0; i < hwLen; i++) {
++      if (PolyBus::scaleCCTPixel(_busPtr, _iType, i + _skip, newBri)) continue;
+       uint8_t co = _colorOrderMap.getPixelColorOrder(i+_start, _colorOrder); // need to revert color order for correct color scaling and CCT calc in case white is swapped
+       uint32_t c = PolyBus::getPixelColor(_busPtr, _iType, i, co); // Note: if ABL would be calculated as a seperate loop (as it was before) it is slower but could use original color, making it more color-accurate
+       if (hasCCT()) {
+diff --git a/wled00/bus_wrapper.h b/wled00/bus_wrapper.h
+index 15b5b0a..125b63a 100644
+--- a/wled00/bus_wrapper.h
++++ b/wled00/bus_wrapper.h
+@@ -922,34 +922,34 @@ class PolyBus {
+       case I_8266_U1_TM2_3: col = (static_cast<B_8266_U1_TM2_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_DM_TM2_3: col = (static_cast<B_8266_DM_TM2_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_BB_TM2_3: col = (static_cast<B_8266_BB_TM2_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_8266_U0_UCS_3: { Rgb48Color c = (static_cast<B_8266_U0_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,0); } break;
+-      case I_8266_U1_UCS_3: { Rgb48Color c = (static_cast<B_8266_U1_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,0); } break;
+-      case I_8266_DM_UCS_3: { Rgb48Color c = (static_cast<B_8266_DM_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,0); } break;
+-      case I_8266_BB_UCS_3: { Rgb48Color c = (static_cast<B_8266_BB_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,0); } break;
+-      case I_8266_U0_UCS_4: { Rgbw64Color c = (static_cast<B_8266_U0_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
+-      case I_8266_U1_UCS_4: { Rgbw64Color c = (static_cast<B_8266_U1_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
+-      case I_8266_DM_UCS_4: { Rgbw64Color c = (static_cast<B_8266_DM_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
+-      case I_8266_BB_UCS_4: { Rgbw64Color c = (static_cast<B_8266_BB_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
++      case I_8266_U0_UCS_3: { Rgb48Color c = (static_cast<B_8266_U0_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,0); } break;
++      case I_8266_U1_UCS_3: { Rgb48Color c = (static_cast<B_8266_U1_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,0); } break;
++      case I_8266_DM_UCS_3: { Rgb48Color c = (static_cast<B_8266_DM_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,0); } break;
++      case I_8266_BB_UCS_3: { Rgb48Color c = (static_cast<B_8266_BB_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,0); } break;
++      case I_8266_U0_UCS_4: { Rgbw64Color c = (static_cast<B_8266_U0_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
++      case I_8266_U1_UCS_4: { Rgbw64Color c = (static_cast<B_8266_U1_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
++      case I_8266_DM_UCS_4: { Rgbw64Color c = (static_cast<B_8266_DM_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
++      case I_8266_BB_UCS_4: { Rgbw64Color c = (static_cast<B_8266_BB_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
+       case I_8266_U0_APA106_3: col = (static_cast<B_8266_U0_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_U1_APA106_3: col = (static_cast<B_8266_U1_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_DM_APA106_3: col = (static_cast<B_8266_DM_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_BB_APA106_3: col = (static_cast<B_8266_BB_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_8266_U0_FW6_5: { RgbwwColor c = (static_cast<B_8266_U0_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_U1_FW6_5: { RgbwwColor c = (static_cast<B_8266_U1_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_DM_FW6_5: { RgbwwColor c = (static_cast<B_8266_DM_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_BB_FW6_5: { RgbwwColor c = (static_cast<B_8266_BB_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_U0_2805_5: { RgbwwColor c = (static_cast<B_8266_U0_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_U1_2805_5: { RgbwwColor c = (static_cast<B_8266_U1_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_DM_2805_5: { RgbwwColor c = (static_cast<B_8266_DM_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_BB_2805_5: { RgbwwColor c = (static_cast<B_8266_BB_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_U0_FW6_5: { RgbwwColor c = (static_cast<B_8266_U0_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_U1_FW6_5: { RgbwwColor c = (static_cast<B_8266_U1_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_DM_FW6_5: { RgbwwColor c = (static_cast<B_8266_DM_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_BB_FW6_5: { RgbwwColor c = (static_cast<B_8266_BB_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_U0_2805_5: { RgbwwColor c = (static_cast<B_8266_U0_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_U1_2805_5: { RgbwwColor c = (static_cast<B_8266_U1_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_DM_2805_5: { RgbwwColor c = (static_cast<B_8266_DM_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_BB_2805_5: { RgbwwColor c = (static_cast<B_8266_BB_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+       case I_8266_U0_TM1914_3: col = (static_cast<B_8266_U0_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_U1_TM1914_3: col = (static_cast<B_8266_U1_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_DM_TM1914_3: col = (static_cast<B_8266_DM_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_8266_BB_TM1914_3: col = (static_cast<B_8266_BB_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_8266_U0_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_U0_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_U1_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_U1_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_DM_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_DM_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_8266_BB_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_BB_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_8266_U0_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_U0_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
++      case I_8266_U1_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_U1_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
++      case I_8266_DM_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_DM_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
++      case I_8266_BB_SM16825_5: { Rgbww80Color c = (static_cast<B_8266_BB_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
+     #endif
+     #ifdef ARDUINO_ARCH_ESP32
+       // RMT buses
+@@ -958,13 +958,13 @@ class PolyBus {
+       case I_32_RN_400_3: col = (static_cast<B_32_RN_400_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_32_RN_TM1_4: col = (static_cast<B_32_RN_TM1_4*>(busPtr))->GetPixelColor(pix); break;
+       case I_32_RN_TM2_3: col = (static_cast<B_32_RN_TM2_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_RN_UCS_3: { Rgb48Color c = (static_cast<B_32_RN_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,0); } break;
+-      case I_32_RN_UCS_4: { Rgbw64Color c = (static_cast<B_32_RN_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
++      case I_32_RN_UCS_3: { Rgb48Color c = (static_cast<B_32_RN_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,0); } break;
++      case I_32_RN_UCS_4: { Rgbw64Color c = (static_cast<B_32_RN_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R>>8,c.G>>8,c.B>>8,c.W>>8); } break;
+       case I_32_RN_APA106_3: col = (static_cast<B_32_RN_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_RN_FW6_5: { RgbwwColor c = (static_cast<B_32_RN_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_32_RN_2805_5: { RgbwwColor c = (static_cast<B_32_RN_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_32_RN_FW6_5: { RgbwwColor c = (static_cast<B_32_RN_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_32_RN_2805_5: { RgbwwColor c = (static_cast<B_32_RN_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+       case I_32_RN_TM1914_3: col = (static_cast<B_32_RN_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_RN_SM16825_5: { Rgbww80Color c = (static_cast<B_32_RN_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
++      case I_32_RN_SM16825_5: { Rgbww80Color c = (static_cast<B_32_RN_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
+       // I2S1 bus or paralell buses
+       #ifndef CONFIG_IDF_TARGET_ESP32C3
+       case I_32_I2_NEO_3: col = (_useParallelI2S) ? (static_cast<B_32_IP_NEO_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_NEO_3*>(busPtr))->GetPixelColor(pix); break;
+@@ -972,13 +972,13 @@ class PolyBus {
+       case I_32_I2_400_3: col = (_useParallelI2S) ? (static_cast<B_32_IP_400_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_400_3*>(busPtr))->GetPixelColor(pix); break;
+       case I_32_I2_TM1_4: col = (_useParallelI2S) ? (static_cast<B_32_IP_TM1_4*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_TM1_4*>(busPtr))->GetPixelColor(pix); break;
+       case I_32_I2_TM2_3: col = (_useParallelI2S) ? (static_cast<B_32_IP_TM2_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_TM2_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_I2_UCS_3: { Rgb48Color c = (_useParallelI2S) ? (static_cast<B_32_IP_UCS_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_UCS_3*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R/257,c.G/257,c.B/257,0); } break;
+-      case I_32_I2_UCS_4: { Rgbw64Color c = (_useParallelI2S) ? (static_cast<B_32_IP_UCS_4*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_UCS_4*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R/257,c.G/257,c.B/257,c.W/257); } break;
++      case I_32_I2_UCS_3: { Rgb48Color c = (_useParallelI2S) ? (static_cast<B_32_IP_UCS_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_UCS_3*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,0); } break;
++      case I_32_I2_UCS_4: { Rgbw64Color c = (_useParallelI2S) ? (static_cast<B_32_IP_UCS_4*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_UCS_4*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,c.W/257); } break;
+       case I_32_I2_APA106_3: col = (_useParallelI2S) ? (static_cast<B_32_IP_APA106_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_APA106_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_I2_FW6_5: { RgbwwColor c = (_useParallelI2S) ? (static_cast<B_32_IP_FW6_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_FW6_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+-      case I_32_I2_2805_5: { RgbwwColor c = (_useParallelI2S) ? (static_cast<B_32_IP_2805_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_2805_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_32_I2_FW6_5: { RgbwwColor c = (_useParallelI2S) ? (static_cast<B_32_IP_FW6_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_FW6_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
++      case I_32_I2_2805_5: { RgbwwColor c = (_useParallelI2S) ? (static_cast<B_32_IP_2805_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_2805_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R,c.G,c.B,max(c.WW,c.CW)); } break; // will not return original W
+       case I_32_I2_TM1914_3: col = (_useParallelI2S) ? (static_cast<B_32_IP_TM1914_3*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_TM1914_3*>(busPtr))->GetPixelColor(pix); break;
+-      case I_32_I2_SM16825_5: { Rgbww80Color c = (_useParallelI2S) ? (static_cast<B_32_IP_SM16825_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RGBW32(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
++      case I_32_I2_SM16825_5: { Rgbww80Color c = (_useParallelI2S) ? (static_cast<B_32_IP_SM16825_5*>(busPtr))->GetPixelColor(pix) : (static_cast<B_32_I2_SM16825_5*>(busPtr))->GetPixelColor(pix); col = RgbwColor(c.R/257,c.G/257,c.B/257,max(c.WW,c.CW)/257); } break; // will not return original W
+       #endif
+     #endif
+       case I_HS_DOT_3: col = (static_cast<B_HS_DOT_3*>(busPtr))->GetPixelColor(pix); break;
+@@ -1012,6 +1012,82 @@ class PolyBus {
+     return 0;
+   }
+ 
++  static inline uint8_t scaleChan8(uint8_t v, uint8_t bri, uint8_t thr) {
++    uint8_t out = (uint16_t(v) * bri + 127U) >> 8;
++    return (out == 0 && v > thr) ? 1 : out;
++  }
++
++  static inline uint16_t scaleChan16(uint16_t v, uint8_t bri, uint16_t thr) {
++    uint16_t out = (uint32_t(v) * bri + 127U) >> 8;
++    return (out == 0 && v > thr) ? 1 : out;
++  }
++
++  static RgbwwColor scaleRgbww(RgbwwColor c, uint8_t bri) {
++    if (bri == 0) return RgbwwColor(0, 0, 0, 0, 0);
++    if (bri == 255) return c;
++    const uint8_t maxRgb = (c.R > c.G) ? ((c.R > c.B) ? c.R : c.B) : ((c.G > c.B) ? c.G : c.B);
++    const uint8_t maxW = (c.WW > c.CW) ? c.WW : c.CW;
++    c.R  = scaleChan8(c.R,  bri, maxRgb >> 2);
++    c.G  = scaleChan8(c.G,  bri, maxRgb >> 2);
++    c.B  = scaleChan8(c.B,  bri, maxRgb >> 2);
++    c.WW = scaleChan8(c.WW, bri, maxW >> 2);
++    c.CW = scaleChan8(c.CW, bri, maxW >> 2);
++    return c;
++  }
++
++  static Rgbww80Color scaleRgbww80(Rgbww80Color c, uint8_t bri) {
++    if (bri == 0) return Rgbww80Color(0, 0, 0, 0, 0);
++    if (bri == 255) return c;
++    const uint16_t maxRgb = (c.R > c.G) ? ((c.R > c.B) ? c.R : c.B) : ((c.G > c.B) ? c.G : c.B);
++    const uint16_t maxW = (c.WW > c.CW) ? c.WW : c.CW;
++    c.R  = scaleChan16(c.R,  bri, maxRgb >> 2);
++    c.G  = scaleChan16(c.G,  bri, maxRgb >> 2);
++    c.B  = scaleChan16(c.B,  bri, maxRgb >> 2);
++    c.WW = scaleChan16(c.WW, bri, maxW >> 2);
++    c.CW = scaleChan16(c.CW, bri, maxW >> 2);
++    return c;
++  }
++
++  // Scale a 5-channel CCT pixel in place so ABL preserves per-pixel WW/CW without lossy RGBW readback or global Bus::_cct.
++  [[gnu::hot]] static bool scaleCCTPixel(void* busPtr, uint8_t busType, uint16_t pix, uint8_t bri) {
++    switch (busType) {
++    #ifdef ESP8266
++      case I_8266_U0_FW6_5: { auto* b = static_cast<B_8266_U0_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_U1_FW6_5: { auto* b = static_cast<B_8266_U1_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_DM_FW6_5: { auto* b = static_cast<B_8266_DM_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_BB_FW6_5: { auto* b = static_cast<B_8266_BB_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_U0_2805_5: { auto* b = static_cast<B_8266_U0_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_U1_2805_5: { auto* b = static_cast<B_8266_U1_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_DM_2805_5: { auto* b = static_cast<B_8266_DM_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_BB_2805_5: { auto* b = static_cast<B_8266_BB_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_U0_SM16825_5: { auto* b = static_cast<B_8266_U0_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_U1_SM16825_5: { auto* b = static_cast<B_8266_U1_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_DM_SM16825_5: { auto* b = static_cast<B_8266_DM_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); return true; }
++      case I_8266_BB_SM16825_5: { auto* b = static_cast<B_8266_BB_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); return true; }
++    #endif
++    #ifdef ARDUINO_ARCH_ESP32
++      case I_32_RN_FW6_5: { auto* b = static_cast<B_32_RN_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_32_RN_2805_5: { auto* b = static_cast<B_32_RN_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); return true; }
++      case I_32_RN_SM16825_5: { auto* b = static_cast<B_32_RN_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); return true; }
++      #ifndef CONFIG_IDF_TARGET_ESP32C3
++      case I_32_I2_FW6_5:
++        if (_useParallelI2S) { auto* b = static_cast<B_32_IP_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); }
++        else                 { auto* b = static_cast<B_32_I2_FW6_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); }
++        return true;
++      case I_32_I2_2805_5:
++        if (_useParallelI2S) { auto* b = static_cast<B_32_IP_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); }
++        else                 { auto* b = static_cast<B_32_I2_2805_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww(b->GetPixelColor(pix), bri)); }
++        return true;
++      case I_32_I2_SM16825_5:
++        if (_useParallelI2S) { auto* b = static_cast<B_32_IP_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); }
++        else                 { auto* b = static_cast<B_32_I2_SM16825_5*>(busPtr); b->SetPixelColor(pix, scaleRgbww80(b->GetPixelColor(pix), bri)); }
++        return true;
++      #endif
++    #endif
++      default: return false;
++    }
++  }
++
+   static void cleanup(void* busPtr, uint8_t busType) {
+     if (busPtr == nullptr) return;
+     switch (busType) {

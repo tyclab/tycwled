@@ -124,6 +124,7 @@ namespace PolyBus {
   void cleanup(void *, uint8_t) {}
   void setPixelColor(void *, uint8_t, unsigned pix, uint32_t c, uint8_t co, uint16_t = 0) { wire[pix] = c; order[pix] = co; }
   uint32_t getPixelColor(void *, uint8_t, unsigned pix, uint8_t) { return wire[pix]; }
+  bool scaleCCTPixel(void *, uint8_t, uint16_t, uint8_t) { return false; }
   void show(void *, uint8_t, bool) { ++shows; }
 }
 namespace BusManager { bool _useABL = true; uint16_t limit = 2800; uint16_t ablMilliampsMax() { return limit; } }

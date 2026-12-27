@@ -227,6 +227,12 @@ class Wled16:
                 return 500
             del self.files[name]
             return 200
+        if path == "/settings/2D":  # set.cpp handleSettingsSet, SUBPAGE_2D
+            if self.pin and not self.correct_pin:
+                return 401
+            if fields is not None and fields.get("SOMP") == "0" and not getattr(self, "refuses_2d", False):
+                (self.cfg.get("hw") or {}).get("led", {}).pop("matrix", None)
+            return 200
         assert path == "/settings/sec", path
         if fields is None:
             return 401 if self.pin and not self.correct_pin else 200

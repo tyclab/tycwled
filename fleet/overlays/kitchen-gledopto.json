@@ -1,0 +1,78 @@
+{
+  "id": {
+    "name": "TycKitchen",
+    "mdns": "tyckitchen"
+  },
+  "def": {
+    "ps": 0,
+    "on": false,
+    "bri": 128
+  },
+  "hw": {
+    "led": {
+      "total": 80,
+      "maxpwr": 2400,
+      "cct": false,
+      "cr": false,
+      "ic": false,
+      "cb": 0,
+      "fps": 42,
+      "rgbwm": 255,
+      "matrix": null,
+      "ins": [
+        {
+          "start": 0,
+          "len": 80,
+          "pin": [16],
+          "order": 65,
+          "rev": false,
+          "skip": 0,
+          "type": 28,
+          "ref": false,
+          "rgbwm": 0,
+          "freq": 0,
+          "maxpwr": 0,
+          "ledma": 50,
+          "drv": 0,
+          "text": ""
+        }
+      ]
+    }
+  },
+  "light": {
+    "gc": {
+      "bri": 1,
+      "col": 2.8,
+      "val": 2.8
+    }
+  },
+  "ota": {
+    "same-subnet": false
+  },
+  "um": {
+    "Syslog": {
+      "hostname": "tyckitchen"
+    }
+  },
+  "if": {
+    "sync": {
+      "recv": {
+        "bri": false,
+        "col": false,
+        "fx": false,
+        "pal": false,
+        "grp": 0,
+        "seg": false,
+        "sb": false
+      }
+    },
+    "live": {
+      "maxbri": true,
+      "no-gc": true,
+      "rlm": true
+    }
+  },
+  "eth": {
+    "type": 0
+  }
+}
