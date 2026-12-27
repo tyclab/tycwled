@@ -53,6 +53,12 @@
         "curtain/tycstation.gif"
       ]
     },
+    "dodeca": {
+      "image": "fleet_gledopto",
+      "cfg": ["fleet/overlays/kitchen-gledopto.json", "fleet/remotes.json"],
+      "presets": "fleet/overlays/kitchen-presets.json",
+      "files": []
+    },
     "couch": {
       "image": "fleet_esp32",
       "cfg": ["fleet/overlays/couch-domraem.json", "fleet/remotes.json"],

@@ -73,12 +73,25 @@ class CfgPayload(unittest.TestCase):
     def test_no_usermod_block_goes_out_without_a_usermod_override(self):
         self.assertNotIn("um", wledlab.cfg_payload(OVERRIDES, {**LAMP, "um": {"Syslog": {"host": "192.0.2.41"}}}))
 
+    def test_matrix_null_is_stripped_from_json_cfg_payload(self):
+        self.assertEqual(wledlab.cfg_payload({"hw": {"led": {"matrix": None}}}, LAMP), {})
+        body = wledlab.cfg_payload({"hw": {"led": {"matrix": None, "total": 80}}}, LAMP)
+        self.assertNotIn("matrix", body["hw"]["led"])
+        self.assertEqual(body["hw"]["led"]["total"], 80)
+        self.assertEqual(body["nw"], {"espnow": True, "linked_remote": ["00005e00530a"]})
+
 
 class CfgUnapplied(unittest.TestCase):
     def test_all_applied(self):
         after = {"light": {"gc": {"bri": 1, "col": 1, "val": 1}, "tr": {"dur": 7}},
                  "hw": {"led": {"maxpwr": 2800, "fps": 42, "total": 120}}, "ota": {"same-subnet": False}}
         self.assertEqual(wledlab.cfg_unapplied(OVERRIDES, after), [])
+
+    def test_matrix_null_matches_absent_and_flags_present_matrix(self):
+        want = {"hw": {"led": {"matrix": None}}}
+        self.assertEqual(wledlab.cfg_unapplied(want, {"hw": {"led": {"total": 80}}}), [])
+        self.assertEqual(wledlab.cfg_unapplied(want, {"hw": {"led": {"matrix": {"mpc": 2}}}}),
+                         ['hw.led.matrix: wanted null, lamp has {"mpc": 2}'])
 
     def test_changed_and_absent_paths_are_reported(self):
         after = {"light": {"gc": {"bri": 1, "col": 2.8, "val": 1}}, "hw": {"led": {"fps": 42}}, "ota": {"same-subnet": False}}

@@ -5,9 +5,10 @@ This directory builds firmware and packages lamp content into release bundles.
 in `lamps.yml`. Read `/tyclamps.json` and `/json/info` on a controller for its state.
 
 Controller addresses and hardware IDs are in the private inventory.
-The syslog host (the Loki `host` label) of each of the five fleet lamps is the first label of its host name in
+The syslog host (the Loki `host` label) of each of the six fleet lamps is the first label of its host name in
 the rollout repository's `lamps.yml`, which is also its mDNS name: `tyccouch`, `tycmoon`, `tycglorblinks`,
-`tycglorbrechts` and `tyccurtain` (the Tyc names since 2026-12-09).
+`tycglorbrechts`, `tyccurtain` and `tyckitchen` (the Tyc names since 2026-12-09; `tyckitchen` retains its
+enrolled bundle/credential key `dodeca`, distinct from the Exoy dodecahedrons `exoy_left`/`exoy_right`).
 
 Read the [colour contract](colour-contract.md) before changing colour content.
 
@@ -41,18 +42,20 @@ new WLED version can migrate its configuration schema on boot.
 Remove a patch only when the fleet's pinned
 release includes its fix.
 
-The Exoy and cube builds apply all six patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
+The Exoy and cube builds apply all seven patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
 tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
 repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
-that pin moves.
+that pin moves (`6007-rgbcct-readback-abl.patch` adds `PolyBus::scaleCCTPixel()`, which host harnesses mocking
+`PolyBus` around `BusDigital::applyBriLimit()` must stub).
 
-| Patch                                                                                                                    | Fixes                                                                                                                                                                | Upstream                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                                          | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
-| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid)                         | No upstream issue                                                                                                 |
-| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels                                   | No upstream issue or PR                                                                                           |
-| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                                                 | None named                                                                                                        |
-| [`build-vid.patch`](patches/build-vid.patch)                                                                             | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in | Fleet only                                                                                                        |
+| Patch                                                                                                                    | Fixes                                                                                                                                                                                                                                      | Upstream                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| [`5885-partial-config.patch`](patches/5885-partial-config.patch)                                                         | A partial `/json/cfg` write that loses paired remotes, FPS, global auto-white mode or gamma                                                                                                                                                | Pending [WLED #5885](https://github.com/wled/WLED/pull/5885), taken at `adffde4b8bf03f8a506ab0477a42b977215c3a34` |
+| [`6007-rgbcct-readback-abl.patch`](patches/6007-rgbcct-readback-abl.patch)                                               | `PolyBus::getPixelColor()` truncating 32-bit `RGBW32()` through `RgbwColor(uint8_t)` on 16-bit/RGBCCT buses (blacking out non-blue pixels under ABL) and `BusDigital::applyBriLimit()` losing per-pixel WW/CW ratio via global `Bus::_cct` | [WLED #6007](https://github.com/wled/WLED/issues/6007); fixed by buffer scaling on upstream `main`                |
+| [`image-heap-floor.patch`](patches/image-heap-floor.patch), [`image-file-buffer.patch`](patches/image-file-buffer.patch) | The Image effect's GIF decoder and open file taking the internal heap below WLED's 15 kB floor (the heap guard switched a GIF look to Solid)                                                                                               | No upstream issue                                                                                                 |
+| [`frozen-segment-reset.patch`](patches/frozen-segment-reset.patch)                                                       | Since WLED 16 (upstream `ee9ac947`, [WLED #4658](https://github.com/wled/WLED/pull/4658)) a reset blanks a frozen segment's pixels                                                                                                         | No upstream issue or PR                                                                                           |
+| [`beat88-strip-now.patch`](patches/beat88-strip-now.patch)                                                               | `beat88()` and the beat functions read `millis()` instead of `strip.now`, so sync and `tb` do not move stock effects                                                                                                                       | None named                                                                                                        |
+| [`build-vid.patch`](patches/build-vid.patch)                                                                             | `/json/info` reported the `VERSION` constant, which nothing in the image names for a tool to read: it now reports the one `WLED-VID-v1` record the image compiles in                                                                       | Fleet only                                                                                                        |
 
 Partial configuration writes must preserve
 paired remotes, FPS, global auto-white mode and gamma.

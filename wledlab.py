@@ -1736,13 +1736,24 @@ def _cmd_install(a, access=None):
                 sys.exit(f"cfg: {', '.join(planned)} would change and take effect only when the lamp connects, but it "
                          "plays a live stream: nothing written, run again when the show is over")
             shown = get(a.host, "/json/state") if planned and not a.reboot else None
-            post(a.host, "/json/cfg", payload); time.sleep(1)
+            if payload:
+                post(a.host, "/json/cfg", payload); time.sleep(1)
             after = get(a.host, "/json/cfg")
             # A locked lamp does not hear its OTA switches in that body: they go through the security form.
             switches = {k: v for k, v in overrides.get("ota", {}).items()
                         if k in OTA_SWITCHES and after.get("ota", {}).get(k, False) != v}
             if switches and access is not None:
                 access.write_security(after.get("ota", {}) | switches)
+                after = get(a.host, "/json/cfg")
+            # WLED 16.0.1 cfg.cpp ignores a null/absent hw.led.matrix; only POST /settings/2D SOMP=0 leaves 2D mode.
+            # Run after write_security because /settings/2D updates lastEditTime, which resets OP's 3 s cooldown.
+            if matrix_cleared(overrides) and (after.get("hw") or {}).get("led", {}).get("matrix"):
+                if access is not None:
+                    access.unlock()
+                status = settings_request(a.host, "/settings/2D", {"SOMP": "0"})
+                if status != 200:
+                    sys.exit(f"cfg: /settings/2D rejected 1D strip switch (SOMP=0, HTTP {status})")
+                time.sleep(1)
                 after = get(a.host, "/json/cfg")
             bad = cfg_unapplied(overrides, after)
             # The body carries the lamp's own remotes (cfg_payload), so a list that changed was dropped by the write;
@@ -1759,7 +1770,10 @@ def _cmd_install(a, access=None):
             connect = connect_only_changes(before, after)
             if connect and not a.reboot:
                 print("cfg:", ", ".join(connect), "changed and take effect only when the lamp connects: rebooting")
-                a.reboot, restart_look, booted = True, shown or get(a.host, "/json/state"), after.get("def", {})
+                a.reboot = True
+                if not geometry_changed(before, after):
+                    booted = after.get("def", {})
+                    restart_look = shown or get(a.host, "/json/state")
     if a.reboot:
         look_changed(looks)
         post(a.host, "/json/state", {"rb": True})
@@ -1883,6 +1897,23 @@ def _merged(base, over):
     return out
 
 
+def matrix_cleared(overrides):
+    """Whether `overrides` explicitly requests 1D strip mode via hw.led.matrix: null."""
+    led = (overrides.get("hw") or {}).get("led") if isinstance(overrides, dict) else None
+    return isinstance(led, dict) and "matrix" in led and led["matrix"] is None
+
+
+def geometry_changed(before, after):
+    """Whether LED 2D/1D mode or bus output layout/types changed, making pre-cfg segments incompatible."""
+    def shape(cfg):
+        led = (cfg.get("hw") or {}).get("led") if isinstance(cfg, dict) else None
+        led = led if isinstance(led, dict) else {}
+        ins = tuple((b.get("start"), b.get("len"), b.get("type"))
+                    for b in (led.get("ins") or ()) if isinstance(b, dict))
+        return bool(led.get("matrix")), ins
+    return shape(before) != shape(after)
+
+
 def cfg_payload(overrides, current):
     """The /json/cfg body for `overrides` on a lamp whose cfg reads `current`.
 
@@ -1895,6 +1926,14 @@ def cfg_payload(overrides, current):
     that reads a missing key as its default (syslog_events.cpp: host, port, hostname) resets
     it. So an override's "um" goes out over the lamp's own usermod blocks."""
     payload = json.loads(json.dumps(overrides))
+    if matrix_cleared(payload):
+        del payload["hw"]["led"]["matrix"]
+        if not payload["hw"]["led"]:
+            del payload["hw"]["led"]
+        if not payload["hw"]:
+            del payload["hw"]
+    if not payload:
+        return payload
     nw = current.get("nw") if isinstance(current, dict) else None
     if "nw" not in payload and isinstance(nw, dict):
         carry = {k: nw[k] for k in ("espnow", "linked_remote") if k in nw}
@@ -1939,6 +1978,9 @@ def cfg_unapplied(overrides, after):
         if isinstance(want, dict):
             for k, v in want.items():
                 walk(path + [k], v, got.get(k, missing) if isinstance(got, dict) else missing)
+        elif path == ["hw", "led", "matrix"] and want is None:
+            if got is not missing and got is not None:
+                out.append(f"hw.led.matrix: wanted null, lamp has {json.dumps(got)}")
         elif want != got:
             out.append(f"{'.'.join(path)}: wanted {json.dumps(want)}, lamp has "
                        f"{'<absent>' if got is missing else json.dumps(got)}")

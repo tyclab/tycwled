@@ -53,9 +53,9 @@
   },
   "families": {
     "curtain-couch-moon": {
-      "lamps": ["TycCurtain", "TycCouch", "TycMoon"],
+      "lamps": ["TycCurtain", "TycCouch", "TycMoon", "TycKitchen"],
       "fleet_envs": ["fleet_gledopto", "fleet_esp32"],
-      "image": "fleet_gledopto (TycCurtain) and fleet_esp32 (TycCouch, TycMoon): WLED 16.0.1 with the patches of fleet/patches, none of which moves the table",
+      "image": "fleet_gledopto (TycCurtain, TycKitchen) and fleet_esp32 (TycCouch, TycMoon): WLED 16.0.1 with the patches of fleet/patches, none of which moves the table",
       "cfg": {
         "light.gc.bri": 1,
         "light.gc.col": 2.8,
@@ -66,7 +66,8 @@
       "cfg_files": [
         "curtain/h70b5-gledopto.json",
         "fleet/overlays/couch-domraem.json",
-        "fleet/overlays/moon.json"
+        "fleet/overlays/moon.json",
+        "fleet/overlays/kitchen-gledopto.json"
       ],
       "unpinned": [],
       "info": { "product": "FOSS", "gamma": null },
@@ -301,7 +302,6 @@
   "cfg_files_outside": {
     "fleet/remotes.json": "the remotes every lamp of the bundle gets after its own cfg files",
     "fleet/overlays/spare3-gledopto.json": "a spare controller: no lamp, in no bundle",
-    "fleet/overlays/spare4-gledopto.json": "a spare controller: no lamp, in no bundle",
     "fleet/overlays/spare5-domraem.json": "a spare controller: no lamp, in no bundle",
     "fleet/overlays/spare6-domraem.json": "a spare controller: no lamp, in no bundle"
   },
