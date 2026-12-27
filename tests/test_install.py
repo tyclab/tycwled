@@ -82,6 +82,9 @@ class Lamp:
             raise FileNotFoundError(name)
         return self.files[name]
 
+    def read_file(self, host, name, timeout=10):
+        return self.files.get(name)
+
     def settings_request(self, host, path, fields=None):
         if path.startswith("/edit?"):
             # This lamp's file system takes writes without the PIN, as its uploads do.
@@ -204,7 +207,7 @@ class Install(unittest.TestCase):
                        "4": {"n": "Loop", "seg": [segment(53, "squid-eyes.gif")]}}, f)
         self.args = SimpleNamespace(host="lamp", ledmap=None, palette=None, cfg=None, reboot=False, effects=None, remote=None, presets=self.presets,
                                     file=[os.path.join(ROOT, "curtain", "squid-eyes.gif")], restore=True)
-        for name in ("upload", "readback", "get", "post", "live", "settings_request"):
+        for name in ("upload", "readback", "read_file", "get", "post", "live", "settings_request"):
             patcher = patch.object(wledlab, name, getattr(self.lamp, name))
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -305,8 +308,9 @@ class Install(unittest.TestCase):
                 needs, body = wledlab.cfg_requirements(overlay)
                 self.assertEqual(needs, {"exoy_output": "original-direct"})
                 self.assertNotIn("wledlab", body)
-                # The mock lamp keeps only some keys: the overlay is new to it before the write and lands after it.
-                with patch.object(wledlab, "cfg_unapplied", side_effect=[["um.Exoy.orig_limit"], []]):
+                # The mock lamp keeps only some keys: the overlay is new to it before the write and lands after it
+                # (including after the connect-only restart for id.mdns).
+                with patch.object(wledlab, "cfg_unapplied", side_effect=[["um.Exoy.orig_limit"], [], []]):
                     wledlab._cmd_install(self.args)
                 written = [c[1] for c in self.lamp.calls if c[0] == "post" and "um" in c[1]]  # the /json/cfg body
                 self.assertEqual(len(written), 1)
@@ -689,9 +693,52 @@ class Install(unittest.TestCase):
                 setattr(lamp, flag, True)
                 with patch.object(wledlab, "get", side_effect=lamp.get), \
                         patch.object(wledlab, "post", side_effect=lamp.post), \
+                        patch.object(wledlab, "read_file", side_effect=lamp.read_file), \
                         patch.object(wledlab, "settings_request", side_effect=lamp.settings_request), \
                         self.assertRaisesRegex(SystemExit, pattern):
                     wledlab._cmd_install(self.args)
+
+    def test_matrix_null_waits_for_sec_flash_write_before_2d_and_fails_when_flash_keeps_matrix(self):
+        self.lamp.cfg["hw"]["led"]["matrix"] = {"mpc": 2, "panels": [{"w": 30, "h": 16, "x": 0, "y": 0}]}
+        self.cfg_file({"id": {"mdns": "tyckitchen"}, "ota": {"same-subnet": False}, "hw": {"led": {"matrix": None}}})
+        access = wledlab.SettingsAccess("lamp", {"pin": PIN, "ota_password": OTA_PASSWORD})
+        reads = []
+
+        def read_file(host, name, timeout=10):
+            if name != "/cfg.json":
+                return self.lamp.files.get(name)
+            reads.append(len(self.lamp.calls))
+            # First /cfg.json poll after /settings/sec still has same-subnet: true (flash write in progress);
+            # second poll reflects same-subnet: false, unblocking /settings/2D; after /settings/2D, flash stays stuck
+            # with matrix (simulating the lost configNeedsWrite race).
+            disk = copy.deepcopy(self.lamp.cfg)
+            if len(reads) == 1:
+                disk["ota"]["same-subnet"] = True
+            disk["hw"]["led"]["matrix"] = {"mpc": 2, "panels": [{"w": 30, "h": 16, "x": 0, "y": 0}]}
+            return json.dumps(disk).encode()
+
+        with patch.object(wledlab, "read_file", side_effect=read_file), \
+                self.assertRaisesRegex(SystemExit, "still holds hw.led.matrix"):
+            wledlab._cmd_install(self.args, access)
+        two_d_idx = next(i for i, c in enumerate(self.lamp.calls) if c == ("2d", {"SOMP": "0"}))
+        self.assertGreaterEqual(len([r for r in reads if r <= two_d_idx]), 2)
+        self.assertEqual(self.lamp.restarts, 0)
+
+    def test_cfg_reboot_fails_when_override_reverts_after_restart(self):
+        self.lamp.cfg["hw"]["led"]["matrix"] = {"mpc": 2, "panels": [{"w": 30, "h": 16, "x": 0, "y": 0}]}
+        self.cfg_file({"id": {"mdns": "tyckitchen"}, "hw": {"led": {"matrix": None}}})
+        access = wledlab.SettingsAccess("lamp", {"pin": PIN, "ota_password": OTA_PASSWORD})
+        orig_post = self.lamp.post
+
+        def post_revert(host, path, body):
+            orig_post(host, path, body)
+            if body.get("rb"):
+                self.lamp.cfg["hw"]["led"]["matrix"] = {"mpc": 2, "panels": [{"w": 30, "h": 16, "x": 0, "y": 0}]}
+
+        with patch.object(wledlab, "post", side_effect=post_revert), \
+                self.assertRaisesRegex(SystemExit, "did not survive reboot"):
+            wledlab._cmd_install(self.args, access)
+        self.assertEqual(self.lamp.restarts, 1)
 
 
 if __name__ == "__main__":

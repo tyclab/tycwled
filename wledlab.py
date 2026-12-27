@@ -1715,6 +1715,7 @@ def _cmd_install(a, access=None):
                 print("previous presets put back:", "OK" if upload_presets(a.host, held) else "FAILED")
             sys.exit("presets.json did not arrive on the lamp as written")
     stop_point()
+    applied_overrides = None
     if a.cfg:
         needs, overrides = cfg_requirements(json.load(open(a.cfg)))
         if needs:
@@ -1729,6 +1730,7 @@ def _cmd_install(a, access=None):
             # runs finalizeInit), and every effect starts over: what the lamp already reads back is not written.
             print("cfg: already as written")
         else:
+            applied_overrides = overrides
             payload = cfg_payload(overrides, before)
             planned = connect_only_planned(before, payload)
             # Refused before anything is written, so a run after the show still sees the change and restarts.
@@ -1744,6 +1746,12 @@ def _cmd_install(a, access=None):
                         if k in OTA_SWITCHES and after.get("ota", {}).get(k, False) != v}
             if switches and access is not None:
                 access.write_security(after.get("ota", {}) | switches)
+                if matrix_cleared(overrides) and (after.get("hw") or {}).get("led", {}).get("matrix"):
+                    # Wait for /settings/sec's flash write to settle before /settings/2D on unpatched 16.0.1
+                    # (cfg.cpp:839 clears configNeedsWrite after writing flash, dropping a concurrent /settings/2D).
+                    if wait_cfg_persisted(a.host, lambda d: all(
+                            d.get("ota", {}).get(k, False) == v for k, v in switches.items())) is None:
+                        time.sleep(1)
                 after = get(a.host, "/json/cfg")
             # WLED 16.0.1 cfg.cpp ignores a null/absent hw.led.matrix; only POST /settings/2D SOMP=0 leaves 2D mode.
             # Run after write_security because /settings/2D updates lastEditTime, which resets OP's 3 s cooldown.
@@ -1753,7 +1761,11 @@ def _cmd_install(a, access=None):
                 status = settings_request(a.host, "/settings/2D", {"SOMP": "0"})
                 if status != 200:
                     sys.exit(f"cfg: /settings/2D rejected 1D strip switch (SOMP=0, HTTP {status})")
-                time.sleep(1)
+                disk = wait_cfg_persisted(a.host, lambda d: not (d.get("hw") or {}).get("led", {}).get("matrix"))
+                if disk is None:
+                    time.sleep(1)
+                elif (disk.get("hw") or {}).get("led", {}).get("matrix"):
+                    sys.exit("cfg: /settings/2D cleared matrix in RAM, but /cfg.json on flash still holds hw.led.matrix")
                 after = get(a.host, "/json/cfg")
             bad = cfg_unapplied(overrides, after)
             # The body carries the lamp's own remotes (cfg_payload), so a list that changed was dropped by the write;
@@ -1785,6 +1797,13 @@ def _cmd_install(a, access=None):
                 pass
         if access is not None:
             access.unlock()  # the restart closed the PIN session (wled.h correctPIN); what follows may need it
+        if applied_overrides is not None:
+            after_reboot = cfg_unapplied(applied_overrides, get(a.host, "/json/cfg"))
+            if after_reboot:
+                print("cfg after reboot: MISMATCH")
+                for b in after_reboot:
+                    print("  ", b)
+                sys.exit("cfg overrides did not survive reboot")
     # A restart lands on the boot state; a recall puts the look back itself (--restore), otherwise this does.
     if restart_look is not None and not recall and not restore_look(
             a.host, restart_look, change=boot_change(restart_look, booted, presets_now(a.host)), looks=looks):
@@ -1895,6 +1914,30 @@ def _merged(base, over):
     for k, v in over.items():
         out[k] = _merged(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else json.loads(json.dumps(v))
     return out
+
+
+def wait_cfg_persisted(host, predicate, attempts=10, interval=0.5):
+    """Poll /cfg.json on flash until `predicate(cfg)` holds; returns the last parsed dict or None if 404/unreadable."""
+    last = None
+    for attempt in range(attempts):
+        try:
+            raw = read_file(host, "/cfg.json")
+        except (OSError, http.client.HTTPException):
+            raw = b""
+        else:
+            if raw is None:
+                return None
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            last = parsed
+            if predicate(last):
+                return last
+        if attempt < attempts - 1:
+            time.sleep(interval)
+    return last
 
 
 def matrix_cleared(overrides):
