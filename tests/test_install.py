@@ -657,26 +657,31 @@ class Install(unittest.TestCase):
         wledlab._cmd_install(self.args)
         self.assertEqual(self.lamp.state["seg"][0]["n"], "squid-eyes.gif")
 
-    def test_matrix_null_clears_2d_via_settings_2d_and_skips_incompatible_look_restore(self):
-        self.lamp.open = True
+    def test_matrix_null_and_ota_switch_on_pin_locked_lamp_run_security_before_2d(self):
         self.lamp.cfg["hw"]["led"]["matrix"] = {"mpc": 2, "panels": [{"w": 30, "h": 16, "x": 0, "y": 0}]}
         self.lamp.state = {"on": True, "bri": 200, "ps": -1, "pl": -1, "transition": 7,
                            "seg": [segment(0) | {"startY": 0, "stopY": 16, "col": [[253, 255, 0], [0, 0, 0], [0, 0, 0]]}]}
-        self.cfg_file({"id": {"mdns": "tyckitchen"}, "hw": {"led": {"total": 80, "matrix": None,
-                       "ins": [{"start": 0, "len": 80, "pin": [16], "type": 28, "order": 65, "maxpwr": 0, "ledma": 50}]}}})
-        wledlab._cmd_install(self.args)
-        self.assertIn(("2d", {"SOMP": "0"}), self.lamp.calls)
+        self.cfg_file({"id": {"mdns": "tyckitchen"}, "ota": {"same-subnet": False},
+                       "hw": {"led": {"matrix": None,
+                                      "ins": [{"start": 0, "len": 80, "pin": [16], "type": 28, "order": 65,
+                                               "maxpwr": 0, "ledma": 50}]}}})
+        access = wledlab.SettingsAccess("lamp", {"pin": PIN, "ota_password": OTA_PASSWORD})
+        wledlab._cmd_install(self.args, access)
+        sec_idx = max(i for i, c in enumerate(self.lamp.calls) if c[0] == "sec" and "OP" in c[1])
+        two_d_idx = next(i for i, c in enumerate(self.lamp.calls) if c == ("2d", {"SOMP": "0"}))
+        self.assertLess(sec_idx, two_d_idx)
         self.assertNotIn("matrix", self.lamp.cfg["hw"]["led"])
+        self.assertFalse(self.lamp.cfg["ota"]["same-subnet"])
         self.assertEqual(self.lamp.restarts, 1)
         # Re-running on the now-1D lamp is a no-op and does not touch /settings/2D again.
         self.lamp.calls = []
         self.args.reboot = False
-        wledlab._cmd_install(self.args)
+        wledlab._cmd_install(self.args, access)
         self.assertEqual(self.lamp.calls, [])
 
     def test_matrix_null_fails_when_settings_2d_rejects_or_matrix_persists(self):
         self.cfg_file({"hw": {"led": {"matrix": None}}})
-        for flag, pattern in (("refuses_2d", "/settings/2D rejected"), ("ignores_2d", "cfg overrides did not land")):
+        for flag, pattern in (("refuses_2d", r"/settings/2D rejected .*HTTP 500"), ("ignores_2d", "cfg overrides did not land")):
             with self.subTest(flag=flag):
                 lamp = Lamp()
                 lamp.open = True

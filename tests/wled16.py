@@ -230,7 +230,9 @@ class Wled16:
         if path == "/settings/2D":  # set.cpp handleSettingsSet, SUBPAGE_2D
             if self.pin and not self.correct_pin:
                 return 401
-            if fields is not None and fields.get("SOMP") == "0" and not getattr(self, "refuses_2d", False):
+            if getattr(self, "refuses_2d", False):
+                return 500
+            if fields is not None and fields.get("SOMP") == "0" and not getattr(self, "ignores_2d", False):
                 (self.cfg.get("hw") or {}).get("led", {}).pop("matrix", None)
             return 200
         assert path == "/settings/sec", path

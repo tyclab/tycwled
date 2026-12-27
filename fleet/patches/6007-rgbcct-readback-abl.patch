@@ -6,7 +6,7 @@ index 1ba808d..a486701 100644
      unsigned hwLen = _len;
      if (_type == TYPE_WS2812_1CH_X3) hwLen = NUM_ICS_WS2812_1CH_3X(_len); // only needs a third of "RGB" LEDs for NeoPixelBus
      for (unsigned i = 0; i < hwLen; i++) {
-+      if (PolyBus::scaleCCTPixel(_busPtr, _iType, i + _skip, newBri)) continue;
++      if (hasCCT() && PolyBus::scaleCCTPixel(_busPtr, _iType, i + _skip, newBri)) continue;
        uint8_t co = _colorOrderMap.getPixelColorOrder(i+_start, _colorOrder); // need to revert color order for correct color scaling and CCT calc in case white is swapped
        uint32_t c = PolyBus::getPixelColor(_busPtr, _iType, i, co); // Note: if ABL would be calculated as a seperate loop (as it was before) it is slower but could use original color, making it more color-accurate
        if (hasCCT()) {
@@ -107,7 +107,7 @@ index 15b5b0a..125b63a 100644
        #endif
      #endif
        case I_HS_DOT_3: col = (static_cast<B_HS_DOT_3*>(busPtr))->GetPixelColor(pix); break;
-@@ -1012,6 +1012,82 @@ class PolyBus {
+@@ -1012,6 +1012,86 @@ class PolyBus {
      return 0;
    }
  
@@ -126,11 +126,13 @@ index 15b5b0a..125b63a 100644
 +    if (bri == 255) return c;
 +    const uint8_t maxRgb = (c.R > c.G) ? ((c.R > c.B) ? c.R : c.B) : ((c.G > c.B) ? c.G : c.B);
 +    const uint8_t maxW = (c.WW > c.CW) ? c.WW : c.CW;
-+    c.R  = scaleChan8(c.R,  bri, maxRgb >> 2);
-+    c.G  = scaleChan8(c.G,  bri, maxRgb >> 2);
-+    c.B  = scaleChan8(c.B,  bri, maxRgb >> 2);
-+    c.WW = scaleChan8(c.WW, bri, maxW >> 2);
-+    c.CW = scaleChan8(c.CW, bri, maxW >> 2);
++    const uint8_t thrRgb = (maxRgb >> 2) + 1;
++    const uint8_t thrW = (maxW >> 2) + 1;
++    c.R  = scaleChan8(c.R,  bri, thrRgb);
++    c.G  = scaleChan8(c.G,  bri, thrRgb);
++    c.B  = scaleChan8(c.B,  bri, thrRgb);
++    c.WW = scaleChan8(c.WW, bri, thrW);
++    c.CW = scaleChan8(c.CW, bri, thrW);
 +    return c;
 +  }
 +
@@ -139,11 +141,13 @@ index 15b5b0a..125b63a 100644
 +    if (bri == 255) return c;
 +    const uint16_t maxRgb = (c.R > c.G) ? ((c.R > c.B) ? c.R : c.B) : ((c.G > c.B) ? c.G : c.B);
 +    const uint16_t maxW = (c.WW > c.CW) ? c.WW : c.CW;
-+    c.R  = scaleChan16(c.R,  bri, maxRgb >> 2);
-+    c.G  = scaleChan16(c.G,  bri, maxRgb >> 2);
-+    c.B  = scaleChan16(c.B,  bri, maxRgb >> 2);
-+    c.WW = scaleChan16(c.WW, bri, maxW >> 2);
-+    c.CW = scaleChan16(c.CW, bri, maxW >> 2);
++    const uint16_t thrRgb = (maxRgb >> 2) + 257;
++    const uint16_t thrW = (maxW >> 2) + 257;
++    c.R  = scaleChan16(c.R,  bri, thrRgb);
++    c.G  = scaleChan16(c.G,  bri, thrRgb);
++    c.B  = scaleChan16(c.B,  bri, thrRgb);
++    c.WW = scaleChan16(c.WW, bri, thrW);
++    c.CW = scaleChan16(c.CW, bri, thrW);
 +    return c;
 +  }
 +

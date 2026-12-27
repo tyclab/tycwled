@@ -10,8 +10,7 @@
   },
   "hw": {
     "led": {
-      "total": 80,
-      "maxpwr": 2400,
+      "maxpwr": 2000,
       "cct": false,
       "cr": false,
       "ic": false,
@@ -37,6 +36,11 @@
           "text": ""
         }
       ]
+    },
+    "relay": {
+      "pin": 18,
+      "rev": false,
+      "odrain": false
     }
   },
   "light": {
@@ -50,6 +54,9 @@
     "same-subnet": false
   },
   "um": {
+    "AudioReactive": {
+      "enabled": false
+    },
     "Syslog": {
       "hostname": "tyckitchen"
     }

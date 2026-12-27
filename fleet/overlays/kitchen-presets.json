@@ -196,6 +196,55 @@
       { "stop": 0 }
     ]
   },
+  "5": {
+    "on": true,
+    "transition": 7,
+    "mainseg": 0,
+    "n": "Night Warm",
+    "seg": [
+      {
+        "id": 0,
+        "start": 0,
+        "stop": 80,
+        "grp": 1,
+        "spc": 0,
+        "of": 0,
+        "on": true,
+        "frz": false,
+        "bri": 255,
+        "cct": 0,
+        "set": 0,
+        "col": [
+          [0, 0, 0, 40],
+          [0, 0, 0, 0],
+          [0, 0, 0, 0]
+        ],
+        "fx": 0,
+        "sx": 128,
+        "ix": 128,
+        "pal": 0,
+        "c1": 128,
+        "c2": 128,
+        "c3": 16,
+        "sel": true,
+        "rev": false,
+        "mi": false,
+        "o1": false,
+        "o2": false,
+        "o3": false,
+        "si": 0,
+        "m12": 0,
+        "bm": 0
+      },
+      { "stop": 0 },
+      { "stop": 0 },
+      { "stop": 0 },
+      { "stop": 0 },
+      { "stop": 0 },
+      { "stop": 0 },
+      { "stop": 0 }
+    ]
+  },
   "6": {
     "on": true,
     "transition": 7,

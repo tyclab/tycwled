@@ -7,7 +7,8 @@ in `lamps.yml`. Read `/tyclamps.json` and `/json/info` on a controller for its s
 Controller addresses and hardware IDs are in the private inventory.
 The syslog host (the Loki `host` label) of each of the six fleet lamps is the first label of its host name in
 the rollout repository's `lamps.yml`, which is also its mDNS name: `tyccouch`, `tycmoon`, `tycglorblinks`,
-`tycglorbrechts`, `tyccurtain` and `tyckitchen` (the Tyc names since 2026-12-09).
+`tycglorbrechts`, `tyccurtain` and `tyckitchen` (the Tyc names since 2026-12-09; `tyckitchen` retains its
+enrolled bundle/credential key `dodeca`, distinct from the Exoy dodecahedrons `exoy_left`/`exoy_right`).
 
 Read the [colour contract](colour-contract.md) before changing colour content.
 
@@ -44,7 +45,8 @@ release includes its fix.
 The Exoy and cube builds apply all seven patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
 tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
 repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
-that pin moves.
+that pin moves (`6007-rgbcct-readback-abl.patch` adds `PolyBus::scaleCCTPixel()`, which host harnesses mocking
+`PolyBus` around `BusDigital::applyBriLimit()` must stub).
 
 | Patch                                                                                                                    | Fixes                                                                                                                                                                                                                                      | Upstream                                                                                                          |
 | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |

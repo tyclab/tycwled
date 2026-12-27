@@ -184,7 +184,8 @@ int main() {
   assert(PolyBus::scaleCCTPixel(&fw, I_32_RN_FW6_5, 3, 200));
   assert(fw.wire[3][3] == 99 && fw.wire[3][4] == 100); // neutral white: no 50% double attenuation!
 
-  // 5. Extreme ABL dimming (bri=1) preserves dominant white channel and keeps black dark.
+  // 5. Extreme ABL dimming (bri=1) preserves dominant white channel, keeps black dark,
+  // and matches WLED color_fade's (max>>2)+1 threshold so very dark (1,1,1) drops rather than graying out.
   // ww=100, cw=10: (100*1 + 127)>>8 == 0, so only the dominant-channel floor preserves ww=1 while dropping cw=0.
   PolyBus::setPixelColorFw6(&fw, 4, RGBW32(0, 0, 0, 255), order, 0x0A << 8 | 0x64);
   assert(PolyBus::scaleCCTPixel(&fw, I_32_RN_FW6_5, 4, 1));
@@ -192,8 +193,11 @@ int main() {
   PolyBus::setPixelColorFw6(&fw, 5, RGBW32(0, 0, 0, 0), order, 0);
   assert(PolyBus::scaleCCTPixel(&fw, I_32_RN_FW6_5, 5, 1));
   assert(fw.wire[5][0] == 0 && fw.wire[5][1] == 0 && fw.wire[5][2] == 0 && fw.wire[5][3] == 0 && fw.wire[5][4] == 0);
+  PolyBus::setPixelColorFw6(&fw, 6, RGBW32(1, 1, 1, 0), order, 0);
+  assert(PolyBus::scaleCCTPixel(&fw, I_32_RN_FW6_5, 6, 1));
+  assert(fw.wire[6][0] == 0 && fw.wire[6][1] == 0 && fw.wire[6][2] == 0);
 
-  // 6. Verify 16-bit SM16825 readback (/257) and 16-bit scaleCCTPixel (zero overflow).
+  // 6. Verify 16-bit SM16825 readback (/257) and 16-bit scaleCCTPixel (zero overflow), plus I2S/parallel I2S paths.
   // 32768/257 == 127 while uint8_t(32768) == 0, so truncating without /257 fails.
   B_32_RN_SM16825_5 sm;
   sm.SetPixelColor(0, Rgbww80Color(65535, 32768, 0, 65535, 0));
@@ -201,6 +205,23 @@ int main() {
   assert(PolyBus::scaleCCTPixel(&sm, I_32_RN_SM16825_5, 0, 200));
   Rgbww80Color smScaled = sm.GetPixelColor(0);
   assert(smScaled.R == 51199 && smScaled.WW == 51199 && smScaled.CW == 0 && smScaled.B == 0);
+  for (bool parallel : {false, true}) {
+    PolyBus::_useParallelI2S = parallel;
+    BusFw6 i2sFw;
+    PolyBus::setPixelColorFw6(&i2sFw, 0, RGBW32(0, 0, 0, 255), order, 0x00FF);
+    assert(PolyBus::scaleCCTPixel(&i2sFw, I_32_I2_FW6_5, 0, 200));
+    assert(i2sFw.wire[0][3] == 199 && i2sFw.wire[0][4] == 0);
+    B_32_I2_2805_5 i2s2805;
+    i2s2805.SetPixelColor(0, RgbwwColor(200, 0, 0, 200, 0));
+    assert(PolyBus::scaleCCTPixel(&i2s2805, I_32_I2_2805_5, 0, 200));
+    RgbwwColor s2805 = i2s2805.GetPixelColor(0);
+    assert(s2805.R == 156 && s2805.WW == 156 && s2805.CW == 0);
+    B_32_I2_SM16825_5 i2sSm;
+    i2sSm.SetPixelColor(0, Rgbww80Color(65535, 0, 0, 65535, 0));
+    assert(PolyBus::scaleCCTPixel(&i2sSm, I_32_I2_SM16825_5, 0, 200));
+    assert(i2sSm.GetPixelColor(0).WW == 51199);
+  }
+  PolyBus::_useParallelI2S = false;
 
   // 7. Non-CCT bus returns false from scaleCCTPixel so ordinary ABL loop handles it.
   B_32_RN_UCS_3 ucs3;
@@ -258,7 +279,7 @@ class Fw1906AblPatch(unittest.TestCase):
         i2s_cases = [line for line in scale_methods.splitlines() if re.match(r"\s*case I_32_I2_(FW6_5|2805_5|SM16825_5):", line)]
         self.assertEqual(len(i2s_cases), 3)
         bm_added = added_lines(self.text, "wled00/bus_manager.cpp")
-        self.assertEqual(bm_added, ["      if (PolyBus::scaleCCTPixel(_busPtr, _iType, i + _skip, newBri)) continue;"])
+        self.assertEqual(bm_added, ["      if (hasCCT() && PolyBus::scaleCCTPixel(_busPtr, _iType, i + _skip, newBri)) continue;"])
 
     def test_host_cpp_passes_and_catches_four_planted_faults(self):
         get_cases, scale_methods = extract_from_patch(self.text)

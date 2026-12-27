@@ -1739,17 +1739,21 @@ def _cmd_install(a, access=None):
             if payload:
                 post(a.host, "/json/cfg", payload); time.sleep(1)
             after = get(a.host, "/json/cfg")
-            # WLED 16.0.1 cfg.cpp ignores a null/absent hw.led.matrix; only POST /settings/2D SOMP=0 leaves 2D mode.
-            if matrix_cleared(overrides) and (after.get("hw") or {}).get("led", {}).get("matrix"):
-                if settings_request(a.host, "/settings/2D", {"SOMP": "0"}) != 200:
-                    sys.exit("cfg: /settings/2D rejected 1D strip switch (SOMP=0)")
-                time.sleep(1)
-                after = get(a.host, "/json/cfg")
             # A locked lamp does not hear its OTA switches in that body: they go through the security form.
             switches = {k: v for k, v in overrides.get("ota", {}).items()
                         if k in OTA_SWITCHES and after.get("ota", {}).get(k, False) != v}
             if switches and access is not None:
                 access.write_security(after.get("ota", {}) | switches)
+                after = get(a.host, "/json/cfg")
+            # WLED 16.0.1 cfg.cpp ignores a null/absent hw.led.matrix; only POST /settings/2D SOMP=0 leaves 2D mode.
+            # Run after write_security because /settings/2D updates lastEditTime, which resets OP's 3 s cooldown.
+            if matrix_cleared(overrides) and (after.get("hw") or {}).get("led", {}).get("matrix"):
+                if access is not None:
+                    access.unlock()
+                status = settings_request(a.host, "/settings/2D", {"SOMP": "0"})
+                if status != 200:
+                    sys.exit(f"cfg: /settings/2D rejected 1D strip switch (SOMP=0, HTTP {status})")
+                time.sleep(1)
                 after = get(a.host, "/json/cfg")
             bad = cfg_unapplied(overrides, after)
             # The body carries the lamp's own remotes (cfg_payload), so a list that changed was dropped by the write;
@@ -1766,8 +1770,9 @@ def _cmd_install(a, access=None):
             connect = connect_only_changes(before, after)
             if connect and not a.reboot:
                 print("cfg:", ", ".join(connect), "changed and take effect only when the lamp connects: rebooting")
-                a.reboot, booted = True, after.get("def", {})
+                a.reboot = True
                 if not geometry_changed(before, after):
+                    booted = after.get("def", {})
                     restart_look = shown or get(a.host, "/json/state")
     if a.reboot:
         look_changed(looks)
