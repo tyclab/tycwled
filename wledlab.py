@@ -267,6 +267,12 @@ def syslog_collector(credentials):
 OTA_SWITCHES = {"lock": "NO", "lock-wifi": "OW", "aota": "AO", "same-subnet": "SU"}
 
 
+def wled_major(version):
+    """The first number of a WLED version string (16 for "16.1.0"), or None."""
+    found = re.match(r"(\d+)\.", version) if isinstance(version, str) else None
+    return int(found[1]) if found else None
+
+
 class SettingsAccess:
     """WLED 16's PIN unlock is global; keep maintenance short and always relock."""
 
@@ -330,8 +336,8 @@ def settings_access(host, credentials_path=None):
 def cmd_secure(a):
     credentials = load_credentials(a.credentials_file)
     info, before = get(a.host, "/json/info"), get(a.host, "/json/cfg")
-    if info.get("ver") != "16.0.1" or info.get("mac", "").lower() != a.mac.replace(":", "").lower():
-        raise RuntimeError("REFUSED: security form reviewed only for WLED 16.0.1 and the specified MAC")
+    if wled_major(info.get("ver")) != 16 or info.get("mac", "").lower() != a.mac.replace(":", "").lower():
+        raise RuntimeError("REFUSED: security form reviewed only for WLED 16 and the specified MAC")
     presets = readback(a.host, "/presets.json")
     json.loads(presets)  # refuse a failed/HTML read before changing the lamp
     if settings_request(a.host, "/settings/lock") != 200:
@@ -366,8 +372,8 @@ def last_heard_remote(script):
 
 def cmd_remotes(a):
     info, before = get(a.host, "/json/info"), get(a.host, "/json/cfg")
-    if info.get("ver") != "16.0.1" or info.get("mac", "").lower() != a.mac.replace(":", "").lower():
-        raise RuntimeError("REFUSED: remotes reviewed only for WLED 16.0.1 and the specified MAC")
+    if wled_major(info.get("ver")) != 16 or info.get("mac", "").lower() != a.mac.replace(":", "").lower():
+        raise RuntimeError("REFUSED: remotes reviewed only for WLED 16 and the specified MAC")
     linked = before.get("nw", {}).get("linked_remote")
     linked = [linked] if isinstance(linked, str) else list(linked or [])
     wanted = None if a.link is None else [mac.replace(":", "").lower() for mac in a.link]
@@ -2478,8 +2484,8 @@ def _cmd_flash(a, access):
         sys.exit(f"{a.host} did not come back within {a.timeout}s -- stop, do not flash further lamps")
     if info1.get("mac") != info0.get("mac"):
         sys.exit("REFUSED: a different controller answered after OTA; no state was restored")
-    if a.cfg_migration and (info1.get("ver") != "16.0.1" or info1.get("release") != info0.get("release")):
-        sys.exit("firmware does not match the reviewed 16.0.1 migration; stop")
+    if a.cfg_migration and (wled_major(info1.get("ver")) != 16 or info1.get("release") != info0.get("release")):
+        sys.exit("firmware does not match the reviewed migration to WLED 16; stop")
     time.sleep(5)  # first boot after a flash rewrites cfg.json; read it after that settles
     if access:
         access.unlock()  # the restart closed the PIN session; it is open again before anything that needs it
@@ -2653,7 +2659,8 @@ def deploy_refusal(lamp, info, mac):
     """Why the lamp that answered with `info` must not get this part of the bundle, or None."""
     if info.get("mac", "").lower() != mac.replace(":", "").lower():
         return f"the controller's MAC is {info.get('mac')!r}, not {mac!r}"
-    if info.get("ver") != lamp["wled"]:
+    # A release of the bundle's major reads the lamp's cfg and presets, so a WLED bump rolls out like any image.
+    if wled_major(info.get("ver")) is None or wled_major(info.get("ver")) != wled_major(lamp["wled"]):
         return f"the lamp runs WLED {info.get('ver')!r}, the bundle is for {lamp['wled']!r}"
     norm = (lambda name: name[:-3] if isinstance(name, str) and name.endswith("_V4") else name)
     if norm(info.get("release")) != norm(lamp["release"]):

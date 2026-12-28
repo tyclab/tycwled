@@ -123,6 +123,16 @@ class Deploy(Rollout):
         self.assertLess(lamp.requests.index(unlocks(lamp)[0]), lamp.requests.index(done[0]))
         self.assertEqual(lamp.requests[-2:], [("SET", "/settings/lock", None), ("SET", "/settings/sec", None)])
 
+    def test_a_lamp_on_another_release_of_the_bundles_wled_major_is_flashed(self):
+        # A WLED bump rolls out like any image, and so does the way back: 16.0.0 and 16.1.0 lamps take a 16.0.1 bundle.
+        for ver in ("16.0.0", "16.1.0", "16.1.0-b2"):
+            with self.subTest(ver=ver):
+                lamp = self.moon()
+                lamp.ver = ver
+                line = self.deploy(lamp, self.b)
+                self.assertEqual((line["result"], line["flashed"], lamp.vid), ("deployed", True, NEW))
+                self.assert_locked(lamp)
+
     def test_snapshots_and_temporary_files_stay_in_the_workdir_and_a_default_one_goes(self):
         workdir = os.path.join(self.dir, "work")
         self.assertEqual(self.deploy(self.moon(), self.b, "--workdir", workdir)["result"], "deployed")
@@ -387,7 +397,9 @@ class Deploy(Rollout):
         bad = os.path.join(self.dir, "bad")
         cases = {
             "another controller": dict(mac="00:00:5e:00:53:02"),
-            "another WLED version": dict(ver="16.0.0"),
+            "a WLED of another major": dict(ver="0.15.3"),
+            "a WLED of a later major": dict(ver="17.0.0"),
+            "no WLED version": dict(ver=None),
             "another release": dict(release="ESP32_Ethernet"),
             "an image of another release": dict(bundle=dict(image_release="ESP32_Ethernet")),
             "an unknown schema": dict(bundle=dict(schema=2)),
