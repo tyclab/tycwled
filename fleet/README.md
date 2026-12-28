@@ -23,8 +23,8 @@ flowchart LR
 ## Build
 
 ```sh
-git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v16.0.1
-nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED-v16.0.1
+git clone --depth 1 --branch v16.1.0 https://github.com/wled/WLED.git ../WLED-v16.1.0
+nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED-v16.1.0
 ```
 
 Keep this checkout apart from any WLED clone used for upstream work: build.sh refuses
