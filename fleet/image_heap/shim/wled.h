@@ -106,6 +106,7 @@ class WS2812FX {
   WS2812FX();
   ~WS2812FX() { _segments.clear(); }
   void service();
+  uint8_t getActiveSegmentsNum() const;
   void purgeSegments();
   void resetSegments();
   void setTransitionMode(bool t);
