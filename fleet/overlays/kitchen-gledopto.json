@@ -10,7 +10,7 @@
   },
   "hw": {
     "led": {
-      "maxpwr": 2000,
+      "maxpwr": 2400,
       "cct": false,
       "cr": false,
       "ic": false,
