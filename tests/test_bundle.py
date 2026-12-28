@@ -16,7 +16,6 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "fleet"))
@@ -39,6 +38,7 @@ TABLE = {
         "spare": {"image": "img_a", "cfg": ["overlays/moon.json"], "presets": None, "files": []}}}
 FILES = {
     "fleet/build.sh": "#!/bin/sh\n",
+    "fleet/wled-tag": "v16.0.1\n",
     "fleet/patches/a.patch": "a\n",
     "usermods/fx/fx.cpp": "int fx;\n",
     "glorb/fx.cpp": "int glorb;\n",
@@ -78,25 +78,6 @@ IMAGES = {name: firmware(2612010, payload) for name, payload in IMAGE_PAYLOADS.i
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def setUpModule():
-    """The tool reads the WLED version from fleet/wled-tag beside itself; these tests give it one of their own."""
-    global _tag_folder, _tag_patch
-    _tag_folder = tempfile.mkdtemp(prefix="bundle-wled-tag-")
-    _tag_patch = mock.patch.object(bundle, "WLED_TAG", os.path.join(_tag_folder, "wled-tag"))
-    _tag_patch.start()
-    write_wled_tag("v16.0.1\n")
-
-
-def tearDownModule():
-    _tag_patch.stop()
-    shutil.rmtree(_tag_folder)
-
-
-def write_wled_tag(text):
-    with open(bundle.WLED_TAG, "w") as f:
-        f.write(text)
 
 
 def run(*argv):
@@ -614,12 +595,9 @@ class Refusals(unittest.TestCase):
 
     def test_a_table_that_names_a_wled_version_or_a_tag_file_that_holds_none_is_refused(self):
         self.assert_refused(Repo(self, dict(TABLE, wled="16.0.1")), ["names a WLED version", "fleet/wled-tag"])
-        self.addCleanup(write_wled_tag, "v16.0.1\n")
         for text in ("16.0.1\n", "v16.0\n", "main\n", ""):
-            write_wled_tag(text)
-            self.assert_refused(Repo(self), ["wled-tag", "no WLED release tag"])
-        os.remove(bundle.WLED_TAG)
-        self.assert_refused(Repo(self), ["no readable", "wled-tag"])
+            self.assert_refused(Repo(self, files={"fleet/wled-tag": text}), ["fleet/wled-tag", "no WLED release tag"])
+        self.assert_refused(Repo(self, files={"fleet/wled-tag": None}), ["fleet/wled-tag", "not tracked"])
 
     def test_an_unmet_wledlab_condition_fails_the_build(self):
         images = dict(IMAGES, img_b=firmware(2612010, b"image b without the gamma string"))
@@ -690,9 +668,11 @@ class Refusals(unittest.TestCase):
         repo = Repo(self)
         commit = repo.commit()
         before = run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1]
-        self.addCleanup(write_wled_tag, "v16.0.1\n")
-        write_wled_tag("v16.0.2\n")
-        self.assertNotEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1], before)
+        bumped = repo.commit({"fleet/wled-tag": "v16.0.2\n"})
+        self.assertNotEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", bumped)[1], before)
+        # Its text decides, not the file's place in the tree: the same tag again is the same source.
+        again = repo.commit({"fleet/wled-tag": "v16.0.1\n"})
+        self.assertEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", again)[1], before)
 
     def test_an_input_that_matches_no_tracked_file_fails(self):
         table = copy.deepcopy(TABLE)
@@ -997,7 +977,6 @@ class ReleaseWorkflow(unittest.TestCase):
         os.makedirs(os.path.join(repo.dir, "fleet"), exist_ok=True)
         shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(repo.dir, "fleet", "bundle.py"))
         shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(repo.dir, "wledlab.py"))
-        shutil.copyfile(bundle.WLED_TAG, os.path.join(repo.dir, "fleet", "wled-tag"))
         output = os.path.join(stub, "output")
         env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"], "GITHUB_EVENT_NAME": "push",
                             "GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "main", "GITHUB_SHA": commit,
