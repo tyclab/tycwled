@@ -211,6 +211,13 @@ Without a `ledmap.json` on the controller the cfg matrix applies: three 20 × 26
 x = 40 / 20 / 0 in output order, vertical, string 0 on the right, a 60 × 26 canvas of
 evenly spaced strings and rows.
 
+A realtime stream to the curtain addresses its LEDs, not its canvas: "Respect LED Maps" (`if.live.rlm`) is off, so
+pixel k of a DDP stream is LED k of the three outputs, 0 to 1559 (WLED 16.0.1 `FX.h:952-954`). The 1,296 canvas cells
+without an LED are not sent: a frame is 4 datagrams of 1440 bytes instead of 6. Effects, presets and GIFs keep the
+ledmap. Two things look wrong while a stream plays, and only then: Peek and `wledlab.py capture` lay the LEDs out as if
+they were canvas cells (`ws.cpp:231`), and a live override (`lor`) shows the lamp's own effect without the ledmap. A
+sender follows the setting: the lightshow reads it at every arm.
+
 The cable's 36 V and GND conductors and the three panels'
 converter boards stay as built; GND is shared between the controller and the panels.
 

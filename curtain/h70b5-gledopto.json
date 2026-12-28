@@ -128,7 +128,7 @@
     "live": {
       "maxbri": true,
       "no-gc": true,
-      "rlm": true
+      "rlm": false
     }
   },
   "eth": {
