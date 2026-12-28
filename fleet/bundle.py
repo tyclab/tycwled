@@ -31,10 +31,11 @@ import wledlab  # noqa: E402
 SCHEMA = 1
 FILES_ONLY_EXIT = 3
 TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})")
-# WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
-# FX.cpp at fleet/wled-tag; check_glorb_engine.py holds this against that source in every fleet_glorb build). Any
-# other id is a usermod's, and only the image's effect map vouches for it.
-WLED_EFFECTS = (223, frozenset({142, 169, 170, 171}))
+# WLED's own effect ids in an image that has an effect map: below FLEET_STOCK_FX_BELOW, which such an image is built
+# with (pinned-stock-effects.patch), without the slots setupEffectData leaves to usermods. check_glorb_engine.py
+# holds this against the compiled source in every fleet_glorb build. Any other id is a usermod's, and only the
+# image's effect map vouches for it.
+WLED_EFFECTS = (220, frozenset({142, 169, 170, 171}))
 WLED_TAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wled-tag")
 
 

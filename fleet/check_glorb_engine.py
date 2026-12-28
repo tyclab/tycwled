@@ -645,18 +645,25 @@ PORT_EFFECTS = (
 
 
 def mode_table(fx):
-    """WLED's own mode table as this build configures it: MODE_COUNT and the ids below it setupEffectData leaves free."""
+    """WLED's mode table as this build configures it: MODE_COUNT and the ids below it that WLED's own effects leave
+    free. addEffect takes none of them at or above FLEET_STOCK_FX_BELOW (pinned-stock-effects.patch)."""
     count = int(re.search(r"_modeCount\(\s*(\d+)\s*\)", fx).group(1))
     taken = {int(i) for i in re.findall(r"\baddEffect\(\s*(\d+)\s*,", function(fx, "WS2812FX::setupEffectData"))}
+    pin = re.search(r"\buint8_t\s+WS2812FX::addEffect\([^)]*\)\s*\{\s*if\s*\(\s*id\s*!=\s*255\s*&&\s*id\s*>=\s*(\d+)\s*\)\s*"
+                    r"return\s+255\s*;", fx)
+    if pin:
+        taken = {i for i in taken if i < int(pin.group(1))}
     return count, frozenset(i for i in range(1, count) if i not in taken)
 
 
 def check_stock_effects(fx, table):
-    """bundle.py checks the presets' effect ids against `table`; a WLED release that adds effects moves it."""
-    if mode_table(fx) != table:
-        count, free = mode_table(fx)
-        raise ValueError(f"WLED has {count} effect ids of its own and leaves {sorted(free)} free; fleet/bundle.py's "
-                         f"WLED_EFFECTS says {table[0]} and {sorted(table[1])}")
+    """bundle.py checks the presets' effect ids against `table`: WLED's own are the ids below its number without
+    its free ones, and the image has none above."""
+    below, free = table
+    count, left = mode_table(fx)
+    if left != free | frozenset(range(below, count)):
+        raise ValueError(f"WLED's mode table holds {count} ids and its own effects leave {sorted(left)} free; "
+                         f"fleet/bundle.py's WLED_EFFECTS says its own are below {below} without {sorted(free)}")
 
 
 def effect_ids(fx, glorb):
@@ -778,8 +785,8 @@ def verify(database):
     compile_and_run(COLOUR + BEAT_PRELUDE + function(preprocess(database, "util.cpp"), "beat88") + BEAT_DRIVER)
     import bundle  # noqa: E402 -- beside this script
     check_stock_effects(preprocess(database, "FX.cpp"), bundle.WLED_EFFECTS)
-    print(f"WLED's own effect ids are the {bundle.WLED_EFFECTS[0]} bundle.py checks presets against, "
-          f"{sorted(bundle.WLED_EFFECTS[1])} left free", flush=True)
+    print(f"WLED's own effects are the ids below {bundle.WLED_EFFECTS[0]} without {sorted(bundle.WLED_EFFECTS[1])}, "
+          "as bundle.py checks presets", flush=True)
     pinned = json.loads((Path(__file__).resolve().parents[1] / "glorb/wled16-port/effects.json").read_text())
     ids = check_effects(preprocess(database, "FX.cpp"), preprocess(database, "glorb_fx.cpp"), pinned)
     print(f"glorb_fx registers the {len(ids)} strings PORT_EFFECTS lists, string for string; the presets' effects are "
