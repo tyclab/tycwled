@@ -21,7 +21,7 @@
       "ins": [
         {
           "start": 0,
-          "len": 80,
+          "len": 48,
           "pin": [16],
           "order": 65,
           "rev": false,
