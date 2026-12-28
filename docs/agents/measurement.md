@@ -34,7 +34,8 @@ the [colour contract](../../fleet/colour-contract.md): read it before any statem
   segment applies the effect's own slider defaults.
 - The curtain answers `/json/live` with 501. Its websocket liveview (`wledlab.py capture`)
   arrives downsampled 2:1 per row (1428 cells) at about 10–12 Hz, so strobes above ~5 Hz
-  alias; Solid lights 27.3 % of those cells, so normalise coverage by that.
+  alias; Solid lights 27.3 % of those cells, so normalise coverage by that. A capture of a realtime
+  stream holds LEDs, not canvas cells (`if.live.rlm` off, [fleet README](../../fleet/README.md#configuration-and-wiring)).
 - Over a tunnel with a small MTU, large frames vanish without an error: DDP at 1440 data bytes
   per packet lit three rows, ≤ 1200 lit the panel, and `/json/info`, `/json/cfg`, `/json/eff`
   hang while `/json/state` works. Keep DDP packets ≤ 1200 bytes; use an HTTP client that sets
