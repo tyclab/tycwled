@@ -32,8 +32,10 @@ SCHEMA = 1
 FILES_ONLY_EXIT = 3
 TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})")
 # WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
-# FX.cpp at the version's tag). Any other id is a usermod's, and only the image's effect map vouches for it.
-WLED_EFFECTS = {"16.0.1": (220, frozenset({142, 169, 170, 171}))}
+# FX.cpp at fleet/wled-tag; check_glorb_engine.py holds this against that source in every fleet_glorb build). Any
+# other id is a usermod's, and only the image's effect map vouches for it.
+WLED_EFFECTS = (223, frozenset({142, 169, 170, 171}))
+WLED_TAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wled-tag")
 
 
 class BundleError(Exception):
@@ -107,12 +109,28 @@ def base_tree(directory):
     return Tree(directory, "HEAD", "base:") if directory else None
 
 
+def wled_version():
+    """The WLED release every family builds on: the tag in fleet/wled-tag of this tool's own checkout, which is this
+    repository for the fleet and the pinned base for a port, without its v."""
+    try:
+        with open(WLED_TAG) as f:
+            tag = f.read().strip()
+    except OSError as error:
+        raise BundleError(f"no readable {WLED_TAG} ({type(error).__name__})") from None
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise BundleError(f"{WLED_TAG} holds {tag!r}, no WLED release tag v<major>.<minor>.<patch>")
+    return tag[1:]
+
+
 def load_table(path):
     with open(path) as f:
         table = json.load(f)
-    for key in ("family", "wled", "images", "lamps"):
+    for key in ("family", "images", "lamps"):
         if key not in table:
             raise BundleError(f"{path} has no {key!r}")
+    if "wled" in table:
+        raise BundleError(f"{path} names a WLED version; the tool reads it from fleet/wled-tag of its own checkout")
+    table["wled"] = wled_version()
     if not table["images"] or not table["lamps"]:
         raise BundleError("a bundle needs nonempty images and lamps")
     if not re.fullmatch(r"[a-z]+", table["family"]):
@@ -373,9 +391,7 @@ def lamp_entries(table, sources, images, put):
             data = read(lamp["presets"])
             if image.get("effects"):
                 known = {int(fx) for fx in json.loads(read(image["effects"]))}
-                if table["wled"] not in WLED_EFFECTS:
-                    raise BundleError(f"no table of WLED {table['wled']}'s own effect ids to check {key}'s presets")
-                count, reserved = WLED_EFFECTS[table["wled"]]
+                count, reserved = WLED_EFFECTS
                 bad = []
                 for k, fx in effect_ids(json.loads(data)):
                     if isinstance(fx, bool) or not isinstance(fx, int):

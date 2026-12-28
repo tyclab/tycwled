@@ -1,7 +1,7 @@
 diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 --- a/wled00/FX_fcn.cpp
 +++ b/wled00/FX_fcn.cpp
-@@ -1339,6 +1339,9 @@ void WS2812FX::service() {
+@@ -1367,6 +1367,9 @@ void WS2812FX::service() {
    #endif
  
    _isServicing = true;
@@ -11,7 +11,7 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
    bool doShow = _triggered;    // true if ≥1 active segment was processed (and strip was not suspended mid-loop), or trigger received → triggers show()
    for (size_t i = 0; i < _segments.size(); i++) {
      Segment &seg = _segments[i];
-@@ -1379,6 +1382,9 @@ void WS2812FX::service() {
+@@ -1407,6 +1410,9 @@ void WS2812FX::service() {
        }
      }
    }
@@ -21,7 +21,7 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
    _segment_index = 0;     // segment index is only valid while effects are serviced
    _currentSegment = &_segments[0]; // safe fallback to prevent stale pointer - SEGMENT/SEGENV should not be used outside of the service loop
  
-@@ -1749,7 +1755,13 @@ void WS2812FX::show() {
+@@ -1780,7 +1786,13 @@ void WS2812FX::show() {
    // some buses send asynchronously and this method will return before
    // all of the data has been sent.
    // See https://github.com/Makuna/NeoPixelBus/wiki/ESP32-NeoMethods#neoesp32rmt-methods
@@ -35,9 +35,9 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
  
    if (diff > 0) { // skip calculation if no time has passed
      size_t fpsCurr = (1000 << FPS_CALC_SHIFT) / diff; // fixed point math
-@@ -2181,3 +2193,71 @@ const char JSON_palette_names[] PROGMEM = R"=====([
+@@ -2214,3 +2226,71 @@ const char JSON_palette_names[] PROGMEM = R"=====([
  "Semi Blue","Pink Candy","Red Reaf","Aqua Flash","Yelblu Hot","Lite Light","Red Flash","Blink Red","Red Shift","Red Tide",
- "Candy2","Traffic Light"
+ "Candy2","Traffic Light","Fireworks"
  ])=====";
 +
 +#ifdef LAMP_FRAME_TELEMETRY
@@ -118,7 +118,7 @@ diff --git a/wled00/fcn_declare.h b/wled00/fcn_declare.h
  
  /*
   * All globally accessible functions are declared here
-@@ -482,13 +483,13 @@ uint8_t perlin8(uint16_t x, uint16_t y, uint16_t z);
+@@ -508,13 +509,13 @@ uint8_t perlin8(uint16_t x, uint16_t y, uint16_t z);
  // 32bit inputs are used for speed and code size, limits don't work if inverted or out of range
  // inlining does save code size except for random(a,b) and 32bit random with limits
  #define random hw_random // replace arduino random()

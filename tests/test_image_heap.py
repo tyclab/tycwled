@@ -1,7 +1,7 @@
 """Heap verdict checks and host execution of extracted configured firmware source.
 
 ConfiguredSource requires a built fleet_esp32 compile database (IMAGE_HEAP_COMPILE_DB,
-default ../WLED-v16.0.1/compile_commands.json) and c++. It exercises allocation pressure,
+default ../WLED/compile_commands.json) and c++. It exercises allocation pressure,
 idle release and recovery in host heap models, not on a lamp.
 """
 import contextlib
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "fleet"))
 import check_image_heap as heap  # noqa: E402
 
-DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED-v16.0.1" / "compile_commands.json"))
+DATABASE = Path(os.environ.get("IMAGE_HEAP_COMPILE_DB", ROOT.parent / "WLED" / "compile_commands.json"))
 
 
 def new_side(path):
@@ -69,7 +69,7 @@ class Patches(unittest.TestCase):
             # A pull request runs the workflow on these paths; every push to main runs it (no paths filter).
             self.assertEqual(workflow.count(f"      - {path}\n"), 1, path)
         self.assertNotIn("paths", workflow.split("  pull_request:", 1)[0])
-        self.assertIn("python fleet/check_image_heap.py ../WLED-v16.0.1/compile_commands.json", workflow)
+        self.assertIn("python fleet/check_image_heap.py ../WLED/compile_commands.json", workflow)
 
 
 class Verdicts(unittest.TestCase):

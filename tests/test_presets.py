@@ -209,8 +209,8 @@ class Themes(unittest.TestCase):
             return ((seg["sx"] >> 6) + 1) * (seg["c3"] + 4) / 20
         for path in ("fleet/overlays/glorb-links-presets.json", "fleet/overlays/glorb-rechts-presets.json"):
             presets = json.load(open(os.path.join(HERE, "..", path)))
-            ocean, = [s for s in effect_segments(presets["6"]) if s["fx"] == 220]
-            factory, = [s for s in effect_segments(presets["20"]) if s["fx"] == 220]
+            ocean, = [s for s in effect_segments(presets["6"]) if s["fx"] == 223]
+            factory, = [s for s in effect_segments(presets["20"]) if s["fx"] == 223]
             self.assertEqual(factory["c3"], 16, path)
             self.assertAlmostEqual(pace(ocean) / pace(factory), 0.8, msg=path)
 

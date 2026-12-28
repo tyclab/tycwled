@@ -78,7 +78,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    // a newBri of 0 means calculate per-bus brightness limit
    _NPBbri = 255; // reset, intermediate value is set below, final value is calculated in bus::show()
    if (newBri == 0) {
-@@ -248,6 +297,17 @@ void BusDigital::applyBriLimit(uint8_t newBri) {
+@@ -249,6 +298,17 @@ void BusDigital::applyBriLimit(uint8_t newBri) {
  
  void BusDigital::show() {
    if (!_valid) return;
@@ -96,7 +96,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    _NPBbri = (_NPBbri * _bri) / 255;      // total applied brightness for use in restoreColorLossy (see applyBriLimit())
    PolyBus::show(_busPtr, _iType, _skip); // faster if buffer consistency is not important (no skipped LEDs)
  }
-@@ -273,6 +333,14 @@ void IRAM_ATTR BusDigital::setPixelColor(unsigned pix, uint32_t c) {
+@@ -274,6 +334,14 @@ void IRAM_ATTR BusDigital::setPixelColor(unsigned pix, uint32_t c) {
    uint8_t cctWW = 0, cctCW = 0;
    uint16_t wwcw = 0;
    if (hasWhite()) c = autoWhiteCalc(c, cctWW, cctCW);
@@ -111,7 +111,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    c = color_fade(c, _bri, true); // apply brightness
  
    if (hasCCT()) {
-@@ -313,6 +381,9 @@ uint32_t IRAM_ATTR BusDigital::getPixelColor(unsigned pix) const {
+@@ -314,6 +382,9 @@ uint32_t IRAM_ATTR BusDigital::getPixelColor(unsigned pix) const {
    if (!_valid) return 0;
    if (_reversed) pix = _len - pix -1;
    pix += _skip;
@@ -121,10 +121,10 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
    const uint8_t co = _colorOrderMap.getPixelColorOrder(pix+_start, _colorOrder);
    uint32_t c = restoreColorLossy(PolyBus::getPixelColor(_busPtr, _iType, (_type==TYPE_WS2812_1CH_X3) ? IC_INDEX_WS2812_1CH_3X(pix) : pix, co),_NPBbri);
    if (_type == TYPE_WS2812_1CH_X3) { // map to correct IC, each controls 3 LEDs
-@@ -384,6 +455,10 @@ void BusDigital::begin() {
+@@ -385,6 +456,10 @@ void BusDigital::begin() {
  
  void BusDigital::cleanup() {
-   DEBUGBUS_PRINTLN(F("Digital Cleanup."));
+   DEBUGBUS_PRINTLN("Digital Cleanup.");
 +  #ifdef WLED_OUTPUT_0_14
 +  free(_pre);
 +  _pre = nullptr;
@@ -135,7 +135,7 @@ diff --git a/wled00/bus_manager.cpp b/wled00/bus_manager.cpp
 diff --git a/wled00/bus_manager.h b/wled00/bus_manager.h
 --- a/wled00/bus_manager.h
 +++ b/wled00/bus_manager.h
-@@ -286,6 +286,10 @@ class BusDigital : public Bus {
+@@ -294,6 +294,10 @@ class BusDigital : public Bus {
      uint16_t _milliAmpsLimit;
      uint32_t _colorSum; // total color value for the bus, updated in setPixelColor(), used to estimate current
      void    *_busPtr;

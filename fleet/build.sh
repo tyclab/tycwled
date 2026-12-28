@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# usage: fleet/build.sh <WLED checkout at v16.1.0> [env ...]   (default: fleet_esp32 fleet_glorb)
+# usage: fleet/build.sh <WLED checkout at the tag fleet/wled-tag names> [env ...]   (default: fleet_esp32 fleet_glorb)
 # Needs pio and node on PATH, e.g. nix shell nixpkgs#platformio-core nixpkgs#nodejs --command ...
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
-wled=$(cd "${1:?usage: fleet/build.sh <WLED v16.1.0 checkout> [env ...]}" && pwd)
+wled=$(cd "${1:?usage: fleet/build.sh <WLED checkout> [env ...]}" && pwd)
 shift
 envs=("$@")
 [ ${#envs[@]} -gt 0 ] || envs=(fleet_esp32 fleet_glorb)
 
-# The glorb_fx effect ids and every fleet config were checked against this tag only.
+# fleet/wled-tag names the one WLED release the patches, the effect ids and every fleet config are checked against;
+# Renovate moves it, and the cube's and the Exoys' builds read it from their pinned checkout of this repository.
+want=$(tr -d '[:space:]' < "$repo/fleet/wled-tag")
 tag=$(git -C "$wled" describe --tags --exact-match 2>/dev/null || true)
-[ "$tag" = v16.1.0 ] || { echo "WLED checkout is at '${tag:-untagged}', expected v16.1.0" >&2; exit 1; }
+[ "$tag" = "$want" ] || { echo "WLED checkout is at '${tag:-untagged}', expected $want" >&2; exit 1; }
 
 # Fixes the pinned release lacks go into every build; the GLORB patches (glorb/patches) into a tree that builds an env
 # named *glorb*, the bench telemetry (fleet/bench) only into fleet_glorb_telemetry's. Those act only under their envs'

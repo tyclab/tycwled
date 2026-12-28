@@ -1,36 +1,36 @@
 diff --git a/wled00/cfg.cpp b/wled00/cfg.cpp
-index e50ac3f90b..80d1662b1d 100644
+index c74f3a4..c48988a 100644
 --- a/wled00/cfg.cpp
 +++ b/wled00/cfg.cpp
-@@ -62,9 +62,9 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
+@@ -64,9 +64,9 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
    JsonObject nw = doc["nw"];
  #ifndef WLED_DISABLE_ESPNOW
-   CJSON(enableESPNow, nw[F("espnow")]);
+   CJSON(enableESPNow, nw["espnow"]);
 -  linked_remotes.clear();
-   JsonVariant lrem = nw[F("linked_remote")];
+   JsonVariant lrem = nw["linked_remote"];
    if (!lrem.isNull()) {
 +    linked_remotes.clear();
       if (lrem.is<JsonArray>()) {
        for (size_t i = 0; i < lrem.size(); i++) {
          std::array<char, 13> entry{};
-@@ -180,13 +180,13 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
-   uint16_t total = hw_led[F("total")] | strip.getLengthTotal();
-   uint16_t ablMilliampsMax = hw_led[F("maxpwr")] | BusManager::ablMilliampsMax();
+@@ -175,13 +175,13 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
+   uint16_t total = hw_led["total"] | strip.getLengthTotal();
+   uint16_t ablMilliampsMax = hw_led["maxpwr"] | BusManager::ablMilliampsMax();
    BusManager::setMilliampsMax(ablMilliampsMax);
--  Bus::setGlobalAWMode(hw_led[F("rgbwm")] | AW_GLOBAL_DISABLED);
+-  Bus::setGlobalAWMode(hw_led["rgbwm"] | AW_GLOBAL_DISABLED);
 +  Bus::setGlobalAWMode(hw_led[F("rgbwm")] | Bus::getGlobalAWMode());
    CJSON(strip.correctWB, hw_led["cct"]);
-   CJSON(strip.cctFromRgb, hw_led[F("cr")]);
-   CJSON(cctICused, hw_led[F("ic")]);
-   uint8_t cctBlending = hw_led[F("cb")] | Bus::getCCTBlend();
+   CJSON(strip.cctFromRgb, hw_led["cr"]);
+   CJSON(cctICused, hw_led["ic"]);
+   uint8_t cctBlending = hw_led["cb"] | Bus::getCCTBlend();
    Bus::setCCTBlend(cctBlending);
 -  unsigned targetFPS = hw_led["fps"] | WLED_FPS;
 +  unsigned targetFPS = hw_led["fps"] | strip.getTargetFps();
    strip.setTargetFps(targetFPS); //unlimited if 0, default 42 FPS
  
    #ifndef WLED_DISABLE_2D
-@@ -528,8 +528,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
-   CJSON(strip.autoSegments, light[F("aseg")]);
+@@ -538,8 +538,8 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
+   CJSON(strip.autoSegments, light["aseg"]);
  
    CJSON(gammaCorrectVal, light["gc"]["val"]); // default 2.2
 -  float light_gc_bri = light["gc"]["bri"] | 1.0f; // default to 1.0 (false)

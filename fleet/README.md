@@ -23,12 +23,17 @@ flowchart LR
 ## Build
 
 ```sh
-git clone --depth 1 --branch v16.1.0 https://github.com/wled/WLED.git ../WLED-v16.1.0
-nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED-v16.1.0
+git clone --depth 1 --branch "$(cat fleet/wled-tag)" https://github.com/wled/WLED.git ../WLED
+nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED
 ```
 
 Keep this checkout apart from any WLED clone used for upstream work: build.sh refuses
-anything but the exact tag.
+anything but the tag `fleet/wled-tag` names.
+
+A new WLED release reaches the lamps by itself: Renovate moves `fleet/wled-tag`, the pull request builds every
+image on the new tag with all checks, and Renovate merges it once they pass (`renovate.json`). The merge releases
+the fleet, and the cube's and the Exoys' repositories take the tag with their pin of this one. A release that the
+patches or the effect ids do not fit fails its pull request and stays open until they are ported.
 
 Keep the ELF of whatever is on the
 lamps: it decodes their crash lines.
