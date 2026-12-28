@@ -63,7 +63,7 @@ paired remotes, FPS, global auto-white mode and gamma.
 
 ### Unbuilt firmware finding: curtain DDP handover flash
 
-Offline reproduction on fleet build `5a84b8c` (`tyccurtain`, WLED 16.0.1) showed a core-0/core-1 race on stream handover: DDP packets are handled on core 0 while the render loop runs on core 1 with no shared lock (`e131.cpp:78`, `udp.cpp:423`, `FX_fcn.cpp:1695`). A first DDP packet arriving during a native `show()`, or during `exitRealtime()`, sends native pixels at brightness 255 past the output table (computed channel maxima 219/138/243 vs. steady 29/8/39). Proposed fix, not built (operator dropped the flash for now): one task-level mutex around `show()`, accepted DDP writes and realtime exit, with the timeout decision inside it.
+Offline reproduction on fleet build `5a84b8c` (`tyccurtain`, WLED 16.0.1) showed a core-0/core-1 race on stream handover: DDP packets are handled on core 0 while the render loop runs on core 1 with no shared lock (`e131.cpp:78`, `udp.cpp:423`, `FX_fcn.cpp:1695`). A first DDP packet arriving during a native `show()`, or during `exitRealtime()`, sends native pixels at brightness 255 past the output table (computed channel maxima 219/138/243 vs. steady 29/8/39). That forced native-render/DDP-receive overlap reproduced an offline brightness spike with no white pixel; its causal link to the observed white flash remains unproved. Proposed fix, not built (operator dropped the flash for now): one task-level mutex around `show()`, accepted DDP writes and realtime exit, with the timeout decision inside it.
 
 ## Release
 
