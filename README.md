@@ -26,8 +26,8 @@ curl --fail "http://$LAMP_HOST/json/eff"
 ## Build and flash the GLORB port
 
 ```sh
-git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v16.0.1
-fleet/build.sh ../WLED-v16.0.1 glorb_port
+git clone --depth 1 --branch "$(cat fleet/wled-tag)" https://github.com/wled/WLED.git ../WLED
+fleet/build.sh ../WLED glorb_port
 ```
 
 `build.sh` needs `pio` and `node` on PATH. `glorb_port` carries neither the fleet's syslog usermod nor the

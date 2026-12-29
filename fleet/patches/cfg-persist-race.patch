@@ -1,8 +1,8 @@
 diff --git a/wled00/cfg.cpp b/wled00/cfg.cpp
-index 2e458e7..fc611de 100644
+index c48988a..5330360 100644
 --- a/wled00/cfg.cpp
 +++ b/wled00/cfg.cpp
-@@ -820,12 +820,20 @@ bool deserializeConfigFromFS() {
+@@ -847,12 +847,20 @@ bool deserializeConfigFromFS() {
  }
  
  void serializeConfigToFS() {
@@ -14,7 +14,7 @@ index 2e458e7..fc611de 100644
    serializeConfigSec();
    backupConfig(); // backup before writing new config
  
-   DEBUG_PRINTLN(F("Writing settings to /cfg.json..."));
+   DEBUG_PRINTLN("Writing settings to /cfg.json...");
  
 -  if (!requestJSONBufferLock(JSON_LOCK_CFG_SER)) return;
 +  if (!requestJSONBufferLock(JSON_LOCK_CFG_SER)) {
@@ -24,7 +24,7 @@ index 2e458e7..fc611de 100644
  
    JsonObject root = pDoc->to<JsonObject>();
  
-@@ -835,8 +843,6 @@ void serializeConfigToFS() {
+@@ -862,8 +870,6 @@ void serializeConfigToFS() {
    if (f) serializeJson(root, f);
    f.close();
    releaseJSONBufferLock();
@@ -33,17 +33,17 @@ index 2e458e7..fc611de 100644
  }
  
  void serializeConfig(JsonObject root) {
-@@ -1318,6 +1324,7 @@ bool deserializeConfigSec() {
+@@ -1346,6 +1352,7 @@ bool deserializeConfigSec() {
    #ifndef WLED_DISABLE_OTA
-   CJSON(aOtaEnabled, ota[F("aota")]);
+   CJSON(aOtaEnabled, ota["aota"]);
    #endif
 +  CJSON(otaSameSubnet, ota[F("same-subnet")]);
  
    releaseJSONBufferLock();
    return true;
-@@ -1326,7 +1333,10 @@ bool deserializeConfigSec() {
+@@ -1354,7 +1361,10 @@ bool deserializeConfigSec() {
  void serializeConfigSec() {
-   DEBUG_PRINTLN(F("Writing settings to /wsec.json..."));
+   DEBUG_PRINTLN("Writing settings to /wsec.json...");
  
 -  if (!requestJSONBufferLock(JSON_LOCK_CFG_SEC_SER)) return;
 +  if (!requestJSONBufferLock(JSON_LOCK_CFG_SEC_SER)) {
@@ -53,19 +53,19 @@ index 2e458e7..fc611de 100644
  
    JsonObject root = pDoc->to<JsonObject>();
  
-@@ -1360,6 +1370,7 @@ void serializeConfigSec() {
+@@ -1388,6 +1398,7 @@ void serializeConfigSec() {
    #ifndef WLED_DISABLE_OTA
-   ota[F("aota")] = aOtaEnabled;
+   ota["aota"] = aOtaEnabled;
    #endif
 +  ota[F("same-subnet")] = otaSameSubnet;
  
    File f = WLED_FS.open(FPSTR(s_wsec_json), "w");
    if (f) serializeJson(root, f);
 diff --git a/wled00/wled.cpp b/wled00/wled.cpp
-index 308c939..fe79c1b 100644
+index 458a2b4..40b502b 100644
 --- a/wled00/wled.cpp
 +++ b/wled00/wled.cpp
-@@ -252,7 +252,7 @@ void WLED::loop()
+@@ -255,7 +255,7 @@ void WLED::loop()
    }
  #endif
  
@@ -75,10 +75,10 @@ index 308c939..fe79c1b 100644
  
  // DEBUG serial logging (every 30s)
 diff --git a/wled00/wled.h b/wled00/wled.h
-index 7f264a2..7b82133 100644
+index e8fbfed..7925ea2 100644
 --- a/wled00/wled.h
 +++ b/wled00/wled.h
-@@ -887,7 +887,7 @@ WLED_GLOBAL byte errorFlag _INIT(0);
+@@ -884,7 +884,7 @@ WLED_GLOBAL byte errorFlag _INIT(0);
  WLED_GLOBAL String messageHead, messageSub;
  WLED_GLOBAL byte optionType;
  

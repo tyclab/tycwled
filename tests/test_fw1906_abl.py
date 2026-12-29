@@ -185,7 +185,7 @@ int main() {
   assert(fw.wire[3][3] == 99 && fw.wire[3][4] == 100); // neutral white: no 50% double attenuation!
 
   // 5. Extreme ABL dimming (bri=1) preserves dominant white channel, keeps black dark,
-  // and matches WLED color_fade's (max>>2)+1 threshold so very dark (1,1,1) drops rather than graying out.
+  // and keeps the (max>>2)+1 threshold of WLED 16.0.1's color_fade so very dark (1,1,1) drops rather than graying out.
   // ww=100, cw=10: (100*1 + 127)>>8 == 0, so only the dominant-channel floor preserves ww=1 while dropping cw=0.
   PolyBus::setPixelColorFw6(&fw, 4, RGBW32(0, 0, 0, 255), order, 0x0A << 8 | 0x64);
   assert(PolyBus::scaleCCTPixel(&fw, I_32_RN_FW6_5, 4, 1));
@@ -312,7 +312,7 @@ class Fw1906AblPatch(unittest.TestCase):
                 self.assertNotEqual(bad.returncode, 0, f"planted fault {name} unexpectedly passed")
 
     def test_patch_applies_cleanly_to_local_wled_checkout_if_present(self):
-        wled = Path(os.environ.get("WLED_SOURCE_DIR", ROOT.parent / "WLED-v16.0.1"))
+        wled = Path(os.environ.get("WLED_SOURCE_DIR", ROOT.parent / "WLED"))
         if not (wled / ".git").exists():
             self.skipTest("no local WLED v16.0.1 checkout")
         res = subprocess.run(["git", "-C", str(wled), "apply", "--check", str(PATCH)], capture_output=True, text=True)

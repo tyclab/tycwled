@@ -1,9 +1,9 @@
 diff --git a/wled00/image_loader.cpp b/wled00/image_loader.cpp
-index d74afc6..19092c1 100644
+index 5f0e797..3848c35 100644
 --- a/wled00/image_loader.cpp
 +++ b/wled00/image_loader.cpp
 @@ -44,6 +44,13 @@ bool openGif(const char *filename) {  // side-effect: updates "file"
-   DEBUG_PRINTF_P(PSTR("opening GIF file %s\n"), filename);
+   DEBUG_PRINTF_P("opening GIF file %s\n", filename);
  
    if (!file) return false;
 +  #ifdef ARDUINO_ARCH_ESP32

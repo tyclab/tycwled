@@ -23,12 +23,22 @@ flowchart LR
 ## Build
 
 ```sh
-git clone --depth 1 --branch v16.0.1 https://github.com/wled/WLED.git ../WLED-v16.0.1
-nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED-v16.0.1
+git clone --depth 1 --branch "$(cat fleet/wled-tag)" https://github.com/wled/WLED.git ../WLED
+nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLED
 ```
 
 Keep this checkout apart from any WLED clone used for upstream work: build.sh refuses
-anything but the exact tag.
+anything but the tag `fleet/wled-tag` names.
+
+A new WLED release reaches the lamps by itself: Renovate moves `fleet/wled-tag`, the pull request builds every
+image on the new tag with all checks, and Renovate merges it once they pass (`renovate.json`). The merge releases
+the fleet, and the cube's and the Exoys' repositories take the tag with their pin of this one. A release that the
+patches do not fit fails its pull request and stays open until they are ported.
+
+An image with an effect map (`fleet_glorb`, the cube's, the Exoys') is built with `FLEET_STOCK_FX_BELOW=220`
+(`fleet/patches/pinned-stock-effects.patch`): it takes WLED's own effects below id 220, the ones of 16.0.1, so a
+release that adds effects moves none of the usermods' ids. Its lamps do not get the added effects; `fleet_esp32`
+and `fleet_gledopto` do.
 
 Keep the ELF of whatever is on the
 lamps: it decodes their crash lines.

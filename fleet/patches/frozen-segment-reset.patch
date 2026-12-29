@@ -1,19 +1,20 @@
 diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
-index 31c23f84..282005c4 100644
+index 6f480b5..735eb1a 100644
 --- a/wled00/FX_fcn.cpp
 +++ b/wled00/FX_fcn.cpp
-@@ -520,8 +520,9 @@ void Segment::setGeometry(uint16_t i1, uint16_t i2, uint8_t grp, uint8_t spc, ui
-   // allocate FX render buffer
-   if (length() != oldLength) {
+@@ -544,9 +544,9 @@ void Segment::setGeometry(uint16_t i1, uint16_t i2, uint8_t grp, uint8_t spc, ui
+   auto newLength = length();
+   if ((newLength > 0) && (newLength != oldLength)) {
      // allocate render buffer (always entire segment), prefer IRAM/PSRAM. Note: impact on FPS with PSRAM buffer is low (<2% with QSPI PSRAM) on S2/S3
+-    // Note we don't pass BFRALLOC_CLEAR as resetIfRequired() will initialize the buffer later
 +    // cleared here: resetIfRequired() is deferred while the segment is frozen
      p_free(pixels);
 -    pixels = static_cast<uint32_t*>(allocate_buffer(length() * sizeof(uint32_t), BFRALLOC_PREFER_PSRAM | BFRALLOC_NOBYTEACCESS));
 +    pixels = static_cast<uint32_t*>(allocate_buffer(length() * sizeof(uint32_t), BFRALLOC_PREFER_PSRAM | BFRALLOC_NOBYTEACCESS | BFRALLOC_CLEAR));
      if (!pixels) {
-       DEBUGFX_PRINTLN(F("!!! Not enough RAM for pixel buffer !!!"));
-       #ifdef WLED_ENABLE_GIF
-@@ -1334,14 +1335,15 @@ void WS2812FX::service() {
+       DEBUGFX_PRINTLN("!!! Not enough RAM for pixel buffer !!!");
+       errorFlag = ERR_NORAM_PX;
+@@ -1363,14 +1363,15 @@ void WS2812FX::service() {
  
      // process transition (also pre-calculates progress value)
      seg.handleTransition();

@@ -55,7 +55,7 @@
     "curtain-couch-moon": {
       "lamps": ["TycCurtain", "TycCouch", "TycMoon", "TycKitchen"],
       "fleet_envs": ["fleet_gledopto", "fleet_esp32"],
-      "image": "fleet_gledopto (TycCurtain, TycKitchen) and fleet_esp32 (TycCouch, TycMoon): WLED 16.0.1 with the patches of fleet/patches, none of which moves the table",
+      "image": "fleet_gledopto (TycCurtain, TycKitchen) and fleet_esp32 (TycCouch, TycMoon): the WLED release fleet/wled-tag names, with the patches of fleet/patches, none of which moves the table",
       "cfg": {
         "light.gc.bri": 1,
         "light.gc.col": 2.8,
@@ -184,7 +184,7 @@
     "glorb": {
       "lamps": ["TycGlorbLinks", "TycGlorbRechts"],
       "fleet_envs": ["fleet_glorb"],
-      "image": "fleet_glorb: WLED 16.0.1 with the table where WLED 0.14.4, the factory firmware's base, has it (build flag WLED_GAMMA_AT_SOURCE, glorb/patches/glorb-source-gamma.patch)",
+      "image": "fleet_glorb: the WLED release fleet/wled-tag names, with the table where WLED 0.14.4, the factory firmware's base, has it (build flag WLED_GAMMA_AT_SOURCE, glorb/patches/glorb-source-gamma.patch)",
       "cfg": {
         "light.gc.bri": 1,
         "light.gc.col": 2.8,

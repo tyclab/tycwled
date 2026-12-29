@@ -57,17 +57,39 @@ class Helpers(unittest.TestCase):
 
 
 class Effects(unittest.TestCase):
-    # WLED 16.0.1's mode table as the fleet builds configure it: MODE_COUNT 220, ids 142 and 169-171 left reserved
-    TABLE = "_modeCount(220)\nvoid WS2812FX::setupEffectData() {\n" + "".join(
-        f"  addEffect({i}, &mode, data);\n" for i in range(1, 220) if i not in (142, 169, 170, 171)) + "}\n"
+    # WLED 16.1.0's mode table as fleet_glorb configures it: MODE_COUNT 223, ids 142 and 169-171 left reserved, and
+    # addEffect with FLEET_STOCK_FX_BELOW 220 (pinned-stock-effects.patch), which keeps 220 to 222 out
+    PIN = ("uint8_t WS2812FX::addEffect(uint8_t id, mode_ptr mode_fn, const char *mode_name) {\n"
+           "  if (id != 255 && id >= 220) return 255;\n  if (id == 255) {\n  }\n}\n")
+    STOCK_TABLE = "_modeCount(223)\nvoid WS2812FX::setupEffectData() {\n" + "".join(
+        f"  addEffect({i}, &mode, data);\n" for i in range(1, 223) if i not in (142, 169, 170, 171)) + "}\n"
+    TABLE = PIN + STOCK_TABLE
     PINNED = json.loads((ROOT / "glorb/wled16-port/effects.json").read_text())
+
+    def test_the_bundle_tools_table_of_wleds_own_ids_is_the_pinned_mode_table_however_many_ids_wled_adds(self):
+        sys.path.insert(0, str(ROOT / "fleet"))
+        import bundle
+        engine.check_stock_effects(self.TABLE, bundle.WLED_EFFECTS)
+        engine.check_stock_effects(self.TABLE.replace("_modeCount(223)", "_modeCount(230)"), bundle.WLED_EFFECTS)
+        for other in (self.STOCK_TABLE,  # an image built without the pin takes WLED's effects 220 to 222
+                      self.TABLE.replace(">= 220", ">= 221"),
+                      self.TABLE.replace("  addEffect(141, &mode, data);\n", ""),
+                      self.TABLE.replace("void WS2812FX::setupEffectData() {\n",
+                                         "void WS2812FX::setupEffectData() {\n  addEffect(142, &mode, data);\n")):
+            with self.assertRaisesRegex(ValueError, "WLED_EFFECTS says its own are below 220"):
+                engine.check_stock_effects(other, bundle.WLED_EFFECTS)
+
+    def test_without_the_pin_wleds_three_new_effects_move_the_fork_effects_off_their_pinned_ids(self):
+        source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
+        with self.assertRaisesRegex(ValueError, "effects.json pins"):
+            engine.check_effects(self.STOCK_TABLE, source, self.PINNED)
 
     def test_glorb_fx_registers_the_fork_effects_at_the_pinned_ids(self):
         source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()
         ids = engine.check_effects(self.TABLE, source, self.PINNED)
         self.assertEqual([i for i, _ in ids][:6], [142, 169, 170, 171, 220, 221])
 
-    # WLED 16.0.1's stock effects under the names the fork took, at their ids; the other slots under other names
+    # WLED 16.1.0's stock effects under the names the fork took, at their ids; the other slots under other names
     STOCK = {8: "Colorloop@!,Saturation;;!;01", 15: "Running@!,Wave width;!,!;!", 52: "Running Dual@!,Wave width;L,!,R;!",
              67: "Colorwaves@!,Hue;!;!;;pal=26", 173: "Tartan@X scale,Y scale,,,Sharpness;;!;2",
              175: "Swirl@!,Sensitivity,Blur;,Bg Swirl;!;2v;ix=64,si=0", 177: "Frizzles@X frequency,Y frequency,Blur,,,Smear;;!;2",
@@ -75,13 +97,13 @@ class Effects(unittest.TestCase):
              183: "Black Hole@Fade rate,Outer Y freq.,Outer X freq.,Inner X freq.,Inner Y freq.,Solid,,Blur;!;!;2;pal=11"}
 
     def named_table(self, extra=()):
-        stock = {i: f"Stock {i}@!;;!" for i in range(1, 220) if i not in (142, 169, 170, 171)}
+        stock = {i: f"Stock {i}@!;;!" for i in range(1, 223) if i not in (142, 169, 170, 171)}
         stock.update(self.STOCK)
         stock.update(extra)
         strings = 'static const char _data_FX_MODE_STATIC[] = "Solid";\nstatic const char _data_RESERVED[] = "RSVD";\n'
         strings += "".join(f'static const char _data_{i}[] = "{text}";\n' for i, text in stock.items())
         calls = "".join(f"  addEffect({i}, &mode, _data_{i});\n" for i in stock)
-        return strings + "_modeCount(220)\nvoid WS2812FX::setupEffectData() {\n" + calls + "}\n"
+        return self.PIN + strings + "_modeCount(223)\nvoid WS2812FX::setupEffectData() {\n" + calls + "}\n"
 
     def test_the_stock_effects_the_fork_renamed_are_legacy_and_no_name_is_listed_twice(self):
         source = (ROOT / "glorb/usermod/glorb_fx/glorb_fx.cpp").read_text()

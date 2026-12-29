@@ -5,7 +5,7 @@
   "assignAutomerge": false,
   "labels": ["dependencies"],
   "timezone": "Europe/Berlin",
-  "minimumReleaseAge": "3 days",
+  "minimumReleaseAge": "1 day",
   "prHourlyLimit": 2,
   "prConcurrentLimit": 3,
   "platformAutomerge": true,
@@ -25,22 +25,9 @@
     },
     {
       "customType": "regex",
-      "description": "The WLED release tag fleet/build.sh asserts before building the fleet firmware, and the checkout commands and paths that name it in build.sh, the release workflow and the READMEs: one MR moves every site.",
-      "managerFilePatterns": [
-        "/^fleet/build\\.sh$/",
-        "/^\\.github/workflows/fleet-release\\.yml$/",
-        "/^README\\.md$/",
-        "/^fleet/README\\.md$/",
-        "/^glorb/usermod/glorb_fx/README\\.md$/"
-      ],
-      "matchStrings": [
-        "\\[ \"\\$tag\" = (?<currentValue>v\\d+\\.\\d+\\.\\d+) \\]",
-        "expected (?<currentValue>v\\d+\\.\\d+\\.\\d+)\"",
-        "<WLED checkout at (?<currentValue>v\\d+\\.\\d+\\.\\d+)>",
-        "<WLED (?<currentValue>v\\d+\\.\\d+\\.\\d+) checkout>",
-        "--branch (?<currentValue>v\\d+\\.\\d+\\.\\d+) https://github\\.com/wled/WLED\\.git",
-        "\\.\\./WLED-(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
-      ],
+      "description": "The WLED release every image is built on: fleet/wled-tag, which fleet/build.sh, the release workflow, fleet/bundle.py and the cube's and the Exoys' builds (from their pinned checkout of this repository) read.",
+      "managerFilePatterns": ["/^fleet/wled-tag$/"],
+      "matchStrings": ["^(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*$"],
       "depNameTemplate": "wled/WLED",
       "datasourceTemplate": "github-tags"
     },
@@ -57,7 +44,7 @@
   ],
   "packageRules": [
     {
-      "description": "Patch, minor and digest updates merge themselves once the branch is green and up to date with main, after the 3-day minimumReleaseAge, as in tycstation's shared preset. Majors stay PRs. platformAutomerge arms GitHub auto-merge, which main's ruleset holds until lint, test and gitleaks pass on an up-to-date branch.",
+      "description": "Patch, minor and digest updates merge themselves once the branch is green and up to date with main, after the 1-day minimumReleaseAge, as in tycstation's shared preset. Majors stay PRs. platformAutomerge arms GitHub auto-merge, which main's ruleset holds until lint, test and gitleaks pass on an up-to-date branch.",
       "matchUpdateTypes": ["patch", "minor", "digest"],
       "automerge": true
     },
@@ -75,9 +62,11 @@
       "platformAutomerge": false
     },
     {
-      "description": "A WLED bump changes the firmware flashed to the lamps and the effect ids the fleet configs were checked against (glorb_fx), so it is reviewed and re-verified, never automerged.",
+      "description": "A WLED patch or minor merges itself as well (operator, night of 2026-12-28: no holds where possible). Renovate merges it, not GitHub: main's ruleset does not require Fleet release, which builds every image on the new tag and runs the patch, effect-id, colour and heap checks, and Renovate waits for every check. A release the patches or the effect ids do not fit fails there and stays open.",
       "matchDepNames": ["wled/WLED"],
-      "automerge": false
+      "matchUpdateTypes": ["patch", "minor"],
+      "automerge": true,
+      "platformAutomerge": false
     }
   ]
 }

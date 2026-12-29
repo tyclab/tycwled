@@ -1,0 +1,16 @@
+diff --git a/wled00/FX.cpp b/wled00/FX.cpp
+index 836a733..a874a65 100644
+--- a/wled00/FX.cpp
++++ b/wled00/FX.cpp
+@@ -11309,6 +11309,11 @@ static const char _data_RESERVED[] PROGMEM = "RSVD";
+ // if vector size() is smaller than id (single) data is appended at the end (regardless of id)
+ // return the actual id used for the effect or 255 if the add failed.
+ uint8_t WS2812FX::addEffect(uint8_t id, mode_ptr mode_fn, const char *mode_name) {
++#ifdef FLEET_STOCK_FX_BELOW
++  // an image that pins its usermods' effect ids takes WLED's own effects below this id only: a later release's
++  // stay out and leave their slots to the usermods, whose ids then do not move
++  if (id != 255 && id >= FLEET_STOCK_FX_BELOW) return 255;
++#endif
+   if (id == 255) { // find empty slot
+     for (size_t i=1; i<_mode.size(); i++) if (_modeData[i] == _data_RESERVED) { id = i; break; }
+   }

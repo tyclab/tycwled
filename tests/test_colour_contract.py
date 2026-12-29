@@ -40,11 +40,11 @@ KEYS = contract.KEYS
 TABLE = bundle.load_table(os.path.join(ROOT, "fleet", "bundle-fleet.json"))
 # A built fleet build (default: where fleet/README.md's Build leaves it) runs its families' rows here as the CI build does.
 DATABASE = os.environ.get("COLOUR_CONTRACT_COMPILE_DB",
-                          os.path.join(os.path.dirname(ROOT), "WLED-v16.0.1", "compile_commands.json"))
+                          os.path.join(os.path.dirname(ROOT), "WLED", "compile_commands.json"))
 # The Exoy lamps' bundle is tyclab/tycExoyWled's; their arm waves are drawn here.
 GIFS_OF_OTHER_BUNDLES = {"fleet/squid/squid-arms-30x16.gif": "exoy"}
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "fleet-release.yml")
-CHECK = "python fleet/check_colour_contract.py ../WLED-v16.0.1/compile_commands.json"
+CHECK = "python fleet/check_colour_contract.py ../WLED/compile_commands.json"
 MISSING = object()
 
 

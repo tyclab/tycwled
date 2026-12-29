@@ -118,6 +118,19 @@ class Security(unittest.TestCase):
         self.assertEqual(len(changed), 1)
         self.assertFalse(self.lamp.unlocked)
 
+    def test_a_later_wled_16_is_secured_and_another_major_refused_before_any_request(self):
+        info = {"ver": "16.1.0", "mac": "00005e0053ff"}
+        real = self.lamp.get
+        with patch.object(wledlab, "get", side_effect=lambda host, path: info if path == "/json/info" else real(host, path)):
+            wledlab.cmd_secure(self.args)
+            self.assertEqual((self.lamp.pin, self.lamp.cfg["ota"]["lock"]), ("4872", True))
+            for ver in ("0.15.3", "17.0.0", "160.0.1", None):
+                with self.subTest(ver=ver):
+                    info["ver"], self.lamp.requests = ver, []
+                    with self.assertRaisesRegex(RuntimeError, "reviewed only for WLED 16"):
+                        wledlab.cmd_secure(self.args)
+                    self.assertEqual(self.lamp.requests, [])
+
     def test_wrong_controller_refused_before_any_security_request(self):
         self.args.mac = "000000000000"
         with self.assertRaisesRegex(RuntimeError, "specified MAC"):

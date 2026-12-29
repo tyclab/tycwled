@@ -24,7 +24,7 @@ import bundle  # noqa: E402
 GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
        "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
 TABLE = {
-    "family": "fleet", "wled": "16.0.1", "inputs": ["fleet/build.sh", "fleet/patches/**"],
+    "family": "fleet", "inputs": ["fleet/build.sh", "fleet/patches/**"],
     "images": {
         "img_a": {"release": "ESP32", "usermods": ["AudioReactive", "Syslog"], "effects": None,
                   "inputs": ["usermods/**"], "epoch": 0},
@@ -38,6 +38,7 @@ TABLE = {
         "spare": {"image": "img_a", "cfg": ["overlays/moon.json"], "presets": None, "files": []}}}
 FILES = {
     "fleet/build.sh": "#!/bin/sh\n",
+    "fleet/wled-tag": "v16.0.1\n",
     "fleet/patches/a.patch": "a\n",
     "usermods/fx/fx.cpp": "int fx;\n",
     "glorb/fx.cpp": "int glorb;\n",
@@ -383,8 +384,8 @@ class ImageIdentity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = os.path.join(directory, "repo")
             os.makedirs(os.path.join(work, "fleet", "out"))
-            os.makedirs(os.path.join(directory, "WLED-v16.0.1", "wled00"))
-            with open(os.path.join(directory, "WLED-v16.0.1", "wled00", "wled.h"), "w") as f:
+            os.makedirs(os.path.join(directory, "WLED", "wled00"))
+            with open(os.path.join(directory, "WLED", "wled00", "wled.h"), "w") as f:
                 f.write("#define VERSION 2612010\n")
             shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(work, "fleet", "bundle.py"))
             shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(work, "wledlab.py"))
@@ -580,8 +581,9 @@ class Refusals(unittest.TestCase):
         self.assertIn("squid/untracked.gif", err)
 
     def test_an_effect_id_outside_the_map_fails_the_build(self):
-        # 222 lies above WLED 16.0.1's own effects, 169 in a slot it leaves to usermods: only the map vouches for them.
-        for fx in (222, 169):
+        # 221 and 222 are effects of WLED 16.1.0 that an image with an effect map does not take (FLEET_STOCK_FX_BELOW
+        # 220), 230 lies above every WLED effect, 169 in a slot WLED leaves to usermods: only the map vouches for them.
+        for fx in (221, 222, 230, 169):
             presets = copy.deepcopy(FILES["overlays/g-presets.json"])
             presets["2"]["seg"][0]["fx"] = fx
             self.assert_refused(Repo(self, files={"overlays/g-presets.json": presets}), ["glorb", f"fx {fx}", "preset 2"])
@@ -591,8 +593,11 @@ class Refusals(unittest.TestCase):
         commit = repo.commit()
         self.assertEqual(repo.build(self, repo.tag("2612010", commit), commit)[0], 0)
 
-    def test_an_effect_map_on_a_wled_version_without_a_table_of_its_own_ids_is_refused(self):
-        self.assert_refused(Repo(self, dict(TABLE, wled="16.0.2")), ["glorb", "16.0.2", "own effect ids"])
+    def test_a_table_that_names_a_wled_version_or_a_tag_file_that_holds_none_is_refused(self):
+        self.assert_refused(Repo(self, dict(TABLE, wled="16.0.1")), ["names a WLED version", "fleet/wled-tag"])
+        for text in ("16.0.1\n", "v16.0\n", "main\n", ""):
+            self.assert_refused(Repo(self, files={"fleet/wled-tag": text}), ["fleet/wled-tag", "no WLED release tag"])
+        self.assert_refused(Repo(self, files={"fleet/wled-tag": None}), ["fleet/wled-tag", "not tracked"])
 
     def test_an_unmet_wledlab_condition_fails_the_build(self):
         images = dict(IMAGES, img_b=firmware(2612010, b"image b without the gamma string"))
@@ -663,8 +668,11 @@ class Refusals(unittest.TestCase):
         repo = Repo(self)
         commit = repo.commit()
         before = run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1]
-        repo.set_table(dict(TABLE, wled="16.0.2"))
-        self.assertNotEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", commit)[1], before)
+        bumped = repo.commit({"fleet/wled-tag": "v16.0.2\n"})
+        self.assertNotEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", bumped)[1], before)
+        # Its text decides, not the file's place in the tree: the same tag again is the same source.
+        again = repo.commit({"fleet/wled-tag": "v16.0.1\n"})
+        self.assertEqual(run("source-hash", "--table", repo.table, "--image", "img_a", "--commit", again)[1], before)
 
     def test_an_input_that_matches_no_tracked_file_fails(self):
         table = copy.deepcopy(TABLE)
@@ -1129,6 +1137,26 @@ class Base(unittest.TestCase):
             hashes.append(run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
                               "--base", base.dir)[1])
         self.assertNotEqual(hashes[0], hashes[1])
+
+    def test_a_ports_wled_release_is_its_bases_whether_or_not_it_tracks_a_tag_file_of_its_own(self):
+        # A port names no WLED release: it builds on the one its base's fleet/wled-tag names, which moves with the pin.
+        for own in (None, "v16.0.1\n"):
+            with self.subTest(own=own):
+                base = Repo(self, files={"fleet/wled-tag": "v16.0.2\n"})
+                base.commit()
+                port = Repo(self, files={"wledlab.py": None, "fleet/wled-tag": own})
+                commit = port.commit()
+                tag = port.tag("2612010", commit)
+                out = port.out(self)
+                code, _, err = run("build", "--table", port.table, "--images", port.images(self), "--tag", tag,
+                                   "--commit", commit, "--out", out, "--base", base.dir)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(manifest(out)["wled"], "16.0.2")
+                before = run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
+                             "--base", base.dir)[1]
+                base.commit({"fleet/wled-tag": "v16.0.3\n"})
+                self.assertNotEqual(run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
+                                        "--base", base.dir)[1], before)
 
 
 REAL_TABLE = os.path.join(ROOT, "fleet", "bundle-fleet.json")

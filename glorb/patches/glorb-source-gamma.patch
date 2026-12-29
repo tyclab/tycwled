@@ -58,7 +58,7 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
  }
  
  // relies on WS2812FX::service() to call it for each frame
-@@ -1713,6 +1721,9 @@ void WS2812FX::show() {
+@@ -1748,6 +1756,9 @@ void WS2812FX::show() {
    if (cctFromRgb) BusManager::setSegmentCCT(-1);
    // use color gamma correction if enabled, not in realtime mode with gamma disabled or currently overriding RT mode
    bool useGammaCorrection = gammaCorrectCol && !(realtimeMode && arlsDisableGammaCorrection && !realtimeOverride);
@@ -71,10 +71,10 @@ diff --git a/wled00/FX_fcn.cpp b/wled00/FX_fcn.cpp
 diff --git a/wled00/colors.cpp b/wled00/colors.cpp
 --- a/wled00/colors.cpp
 +++ b/wled00/colors.cpp
-@@ -276,6 +276,14 @@ void loadCustomPalettes() {
-       DEBUGFX_PRINTF_P(PSTR("Reading palette from %s\n"), fileName);
+@@ -277,6 +277,14 @@ void loadCustomPalettes() {
+       DEBUGFX_PRINTF_P("Reading palette from %s\n", fileName);
        if (readObjectFromFile(fileName, nullptr, &pDoc)) {
-         JsonArray pal = pDoc[F("palette")];
+         JsonArray pal = pDoc["palette"];
 +        #ifdef WLED_GAMMA_AT_SOURCE
 +        // WLED 0.14 puts its table (gc.val, whatever gc.col says) on a custom palette's stops at load; a file holding a
 +        // fork built-in gradient ("builtin") keeps its stops
@@ -86,22 +86,22 @@ diff --git a/wled00/colors.cpp b/wled00/colors.cpp
          if (!pal.isNull() && pal.size()>3) { // not an empty palette (at least 2 entries)
            memset(tcp, 255, sizeof(tcp));
            if (pal[0].is<int>() && pal[1].is<const char *>()) {
-@@ -286,7 +294,7 @@ void loadCustomPalettes() {
+@@ -287,7 +295,7 @@ void loadCustomPalettes() {
                uint8_t rgbw[] = {0,0,0,0};
                if (colorFromHexString(rgbw, pal[i+1].as<const char *>())) { // will catch non-string entires
                  tcp[ j ] = (uint8_t) pal[ i ].as<int>(); // index
 -                for (size_t c=0; c<3; c++) tcp[j+1+c] = rgbw[c]; // only use RGB component
 +                for (size_t c=0; c<3; c++) tcp[j+1+c] = stop(rgbw[c]); // only use RGB component
-                 DEBUGFX_PRINTF_P(PSTR("%2u -> %3d [%3d,%3d,%3d]\n"), i, int(tcp[j]), int(tcp[j+1]), int(tcp[j+2]), int(tcp[j+3]));
+                 DEBUGFX_PRINTF_P("%2u -> %3d [%3d,%3d,%3d]\n", i, int(tcp[j]), int(tcp[j+1]), int(tcp[j+2]), int(tcp[j+3]));
                  j += 4;
                }
-@@ -296,7 +304,7 @@ void loadCustomPalettes() {
+@@ -297,7 +305,7 @@ void loadCustomPalettes() {
              palSize -= palSize % 4; // make sure size is multiple of 4
              for (size_t i=0; i<palSize && pal[i].as<int>()<256; i+=4) {
                tcp[ i ] = (uint8_t) pal[ i ].as<int>(); // index
 -              for (size_t c=0; c<3; c++) tcp[i+1+c] = (uint8_t) pal[i+1+c].as<int>();
 +              for (size_t c=0; c<3; c++) tcp[i+1+c] = stop((uint8_t) pal[i+1+c].as<int>());
-               DEBUGFX_PRINTF_P(PSTR("%2u -> %3d [%3d,%3d,%3d]\n"), i, int(tcp[i]), int(tcp[i+1]), int(tcp[i+2]), int(tcp[i+3]));
+               DEBUGFX_PRINTF_P("%2u -> %3d [%3d,%3d,%3d]\n", i, int(tcp[i]), int(tcp[i+1]), int(tcp[i+2]), int(tcp[i+3]));
              }
            }
 diff --git a/wled00/colors.h b/wled00/colors.h
@@ -125,9 +125,9 @@ diff --git a/wled00/colors.h b/wled00/colors.h
 diff --git a/wled00/json.cpp b/wled00/json.cpp
 --- a/wled00/json.cpp
 +++ b/wled00/json.cpp
-@@ -353,6 +353,9 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
- 
+@@ -354,6 +354,9 @@ static bool deserializeSegment(JsonObject elem, byte it, byte presetId = 0)
          if (iSet < 2 || iStop <= iStart) iStop = iStart + 1;
+         iStop = min(iStop, (unsigned)seg.length()); // indices come from the request: never loop past the segment
          uint32_t c = RGBW32(rgbw[0], rgbw[1], rgbw[2], rgbw[3]);
 +        #ifdef WLED_GAMMA_AT_SOURCE
 +        c = gamma32(c); // WLED 0.14 (json.cpp): per-LED colours take the colour gamma
@@ -135,20 +135,20 @@ diff --git a/wled00/json.cpp b/wled00/json.cpp
          while (iStart < iStop) seg.setRawPixelColor(iStart++, c); // sets pixel color without 1D->2D expansion, grouping or spacing
          iSet = 0;
        }
-@@ -709,6 +712,9 @@ void serializeInfo(JsonObject root)
-   root[F("release")] = releaseString;
-   root[F("repo")] = repoString;
-   root[F("deviceId")] = getDeviceId();
+@@ -716,6 +719,9 @@ void serializeInfo(JsonObject root)
+   root["release"] = releaseString;
+   root["repo"] = repoString;
+   root["deviceId"] = getDeviceId();
 +  #ifdef WLED_GAMMA_AT_SOURCE
 +  root[F("gamma")] = F("source-0.14.4"); // the colour gamma sits on the source and none on the output (wledlab reads it)
 +  #endif
  
-   JsonObject leds = root.createNestedObject(F("leds"));
-   leds[F("count")] = strip.getLengthTotal();
+   JsonObject leds = root.createNestedObject("leds");
+   leds["count"] = strip.getLengthTotal();
 diff --git a/wled00/udp.cpp b/wled00/udp.cpp
 --- a/wled00/udp.cpp
 +++ b/wled00/udp.cpp
-@@ -666,6 +666,9 @@ void handleNotifications()
+@@ -735,6 +735,9 @@ void handleNotifications()
  void setRealtimePixel(uint16_t i, byte r, byte g, byte b, byte w)
  {
    unsigned pix = i + arlsOffset;

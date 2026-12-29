@@ -69,6 +69,7 @@ FX_FCN = [
     "unsigned Segment::virtualHeight()",
     "uint16_t Segment::virtualLength()",
     "void WS2812FX::service()",
+    "uint8_t WS2812FX::getActiveSegmentsNum() const",
     "void WS2812FX::purgeSegments()",
     "void WS2812FX::resetSegments()",
     "void WS2812FX::setTransitionMode(bool t)",

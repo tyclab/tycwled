@@ -1,6 +1,5 @@
 {
   "family": "fleet",
-  "wled": "16.0.1",
   "inputs": [
     "fleet/build.sh",
     "fleet/platformio_override.ini",

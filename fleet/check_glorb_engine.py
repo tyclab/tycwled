@@ -644,11 +644,32 @@ PORT_EFFECTS = (
 )
 
 
-def effect_ids(fx, glorb):
-    """The ids WLED gives glorb_fx's effects: addEffect(255, ...) fills the table's reserved gaps first, then appends."""
+def mode_table(fx):
+    """WLED's mode table as this build configures it: MODE_COUNT and the ids below it that WLED's own effects leave
+    free. addEffect takes none of them at or above FLEET_STOCK_FX_BELOW (pinned-stock-effects.patch)."""
     count = int(re.search(r"_modeCount\(\s*(\d+)\s*\)", fx).group(1))
     taken = {int(i) for i in re.findall(r"\baddEffect\(\s*(\d+)\s*,", function(fx, "WS2812FX::setupEffectData"))}
-    free = [i for i in range(1, count) if i not in taken]
+    pin = re.search(r"\buint8_t\s+WS2812FX::addEffect\([^)]*\)\s*\{\s*if\s*\(\s*id\s*!=\s*255\s*&&\s*id\s*>=\s*(\d+)\s*\)\s*"
+                    r"return\s+255\s*;", fx)
+    if pin:
+        taken = {i for i in taken if i < int(pin.group(1))}
+    return count, frozenset(i for i in range(1, count) if i not in taken)
+
+
+def check_stock_effects(fx, table):
+    """bundle.py checks the presets' effect ids against `table`: WLED's own are the ids below its number without
+    its free ones, and the image has none above."""
+    below, free = table
+    count, left = mode_table(fx)
+    if left != free | frozenset(range(below, count)):
+        raise ValueError(f"WLED's mode table holds {count} ids and its own effects leave {sorted(left)} free; "
+                         f"fleet/bundle.py's WLED_EFFECTS says its own are below {below} without {sorted(free)}")
+
+
+def effect_ids(fx, glorb):
+    """The ids WLED gives glorb_fx's effects: addEffect(255, ...) fills the table's reserved gaps first, then appends."""
+    count, free = mode_table(fx)
+    free = sorted(free)
     strings = dict(re.findall(r"(_data_FX_MODE_GLORB_\w+)\[\][^=;]*=\s*\"([^\"]*)\"", glorb))
     ids, size = [], count
     for mode, data in re.findall(r"\baddEffect\(\s*255\s*,\s*&(\w+)\s*,\s*(_data_FX_MODE_GLORB_\w+)\s*\)", glorb):
@@ -762,6 +783,10 @@ def verify(database):
         raise ValueError(f"/json/info does not report gamma {wledlab.SOURCE_GAMMA!r}, which wledlab install and flash read")
     print(f"/json/info reports gamma {wledlab.SOURCE_GAMMA!r}, the string wledlab install and flash look for", flush=True)
     compile_and_run(COLOUR + BEAT_PRELUDE + function(preprocess(database, "util.cpp"), "beat88") + BEAT_DRIVER)
+    import bundle  # noqa: E402 -- beside this script
+    check_stock_effects(preprocess(database, "FX.cpp"), bundle.WLED_EFFECTS)
+    print(f"WLED's own effects are the ids below {bundle.WLED_EFFECTS[0]} without {sorted(bundle.WLED_EFFECTS[1])}, "
+          "as bundle.py checks presets", flush=True)
     pinned = json.loads((Path(__file__).resolve().parents[1] / "glorb/wled16-port/effects.json").read_text())
     ids = check_effects(preprocess(database, "FX.cpp"), preprocess(database, "glorb_fx.cpp"), pinned)
     print(f"glorb_fx registers the {len(ids)} strings PORT_EFFECTS lists, string for string; the presets' effects are "

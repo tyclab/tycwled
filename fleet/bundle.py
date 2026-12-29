@@ -31,9 +31,12 @@ import wledlab  # noqa: E402
 SCHEMA = 1
 FILES_ONLY_EXIT = 3
 TAG = re.compile(r"(?P<family>[a-z]+)-(?P<stamp>[0-9]{7})-(?P<short>[0-9a-f]{7})")
-# WLED's own effect ids: below MODE_COUNT, without the slots setupEffectData leaves to usermods (wled00/FX.h and
-# FX.cpp at the version's tag). Any other id is a usermod's, and only the image's effect map vouches for it.
-WLED_EFFECTS = {"16.0.1": (220, frozenset({142, 169, 170, 171}))}
+# WLED's own effect ids in an image that has an effect map: below FLEET_STOCK_FX_BELOW, which such an image is built
+# with (pinned-stock-effects.patch), without the slots setupEffectData leaves to usermods. check_glorb_engine.py
+# holds this against the compiled source in every fleet_glorb build. Any other id is a usermod's, and only the
+# image's effect map vouches for it.
+WLED_EFFECTS = (220, frozenset({142, 169, 170, 171}))
+WLED_TAG = "fleet/wled-tag"
 
 
 class BundleError(Exception):
@@ -107,12 +110,31 @@ def base_tree(directory):
     return Tree(directory, "HEAD", "base:") if directory else None
 
 
+def wled_tag(blobs):
+    """The path of the file that names the WLED release among `blobs`: the one of the checkout a port builds on,
+    else this repository's."""
+    return next((path for path in ("base:" + WLED_TAG, WLED_TAG) if path in blobs), None)
+
+
+def wled_version(sources):
+    """The WLED release every image of the family is built on, without its v: fleet/wled-tag as tracked."""
+    path = wled_tag(sources.blobs)
+    if path is None:
+        raise BundleError(f"{WLED_TAG} is tracked neither at {sources.commit[:7]} nor in a base")
+    tag = sources.read(path).decode(errors="replace").strip()
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        raise BundleError(f"{path} holds {tag!r}, no WLED release tag v<major>.<minor>.<patch>")
+    return tag[1:]
+
+
 def load_table(path):
     with open(path) as f:
         table = json.load(f)
-    for key in ("family", "wled", "images", "lamps"):
+    for key in ("family", "images", "lamps"):
         if key not in table:
             raise BundleError(f"{path} has no {key!r}")
+    if "wled" in table:
+        raise BundleError(f"{path} names a WLED version; the tool reads it from the tracked {WLED_TAG}")
     if not table["images"] or not table["lamps"]:
         raise BundleError("a bundle needs nonempty images and lamps")
     if not re.fullmatch(r"[a-z]+", table["family"]):
@@ -133,7 +155,7 @@ def glob(pattern):
 
 def source(table, name, blobs, strict=True):
     """sha256 over the (path, blob id) of the files the family's and the image's inputs match, the image's table entry
-    and the WLED version. `strict`: an input that matches nothing is a mistake in the table, not an empty set. A
+    and the WLED release (the blob id of fleet/wled-tag). `strict`: an input that matches nothing is a mistake in the table, not an empty set. A
     README.md is never a source: no build reads it, and a wording fix must not rebuild an image."""
     image = table["images"][name]
     picked = {}
@@ -149,7 +171,10 @@ def source(table, name, blobs, strict=True):
         picked[image["effects"]] = blobs[image["effects"]]
     elif image.get("effects") and strict:
         raise BundleError(f"effect map {image['effects']} of {name} is not tracked")
-    doc = {"files": sorted(picked.items()), "entry": image, "wled": table["wled"]}
+    tag = wled_tag(blobs)
+    if tag is None and strict:
+        raise BundleError(f"{WLED_TAG}, which names the WLED release, is not tracked")
+    doc = {"files": sorted(picked.items()), "entry": image, "wled": blobs.get(tag)}
     return sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
 
 
@@ -373,15 +398,13 @@ def lamp_entries(table, sources, images, put):
             data = read(lamp["presets"])
             if image.get("effects"):
                 known = {int(fx) for fx in json.loads(read(image["effects"]))}
-                if table["wled"] not in WLED_EFFECTS:
-                    raise BundleError(f"no table of WLED {table['wled']}'s own effect ids to check {key}'s presets")
-                count, reserved = WLED_EFFECTS[table["wled"]]
+                count, reserved = WLED_EFFECTS
                 bad = []
                 for k, fx in effect_ids(json.loads(data)):
                     if isinstance(fx, bool) or not isinstance(fx, int):
                         bad.append(f"preset {k} fx {fx!r} is no effect id")
                     elif fx not in known and not (0 <= fx < count and fx not in reserved):
-                        bad.append(f"preset {k} fx {fx} is neither WLED {table['wled']}'s own nor in {name}'s "
+                        bad.append(f"preset {k} fx {fx} is neither WLED's own nor in {name}'s "
                                    f"effect map {image['effects']}")
                 if bad:
                     raise BundleError(f"lamp {key}: {'; '.join(bad)}")
@@ -426,7 +449,7 @@ def build(a):
         payload[path] = data
         return {"path": path, "sha256": sha256(data)}
 
-    doc = {"schema": SCHEMA, "family": table["family"], "tag": a.tag, "commit": commit, "wled": table["wled"],
+    doc = {"schema": SCHEMA, "family": table["family"], "tag": a.tag, "commit": commit, "wled": wled_version(sources),
            "tool": put("wledlab.py", sources.read("wledlab.py")) if "wledlab.py" in sources.blobs else None,
            "images": {}, "lamps": {}}
     images = {}
