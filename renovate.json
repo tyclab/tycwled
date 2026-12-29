@@ -44,7 +44,7 @@
   ],
   "packageRules": [
     {
-      "description": "Patch, minor and digest updates merge themselves once the branch is green and up to date with main, after the 1-day minimumReleaseAge, as in tycstation's shared preset. Majors stay PRs. platformAutomerge arms GitHub auto-merge, which main's ruleset holds until lint, test and gitleaks pass on an up-to-date branch.",
+      "description": "Patch, minor and digest updates merge themselves once the branch is green and up to date with main, after the 1-day minimumReleaseAge, as in tycstation's shared preset. Majors stay PRs. platformAutomerge arms GitHub auto-merge, which main's ruleset holds until lint, test, gitleaks and firmware pass on an up-to-date branch.",
       "matchUpdateTypes": ["patch", "minor", "digest"],
       "automerge": true
     },
@@ -62,7 +62,7 @@
       "platformAutomerge": false
     },
     {
-      "description": "A WLED patch or minor merges itself as well (operator, night of 2026-12-28: no holds where possible). Renovate merges it, not GitHub: main's ruleset does not require Fleet release, which builds every image on the new tag and runs the patch, effect-id, colour and heap checks, and Renovate waits for every check. A release the patches or the effect ids do not fit fails there and stays open.",
+      "description": "Renovate merges WLED patches and minors once checks pass. The firmware check covers every image on a new tag, including configuration compatibility and effect IDs.",
       "matchDepNames": ["wled/WLED"],
       "matchUpdateTypes": ["patch", "minor"],
       "automerge": true,

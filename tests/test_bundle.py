@@ -966,7 +966,7 @@ def workflow_step(name, end="\n      - "):
 class ReleaseWorkflow(unittest.TestCase):
     """The release workflow's own shell around bundle.py release and the rollout trigger, with gh and curl stood in."""
 
-    def plan(self, repo, commit, published, previous):
+    def plan(self, repo, commit, published, previous, base=None):
         stub = tempfile.mkdtemp(prefix="bundle-stub-")
         self.addCleanup(shutil.rmtree, stub)
         with open(os.path.join(stub, "gh"), "w") as f:
@@ -978,7 +978,8 @@ class ReleaseWorkflow(unittest.TestCase):
         shutil.copyfile(os.path.join(ROOT, "fleet", "bundle.py"), os.path.join(repo.dir, "fleet", "bundle.py"))
         shutil.copyfile(os.path.join(ROOT, "wledlab.py"), os.path.join(repo.dir, "wledlab.py"))
         output = os.path.join(stub, "output")
-        env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"], "GITHUB_EVENT_NAME": "push",
+        env = os.environ | {"PATH": stub + os.pathsep + os.environ["PATH"],
+                            "GITHUB_EVENT_NAME": "pull_request" if base else "push", "PR_BASE": base or "",
                             "GITHUB_REF_TYPE": "branch", "GITHUB_REF_NAME": "main", "GITHUB_SHA": commit,
                             "GITHUB_REPOSITORY": "example/repo", "GITHUB_OUTPUT": output,
                             "TABLE": "fleet/bundle-fleet.json"}
@@ -988,6 +989,30 @@ class ReleaseWorkflow(unittest.TestCase):
         with open(output) as f:
             outputs = dict(line.split("=", 1) for line in f.read().splitlines())
         return result, outputs
+
+    def test_pull_requests_plan_the_matrix_for_firmware_and_checks_only(self):
+        for path in ("CHANGELOG.md", "fleet/wled-tag", "fleet/check_cfg_compat.py", "fleet/colour-contract.json",
+                     "fleet/check_colour_contract.py", "fleet/check_image_heap.py", "fleet/image_heap/shim/wled.h",
+                     "glorb/usermod/glorb_fx/driver.cpp", "fleet/patches/sample.patch"):
+            with self.subTest(path=path):
+                repo = Repo(self)
+                base = repo.commit()
+                head = repo.commit({path: "v16.1.1\n"})
+                result, outputs = self.plan(repo, head, "", "", base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(outputs["images"]), [] if path == "CHANGELOG.md" else ["img_a", "img_b"])
+
+    def test_firmware_requires_a_successful_plan_and_every_planned_build(self):
+        block = workflow_step("Require every planned image to pass", end="\n\n  publish:")
+        for plan, images, build, ok in (
+                ("success", '["img_a"]', "success", True), ("success", "[]", "skipped", True),
+                ("success", '["img_a"]', "skipped", False), ("success", '["img_a"]', "failure", False),
+                ("success", '["img_a"]', "cancelled", False), ("failure", "[]", "skipped", False),
+                ("success", "", "skipped", False)):
+            with self.subTest(plan=plan, images=images, build=build):
+                result = subprocess.run(["bash", "-ec", block], capture_output=True,
+                                        env=os.environ | {"PLAN": plan, "IMAGES": images, "BUILD": build})
+                self.assertEqual(result.returncode == 0, ok)
 
     def test_a_main_push_says_in_one_line_that_it_releases_nothing_or_names_its_tag(self):
         repo = Repo(self)
