@@ -50,7 +50,9 @@ jobs:
             changed=$(git diff --name-only --no-renames "$PR_BASE" HEAD -- \
               .github/workflows/fleet-release.yml wledlab.py fleet/build.sh fleet/bundle.py fleet/bundle-fleet.json \
               fleet/wled-tag fleet/platformio_override.ini 'fleet/check_*.py' fleet/colour-contract.json \
-              fleet/patches fleet/image_heap glorb/patches glorb/usermod usermods)
+              fleet/patches fleet/image_heap glorb/patches glorb/usermod usermods \
+              glorb/wled16-port/effects.json 'glorb/wled16-port/palette*.json' \
+              fleet/squid/squid-arms-30x16.gif fleet/squid/tycstation-8x8.gif fleet/overlays/exoy-presets.json)
             images='[]'
             if [[ -n $changed ]]; then
               images=$(python3 fleet/bundle.py needs-build --table "$TABLE")

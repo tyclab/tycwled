@@ -35,9 +35,21 @@ class ConfigCompat(unittest.TestCase):
     def test_key_array_and_revision_changes_stop_the_release(self):
         for old, new in (('wifi["ssid"] = name;', ''), ('"ssid"', '"SSID"'), ('"sleep"', '"enabled"'),
                          ('wifi["sleep"]', 'wifi["new"] = true; wifi["sleep"]'),
+                         ('wifi["sleep"]', 'wifi[key] = true; wifi["sleep"]'),
                          ('createNestedArray("ins")', 'createNestedObject("ins")'), ("rev.add(0)", "rev.add(1)")):
             with self.subTest(old=old, new=new), self.assertRaisesRegex(ValueError, "drift"):
                 compat.check(SOURCE.replace(old, new), "fleet_esp32")
+
+    def test_missing_fixed_array_entry_stops_the_release(self):
+        body = SOURCE.rsplit('}', 1)[0] + '''
+          JsonObject ap = root.createNestedObject("ap");
+          JsonArray ip = ap.createNestedArray("ip");
+          ip.add(4); ip.add(3); ip.add(2); ip.add(1);
+        }'''
+        with patch.dict(compat.FIELDS, {"": "rev[] nw wifi ap", "ap": "ip[]"}):
+            compat.check(body, "fleet_esp32")
+            with self.assertRaisesRegex(ValueError, "ap.ip"):
+                compat.check(body.replace("ip.add(1);", ""), "fleet_esp32")
 
     def test_only_ethernet_builds_report_the_ethernet_block(self):
         ethernet = SOURCE.rsplit('}', 1)[0] + '''

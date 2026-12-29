@@ -993,7 +993,8 @@ class ReleaseWorkflow(unittest.TestCase):
     def test_pull_requests_plan_the_matrix_for_firmware_and_checks_only(self):
         for path in ("CHANGELOG.md", "fleet/wled-tag", "fleet/check_cfg_compat.py", "fleet/colour-contract.json",
                      "fleet/check_colour_contract.py", "fleet/check_image_heap.py", "fleet/image_heap/shim/wled.h",
-                     "glorb/usermod/glorb_fx/driver.cpp", "fleet/patches/sample.patch"):
+                     "glorb/usermod/glorb_fx/driver.cpp", "fleet/patches/sample.patch", "glorb/wled16-port/effects.json",
+                     "glorb/wled16-port/palette2.json", "fleet/squid/squid-arms-30x16.gif", "fleet/overlays/exoy-presets.json"):
             with self.subTest(path=path):
                 repo = Repo(self)
                 base = repo.commit()

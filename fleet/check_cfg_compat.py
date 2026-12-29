@@ -5,6 +5,7 @@ wledlab.cfg_drift compares /json/cfg across a flash. This catches schema changes
 not changes in values, runtime conditions or usermod code. The comparison on the lamp still matters.
 """
 import argparse
+from collections import Counter
 import re
 
 import check_glorb_engine as engine
@@ -58,6 +59,12 @@ FIELDS = {
     "um": "",
 }
 
+# These arrays are serialized with one explicit add per slot. Other lengths depend on runtime data.
+FIXED_SLOTS = {
+    "ap.ip[]": 4, "hw.btn.ins[].pin[]": 1, "hw.btn.ins[].macros[]": 3,
+    "hw.if.i2c-pin[]": 2, "hw.if.spi-pin[]": 3, "if.va.macros[]": 2, "timers.cntdwn.goal[]": 6,
+}
+
 WRITE = re.compile(
     r'(\w+)\s*=\s*(\w+)\s*\.\s*createNested(Object|Array)\s*\(\s*(?:"([^"]+)")?\s*\)'
     r'|(\w+)\s*\[\s*"([^"]+)"\s*\]'
@@ -68,12 +75,18 @@ WRITE = re.compile(
 def schema(source):
     body = engine.function(source, "serializeConfig")
     names = {re.search(r"JsonObject\s+(\w+)", body)[1]: ""}
+    objects = set(re.findall(r"JsonObject\s+(\w+)", body))
+    for obj, key in re.findall(r'(\w+)\s*\[\s*([^\]]+)\]\s*=(?!=)', body):
+        if obj in objects and not re.fullmatch(r'"[^"]+"', key.strip()):
+            raise ValueError(f"Review /json/cfg drift: dynamic key {obj}[{key}]")
+    slots = Counter()
     fields, revision = {"": set()}, []
     writes = WRITE.findall(body)
     if sum(bool(var) for var, *_ in writes) != len(re.findall(r"\.\s*createNested(?:Array|Object)\s*\(", body)):
         raise ValueError("Unrecognised nested /json/cfg field")
     for var, parent, kind, key, obj, prop, array, value in writes:
         if array:
+            slots[names[array]] += 1
             if names[array] == "rev[]":
                 revision.append(int(value))
         elif obj:
@@ -85,9 +98,14 @@ def schema(source):
                 fields[path].add(key)
                 path = f"{path}.{key}" if path else key
             names[var] = path
+            if path in FIXED_SLOTS:
+                slots[path] = 0
             if kind == "Object":
                 fields[path] = set()
     fields[""].discard("vid")
+    for path, count in slots.items():
+        if path in FIXED_SLOTS and count != FIXED_SLOTS[path]:
+            raise ValueError(f"Review /json/cfg drift: {path} has {count} writes, expected {FIXED_SLOTS[path]}")
     return fields, revision
 
 
