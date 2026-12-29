@@ -23,7 +23,7 @@ class CfgPersistPatch(unittest.TestCase):
     def test_patch_applies_with_all_fleet_patches_and_fixes_three_bugs(self):
         src = Path(os.environ["WLED_SOURCE_DIR"]) if "WLED_SOURCE_DIR" in os.environ else None
         if src is None or not (src / "wled00" / "cfg.cpp").is_file():
-            self.skipTest("WLED_SOURCE_DIR not set to a WLED v16.0.1 checkout")
+            self.skipTest("WLED_SOURCE_DIR not set to a checkout of the WLED release fleet/wled-tag names")
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)
             _apply_fleet_patches(src, dst)

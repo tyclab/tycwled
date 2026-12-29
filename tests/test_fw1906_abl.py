@@ -314,7 +314,7 @@ class Fw1906AblPatch(unittest.TestCase):
     def test_patch_applies_cleanly_to_local_wled_checkout_if_present(self):
         wled = Path(os.environ.get("WLED_SOURCE_DIR", ROOT.parent / "WLED"))
         if not (wled / ".git").exists():
-            self.skipTest("no local WLED v16.0.1 checkout")
+            self.skipTest("no local checkout of the WLED release fleet/wled-tag names")
         res = subprocess.run(["git", "-C", str(wled), "apply", "--check", str(PATCH)], capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stderr)
 

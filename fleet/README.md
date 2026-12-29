@@ -35,8 +35,12 @@ take that tag through their tycwled pins. A release that breaks patches or chang
 
 The required `test` check combines unit tests and firmware builds. Unrelated changes skip compilation. A WLED update builds
 all three images. [check_cfg_compat.py](check_cfg_compat.py) compares the core configuration keys, arrays
-and revision compiled for each image against the deployed schema. Review migrations before changing that list.
-The rollout still compares actual values on each lamp after flashing.
+and revision compiled for each image against the deployed schema, and the keys of `/wsec.json` (written and read),
+which `/json/cfg` does not show: a renamed one costs a lamp its Wi-Fi password. It also stops on a comparison of the
+stored settings version it does not list: `build.sh` stamps the build day as `VERSION`, so a migration a WLED release
+keys on its own version is skipped on a lamp whose image was built after that date. Review migrations before
+changing those lists. The rollout still compares actual values on each lamp after flashing. The unit tests run with
+a checkout of the WLED release, so the patch tests that read WLED's source run on every pull request.
 
 An image with an effect map (`fleet_glorb`, the cube's, the Exoys') is built with `FLEET_STOCK_FX_BELOW=220`
 (`fleet/patches/pinned-stock-effects.patch`): it takes WLED's own effects below id 220, the ones of 16.0.1, so a
