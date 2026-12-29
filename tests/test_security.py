@@ -20,6 +20,16 @@ class Lamp:
         self.cfg = {"nw": {"linked_remote": ["aabbccddeeff"]}, "light": {"gc": {"col": 1}},
                     "ota": {"lock": False, "lock-wifi": False, "pskl": 12, "aota": True, "same-subnet": False}}
         self.requests = []
+        self.remote = False  # the client is on another network than the lamp
+
+    def post(self, host, path, body):
+        """/json/cfg: WLED takes the OTA switches from a body that carries the OTA password (cfg.cpp)."""
+        if path != "/json/cfg":
+            raise AssertionError(path)
+        self.requests.append((path, body))
+        ota = body.get("ota", {})
+        if not self.cfg["ota"]["lock"] or ota.get("psk") == self.password:
+            self.cfg["ota"].update({key: value for key, value in ota.items() if key != "psk"})
 
     def request(self, host, path, fields=None):
         self.requests.append((path, fields))
@@ -42,7 +52,9 @@ class Lamp:
                 self.password = fields["OP"]
                 self.cfg["ota"]["pskl"] = len(self.password)
             for key, field in (("lock", "NO"), ("lock-wifi", "OW"), ("aota", "AO"), ("same-subnet", "SU")):
-                self.cfg["ota"][key] = field in fields
+                # WLED 16.1.0 set.cpp: "same subnet" on from anywhere, off only from the lamp's own network
+                if key != "same-subnet" or field in fields or not self.remote:
+                    self.cfg["ota"][key] = field in fields
         return 200
 
     def get(self, host, path):
@@ -65,6 +77,7 @@ class Security(unittest.TestCase):
         self.args = SimpleNamespace(host="lamp", mac="00:00:5e:00:53:ff", credentials_file=self.file)
         self.lamp = Lamp()
         for name, replacement in (("settings_request", self.lamp.request), ("get", self.lamp.get),
+                                  ("post", self.lamp.post),
                                   ("readback", lambda *_: b'{"1":{"n":"preserved"}}')):
             mocked = patch.object(wledlab, name, side_effect=replacement)
             mocked.start()
@@ -86,6 +99,32 @@ class Security(unittest.TestCase):
         wledlab.cmd_secure(self.args)
         self.assertFalse(self.lamp.unlocked)
         self.assertTrue(self.lamp.cfg["ota"]["lock"])
+
+    def test_same_subnet_goes_off_from_another_network_through_the_configuration(self):
+        # A new controller starts with "same subnet" on; its overlay says off; the rollout runs on another network.
+        self.lamp.remote = True
+        self.lamp.password = "example-private-password-32chars"
+        self.lamp.cfg["ota"] |= {"lock": True, "lock-wifi": True, "same-subnet": True, "pskl": 32}
+        want = self.lamp.cfg["ota"] | {"same-subnet": False}
+        with wledlab.settings_access("lamp", self.file) as access:
+            access.write_security(want)
+        self.assertEqual(self.lamp.cfg["ota"], want)
+        self.assertIn(("/json/cfg", {"ota": {"psk": self.lamp.password, "same-subnet": False}}), self.lamp.requests)
+        # on the lamp's own network the form is enough, and nothing goes through the configuration
+        self.lamp.remote, self.lamp.requests = False, []
+        self.lamp.cfg["ota"]["same-subnet"] = True
+        with wledlab.settings_access("lamp", self.file) as access:
+            access.write_security(want)
+        self.assertEqual(self.lamp.cfg["ota"], want)
+        self.assertFalse([r for r in self.lamp.requests if r[0] == "/json/cfg"])
+
+    def test_same_subnet_left_on_by_a_lamp_that_takes_neither_way_is_reported(self):
+        self.lamp.remote = True
+        self.lamp.password = "another-password"
+        self.lamp.cfg["ota"] |= {"lock": True, "same-subnet": True}
+        with self.assertRaisesRegex(RuntimeError, "did not apply"), wledlab.settings_access("lamp", self.file) as access:
+            access.write_security(self.lamp.cfg["ota"] | {"same-subnet": False})
+        self.assertTrue(self.lamp.cfg["ota"]["same-subnet"])
 
     def test_unknown_existing_pin_refused_without_changing_settings(self):
         self.lamp.pin = "1111"

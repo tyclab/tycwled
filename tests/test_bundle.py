@@ -9,6 +9,9 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
+import shlex
+import re
 import shutil
 import subprocess
 import struct
@@ -598,6 +601,16 @@ class Refusals(unittest.TestCase):
         for text in ("16.0.1\n", "v16.0\n", "main\n", ""):
             self.assert_refused(Repo(self, files={"fleet/wled-tag": text}), ["fleet/wled-tag", "no WLED release tag"])
         self.assert_refused(Repo(self, files={"fleet/wled-tag": None}), ["fleet/wled-tag", "not tracked"])
+
+    def test_a_tag_file_the_build_refuses_is_refused_when_the_images_are_planned(self):
+        # WLED has tagged v0.15.1.beta1: a pull request with such a tag must not pass its plan and fail at publish.
+        repo = Repo(self, files={"fleet/wled-tag": "v16.2.0.beta1\n"})
+        commit = repo.commit()
+        for command in (("needs-build", "--table", repo.table, "--commit", commit),
+                        ("release", "--table", repo.table, "--commit", commit, "--date", "261207")):
+            code, stdout, err = run(*command)
+            self.assertEqual((code, stdout), (1, ""), err)
+            self.assertIn("no WLED release tag", err)
 
     def test_an_unmet_wledlab_condition_fails_the_build(self):
         images = dict(IMAGES, img_b=firmware(2612010, b"image b without the gamma string"))
@@ -1209,6 +1222,24 @@ class RealTree(unittest.TestCase):
         for path in paths:
             blobs[path] = "0" * 40
         return self.sources(blobs)
+
+    def test_every_image_input_is_in_the_pull_request_plans_path_list(self):
+        # fleet-release.yml builds the images of a pull request only when one of its listed paths changed: a file the
+        # table takes as an image's source and the list leaves out would merge unbuilt.
+        workflow = (Path(ROOT) / ".github/workflows/fleet-release.yml").read_text()
+        listed = re.search(r'git diff --name-only --no-renames "\$PR_BASE" HEAD -- \\\n(.*?)\)\n', workflow, re.S)
+        self.assertIsNotNone(listed)
+        specs = shlex.split(listed[1].replace("\\\n", " "))
+        covered = set(subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", *specs], check=True,
+                                     capture_output=True, text=True).stdout.split("\n"))
+        missing = set()
+        for name, image in self.table["images"].items():
+            for pattern in list(self.table.get("inputs", [])) + list(image.get("inputs", [])):
+                match = bundle.glob(pattern)
+                missing |= {path for path in self.head.blobs
+                            if match.match(path) and os.path.basename(path) != "README.md"} - covered
+            missing |= {path for path in (image.get("effects"), bundle.WLED_TAG) if path} - covered
+        self.assertEqual(missing, set())
 
     def test_a_change_that_is_no_image_input_leaves_every_source(self):
         before = self.sources(self.head.blobs)

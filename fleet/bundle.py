@@ -312,6 +312,7 @@ def plan(table, sources, previous_doc=None, seed=None, base=None):
             if source(table, name, at_seed.blobs, strict=False) == now:
                 how, origin = ("adopt" if entry.get("vid_source") == "image-record" else "build"), entry
         out[name] = {"source": now, "how": how, "from": origin}
+    wled_version(sources)  # a tag text the build refuses is refused when a pull request plans its images
     return out
 
 

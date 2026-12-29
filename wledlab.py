@@ -303,6 +303,12 @@ class SettingsAccess:
         if settings_request(self.host, "/settings/sec", fields) != 200:
             raise RuntimeError("security settings request was rejected")
         actual = get(self.host, "/json/cfg")["ota"]
+        if actual.get("same-subnet", False) and not ota.get("same-subnet", False):
+            # Since WLED 16.1.0 the form switches "same subnet" off only for a client on the lamp's own network
+            # (set.cpp); the configuration takes it from anywhere with the OTA password (cfg.cpp deserializeConfig).
+            post(self.host, "/json/cfg", {"ota": {"psk": self.credentials["ota_password"], "same-subnet": False}})
+            time.sleep(1)
+            actual = get(self.host, "/json/cfg")["ota"]
         if any(actual.get(key, False) != ota.get(key, False) for key in OTA_SWITCHES):
             raise RuntimeError("security settings did not apply; check the OTA credential")
 

@@ -304,7 +304,7 @@ struct CRGBPalette16 {  // records the colours a palette is built from
 struct UsermodPalette { CRGBPalette16 palette; };
 std::vector<UsermodPalette> usermodPalettes;
 std::vector<CRGBPalette16> customPalettes;
-constexpr int FIXED_PALETTE_COUNT = 72, WLED_CUSTOM_PALETTE_ID_BASE = 200, WLED_USERMOD_PALETTE_ID_BASE = 255;
+constexpr int FIXED_PALETTE_COUNT = @FIXED@, WLED_CUSTOM_PALETTE_ID_BASE = 200, WLED_USERMOD_PALETTE_ID_BASE = 255;
 constexpr int DYNAMIC_PALETTE_COUNT = 6, FASTLED_PALETTE_COUNT = 7;
 TProgmemRGBPalette16 PartyColors_gc22;
 const TProgmemRGBPalette16 *fastledPalettes[7] = {&PartyColors_gc22};
@@ -479,9 +479,15 @@ def gamma_program(fx, col, js, udp):
     blend = function(fx, "WS2812FX::blendSegment")
     opacity = between(blend, "uint8_t cct", "Segment::setClippingRect(0, 0);").split(";", 1)[1]
     per_led = between(js, "uint32_t c = (uint32_t((byte(rgbw[3]) << 24)", "while (iStart < iStop)")
+    # WLED's built-in palettes end where the custom ones begin: the count is the source's (72 in 16.0.1, 73 in 16.1.0)
+    counts = [re.search(rf"\bconstexpr\s+size_t\s+{name}_PALETTE_COUNT\s*=\s*(\d+)\s*;", fx)
+              for name in ("DYNAMIC", "FASTLED", "GRADIENT")]
+    if not all(counts):
+        raise ValueError("Configured palette counts missing: DYNAMIC, FASTLED and GRADIENT_PALETTE_COUNT")
+    mock = SEGMENT_MOCK.replace("@FIXED@", str(sum(int(count[1]) for count in counts)))
     return "\n".join([
         COLOUR, GAMMA_PRELUDE, klass, tables, function(col, "NeoGammaWLEDMethod::calcGammaTable"),
-        function(col, "NeoGammaWLEDMethod::Correct"), function(col, "color_blend"), blend16, SEGMENT_MOCK,
+        function(col, "NeoGammaWLEDMethod::Correct"), function(col, "color_blend"), blend16, mock,
         function(fx, "Segment::loadPalette"), function(fx, "Segment::beginDraw"),
         "bool outputGamma() {", between(show, "bool useGammaCorrection", "for (size_t i = 0; i < totalLen"),
         "return useGammaCorrection; }",

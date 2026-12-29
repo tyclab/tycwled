@@ -158,7 +158,7 @@ jobs:
         run: |
           pio run --project-dir ../WLED --environment "$FLEET_ENV" --target compiledb
           python3 fleet/check_cfg_compat.py ../WLED/compile_commands.json "$FLEET_ENV"
-      - name: Check GLORB microphone filter, envelope, engine, memory layout and colour contract rows
+      - name: Check GLORB microphone filter, envelope, engine, memory layout, colour contract rows and usermod order
         if: matrix.env == 'fleet_glorb'
         run: |
           python fleet/check_glorb_icache.py fleet/out/fleet_glorb.bin fleet/out/fleet_glorb.elf
@@ -166,6 +166,9 @@ jobs:
           python fleet/check_glorb_envelope.py ../WLED/compile_commands.json
           python fleet/check_glorb_engine.py ../WLED/compile_commands.json
           python fleet/check_colour_contract.py ../WLED/compile_commands.json
+          # check_glorb_engine.py replays the effect ids for glorb_fx registering first; the image says who does.
+          python fleet/check_usermod_order.py fleet/out/fleet_glorb.elf ar_module glorb_fx syslog_events tycstation_fx \
+            --no-effects ../WLED/usermods/audioreactive --no-effects usermods/syslog_events
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.env }}
