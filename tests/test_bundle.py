@@ -599,6 +599,16 @@ class Refusals(unittest.TestCase):
             self.assert_refused(Repo(self, files={"fleet/wled-tag": text}), ["fleet/wled-tag", "no WLED release tag"])
         self.assert_refused(Repo(self, files={"fleet/wled-tag": None}), ["fleet/wled-tag", "not tracked"])
 
+    def test_a_tag_file_the_build_refuses_is_refused_when_the_images_are_planned(self):
+        # WLED has tagged v0.15.1.beta1: a pull request with such a tag must not pass its plan and fail at publish.
+        repo = Repo(self, files={"fleet/wled-tag": "v16.2.0.beta1\n"})
+        commit = repo.commit()
+        for command in (("needs-build", "--table", repo.table, "--commit", commit),
+                        ("release", "--table", repo.table, "--commit", commit, "--date", "261207")):
+            code, stdout, err = run(*command)
+            self.assertEqual((code, stdout), (1, ""), err)
+            self.assertIn("no WLED release tag", err)
+
     def test_an_unmet_wledlab_condition_fails_the_build(self):
         images = dict(IMAGES, img_b=firmware(2612010, b"image b without the gamma string"))
         self.assert_refused(Repo(self), ["glorb", "overlays/over.json", "source-0.14.4", "img_b"], images)

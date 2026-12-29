@@ -42,6 +42,12 @@ keys on its own version is skipped on a lamp whose image was built after that da
 changing those lists. The rollout still compares actual values on each lamp after flashing. The unit tests run with
 a checkout of the WLED release, so the patch tests that read WLED's source run on every pull request.
 
+A usermod's `addEffect(255, ...)` takes the next free effect id, and WLED leaves the order in which usermods
+register to the linker (`wled00/dynarray.h`). The effect id checks replay WLED's source for one order;
+[check_usermod_order.py](check_usermod_order.py) reads the order a built image has from its ELF and stops a
+release whose image registers them otherwise or holds another usermod. `fleet_glorb` is checked here, the cube and
+the Exoys call it from their own build with the pinned checkout.
+
 An image with an effect map (`fleet_glorb`, the cube's, the Exoys') is built with `FLEET_STOCK_FX_BELOW=220`
 (`fleet/patches/pinned-stock-effects.patch`): it takes WLED's own effects below id 220, the ones of 16.0.1, so a
 release that adds effects moves none of the usermods' ids. Its lamps do not get the added effects; `fleet_esp32`
