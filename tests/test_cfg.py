@@ -297,14 +297,14 @@ class Overlays(unittest.TestCase):
                 preset = json.load(open(os.path.join(ROOT, boot_presets[path])))[str(start["ps"])]
                 self.assertIsNot(preset.get("on"), True, f"{path} boot preset {start['ps']}")
 
-    def test_every_overlay_that_writes_nw_pairs_the_same_three_remotes_with_espnow_on(self):
+    def test_every_overlay_that_writes_nw_pairs_the_same_two_remotes_with_espnow_on(self):
         # Which lamps carry the remotes in their overlay is a fact of the hardware; no pairing list lives here.
         overlays = dict(self.overlays())
         paths = [path for path in sorted(overlays) if "nw" in overlays[path]]
         self.assertEqual(paths, ["fleet/overlays/couch-domraem.json", "fleet/overlays/cube-gl015.json",
                                  "fleet/overlays/exoy-links-domraem.json", "fleet/overlays/exoy-rechts-domraem.json"])
         remotes = overlays[paths[0]]["nw"]["linked_remote"]
-        self.assertEqual(len(set(remotes)), 3)
+        self.assertEqual(len(set(remotes)), 2)
         self.assertTrue(all(re.fullmatch("[0-9a-f]{12}", remote) for remote in remotes), paths[0])
         for path in paths:
             self.assertEqual(overlays[path]["nw"], {"espnow": True, "linked_remote": remotes}, path)

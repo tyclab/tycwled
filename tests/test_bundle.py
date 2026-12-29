@@ -1185,7 +1185,7 @@ class RealTree(unittest.TestCase):
         bundle.lamp_entries(self.table, bundle.Sources(self.head), images=None, put=lambda path, data: {"path": path})
 
     def test_every_lamp_pairs_the_remotes_of_the_overlays_that_write_them_with_its_radio_awake(self):
-        # Each lamp's remotes are in its cfg: the couch's overlay names the three.
+        # Each lamp's remotes are in its cfg: the couch's overlay names the two.
         with open(os.path.join(ROOT, "fleet", "overlays", "couch-domraem.json")) as f:
             remotes = json.load(f)["nw"]
         for key, lamp in self.table["lamps"].items():
