@@ -471,7 +471,7 @@ class SquidUsermod(unittest.TestCase):
 class FleetBuilds(unittest.TestCase):
     def steps(self):
         """The workflow's steps that run the check, each as its lines."""
-        blocks = re.split(r"(?m)^      - ", read(os.path.relpath(WORKFLOW, ROOT)).split("\n  build:\n", 1)[1].split("\n  publish:\n")[0])
+        blocks = re.split(r"(?m)^      - ", read(os.path.relpath(WORKFLOW, ROOT)).split("\n  build:\n", 1)[1].split("\n  test:\n")[0])
         return [block.splitlines() for block in blocks if any(line.strip() == CHECK for line in block.splitlines())]
 
     def test_the_workflows_text_names_the_check_on_both_legs_under_no_switch_and_no_soft_failure(self):
@@ -489,14 +489,6 @@ class FleetBuilds(unittest.TestCase):
         build = read(os.path.relpath(WORKFLOW, ROOT)).split("\n  build:\n", 1)[1].split("    steps:\n")[0]
         self.assertEqual(re.findall(r"(?m)^    if: (.*)$", build), ["needs.plan.outputs.images != '[]'"])
         self.assertNotIn("continue-on-error", build)
-
-    def test_the_workflows_paths_name_the_contract_and_its_check(self):
-        # Text again: a pull request that changes either file is among the workflow's triggers, as is every main push.
-        workflow = read(os.path.relpath(WORKFLOW, ROOT))
-        for path in ("fleet/check_colour_contract.py", "fleet/colour-contract.json"):
-            # A pull request runs the workflow on these paths; every push to main runs it (no paths filter).
-            self.assertEqual(workflow.count(f"      - {path}\n"), 1, path)
-        self.assertNotIn("paths", workflow.split("  pull_request:", 1)[0])
 
     def test_a_setting_or_row_changed_in_the_contract_changes_what_the_configured_source_must_give(self):
         # The driver gets the settings and the rows as arguments; a fault in the contract is caught only if it reaches them.

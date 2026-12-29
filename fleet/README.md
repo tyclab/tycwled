@@ -30,10 +30,13 @@ nix shell nixpkgs#platformio-core nixpkgs#nodejs --command fleet/build.sh ../WLE
 Keep this checkout apart from any WLED clone used for upstream work: build.sh refuses
 anything but the tag `fleet/wled-tag` names.
 
-A new WLED release reaches the lamps by itself: Renovate moves `fleet/wled-tag`, the pull request builds every
-image on the new tag with all checks, and Renovate merges it once they pass (`renovate.json`). The merge releases
-the fleet, and the cube's and the Exoys' repositories take the tag with their pin of this one. A release that the
-patches do not fit fails its pull request and stays open until they are ported.
+Renovate moves `fleet/wled-tag` and merges patch and minor updates after checks pass. The cube and Exoys
+take that tag through their tycwled pins. A release that breaks patches or changes preset IDs needs a port.
+
+The required `test` check combines unit tests and firmware builds. Unrelated changes skip compilation. A WLED update builds
+all three images. [check_cfg_compat.py](check_cfg_compat.py) compares the core configuration keys, arrays
+and revision compiled for each image against the deployed schema. Review migrations before changing that list.
+The rollout still compares actual values on each lamp after flashing.
 
 An image with an effect map (`fleet_glorb`, the cube's, the Exoys') is built with `FLEET_STOCK_FX_BELOW=220`
 (`fleet/patches/pinned-stock-effects.patch`): it takes WLED's own effects below id 220, the ones of 16.0.1, so a
@@ -44,17 +47,14 @@ Keep the ELF of whatever is on the
 lamps: it decodes their crash lines.
 
 `fleet_esp32` (couch, Moon) keeps the stock `ESP32` release name, so a stock WLED `ESP32` image still passes OTA
-validation and would silently drop the fleet usermods and patches: never update these lamps with a stock image. A
-new WLED version comes through this repository (the tag pinned in `build.sh` and `bundle-fleet.json`, the patches, a
-release) and reaches the lamps by a release and a flash, not by rebuilding here. OTA retains the filesystem, but a
-new WLED version can migrate its configuration schema on boot.
+validation and would silently drop the fleet usermods and patches: never update these lamps with a stock image.
 
 Remove a patch only when the fleet's pinned
 release includes its fix.
 
-The Exoy and cube builds apply all eight patch files below too: tyclab/tycExoyWled's `wled/build.sh` and
+The Exoy and cube builds share the fleet patches. tyclab/tycExoyWled's `wled/build.sh` and
 tyclab/tycHyperWled's `port/wled/build.sh` each apply every `fleet/patches/*.patch` of the tycwled commit their
-repository pins (both scripts read on 2026-12-05). A patch changed or removed here changes those builds when
+repository pins. A patch changed or removed here changes those builds when
 that pin moves (`6007-rgbcct-readback-abl.patch` adds `PolyBus::scaleCCTPixel()`, which host harnesses mocking
 `PolyBus` around `BusDigital::applyBriLimit()` must stub).
 
