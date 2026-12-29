@@ -581,9 +581,9 @@ class Refusals(unittest.TestCase):
         self.assertIn("squid/untracked.gif", err)
 
     def test_an_effect_id_outside_the_map_fails_the_build(self):
-        # 230 lies above WLED's own effects, 169 in a slot it leaves to usermods (bundle.WLED_EFFECTS): only the map
-        # vouches for them.
-        for fx in (230, 169):
+        # 221 and 222 are effects of WLED 16.1.0 that an image with an effect map does not take (FLEET_STOCK_FX_BELOW
+        # 220), 230 lies above every WLED effect, 169 in a slot WLED leaves to usermods: only the map vouches for them.
+        for fx in (221, 222, 230, 169):
             presets = copy.deepcopy(FILES["overlays/g-presets.json"])
             presets["2"]["seg"][0]["fx"] = fx
             self.assert_refused(Repo(self, files={"overlays/g-presets.json": presets}), ["glorb", f"fx {fx}", "preset 2"])
@@ -610,7 +610,7 @@ class Refusals(unittest.TestCase):
 
     def test_a_segment_given_as_one_object_is_checked_and_an_fx_that_is_no_integer_is_refused(self):
         # WLED reads a lone segment object as the first segment (json.cpp deserializeState).
-        for seg, word in (({"fx": 230}, "fx 230"), ([{"fx": "230"}], "'230'"), ([{"fx": True}], "True")):
+        for seg, word in (({"fx": 222}, "fx 222"), ([{"fx": "222"}], "'222'"), ([{"fx": True}], "True")):
             presets = copy.deepcopy(FILES["overlays/g-presets.json"])
             presets["2"]["seg"] = seg
             self.assert_refused(Repo(self, files={"overlays/g-presets.json": presets}), ["glorb", "preset 2", word])
@@ -1137,6 +1137,26 @@ class Base(unittest.TestCase):
             hashes.append(run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
                               "--base", base.dir)[1])
         self.assertNotEqual(hashes[0], hashes[1])
+
+    def test_a_ports_wled_release_is_its_bases_whether_or_not_it_tracks_a_tag_file_of_its_own(self):
+        # A port names no WLED release: it builds on the one its base's fleet/wled-tag names, which moves with the pin.
+        for own in (None, "v16.0.1\n"):
+            with self.subTest(own=own):
+                base = Repo(self, files={"fleet/wled-tag": "v16.0.2\n"})
+                base.commit()
+                port = Repo(self, files={"wledlab.py": None, "fleet/wled-tag": own})
+                commit = port.commit()
+                tag = port.tag("2612010", commit)
+                out = port.out(self)
+                code, _, err = run("build", "--table", port.table, "--images", port.images(self), "--tag", tag,
+                                   "--commit", commit, "--out", out, "--base", base.dir)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(manifest(out)["wled"], "16.0.2")
+                before = run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
+                             "--base", base.dir)[1]
+                base.commit({"fleet/wled-tag": "v16.0.3\n"})
+                self.assertNotEqual(run("source-hash", "--table", port.table, "--image", "img_a", "--commit", commit,
+                                        "--base", base.dir)[1], before)
 
 
 REAL_TABLE = os.path.join(ROOT, "fleet", "bundle-fleet.json")

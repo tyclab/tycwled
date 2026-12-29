@@ -12,7 +12,7 @@ envs=("$@")
 # Renovate moves it, and the cube's and the Exoys' builds read it from their pinned checkout of this repository.
 want=$(tr -d '[:space:]' < "$repo/fleet/wled-tag")
 tag=$(git -C "$wled" describe --tags --exact-match 2>/dev/null || true)
-[ "$tag" = "$want" ] || { echo "WLED checkout is at '${tag:-untagged}', expected $want" >&2; exit 1; }
+{ [ -n "$want" ] && [ "$tag" = "$want" ]; } || { echo "WLED checkout is at '${tag:-untagged}', expected '$want' (fleet/wled-tag)" >&2; exit 1; }
 
 # Fixes the pinned release lacks go into every build; the GLORB patches (glorb/patches) into a tree that builds an env
 # named *glorb*, the bench telemetry (fleet/bench) only into fleet_glorb_telemetry's. Those act only under their envs'

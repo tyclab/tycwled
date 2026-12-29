@@ -66,7 +66,7 @@ class Effects(unittest.TestCase):
     TABLE = PIN + STOCK_TABLE
     PINNED = json.loads((ROOT / "glorb/wled16-port/effects.json").read_text())
 
-    def test_the_bundle_tools_table_of_wleds_own_ids_is_this_mode_table_and_a_grown_one_is_refused(self):
+    def test_the_bundle_tools_table_of_wleds_own_ids_is_the_pinned_mode_table_however_many_ids_wled_adds(self):
         sys.path.insert(0, str(ROOT / "fleet"))
         import bundle
         engine.check_stock_effects(self.TABLE, bundle.WLED_EFFECTS)

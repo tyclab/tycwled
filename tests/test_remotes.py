@@ -122,6 +122,18 @@ class Remotes(unittest.TestCase):
         wledlab.settings_request.assert_not_called()
         self.assertEqual(self.lamp.posts, [])
 
+    def test_a_later_wled_16_reports_and_another_major_is_refused(self):
+        info = {"ver": "16.1.0", "mac": "00005e00530c"}
+        real = self.lamp.get
+        with patch.object(wledlab, "get", side_effect=lambda host, path: info if path == "/json/info" else real(host, path)):
+            self.assertEqual(self.run_remotes()["linked"], LINKED)
+            for ver in ("0.15.3", "17.0.0", None):
+                with self.subTest(ver=ver):
+                    info["ver"] = ver
+                    with self.assertRaisesRegex(RuntimeError, "reviewed only for WLED 16"):
+                        self.run_remotes(link=LINKED + ["00005e00530d"])
+                    self.assertEqual(self.lamp.posts, [])
+
     def test_another_lamp_is_refused(self):
         with self.assertRaises(RuntimeError):
             self.run_remotes(link=LINKED + ["00005e00530d"], mac="00:00:5e:00:53:0e")
