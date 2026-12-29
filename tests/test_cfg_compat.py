@@ -2,13 +2,16 @@
 import os
 import re
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fleet"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_cfg_compat as compat  # noqa: E402
+import test_cfg_persist_patch as patched  # noqa: E402
 
 SOURCE = """
 bool deserializeConfig(JsonObject doc, bool fromFS) {
@@ -20,7 +23,7 @@ bool deserializeConfigSec() {
   JsonObject root = pDoc->as<JsonObject>();
   JsonArray nw_ins = root["nw"]["ins"];
   for (JsonObject wifi : nw_ins) { getStringFromJson(pw, wifi["psk"], 65); }
-  getStringFromJson(settingsPIN, root["pin"], 5);
+  getStringFromJson(settingsPIN, root[F("pin")], 5);
   return true;
 }
 void serializeConfigSec() {
@@ -31,7 +34,7 @@ void serializeConfigSec() {
     JsonObject wifi = nw_ins.createNestedObject();
     wifi["psk"] = multiWiFi[i].clientPass;
   }
-  root["pin"] = settingsPIN;
+  root[((reinterpret_cast<const __FlashStringHelper *>(("pin"))))] = settingsPIN;
 }
 void serializeConfig(JsonObject root) {
   JsonArray rev = root.createNestedArray("rev");
@@ -94,8 +97,9 @@ class ConfigCompat(unittest.TestCase):
     def test_a_secrets_file_key_written_or_read_under_another_name_stops_the_release(self):
         for old, new in (('wifi["psk"] = multiWiFi', 'wifi["pass"] = multiWiFi'),             # the writer renames it
                          ('getStringFromJson(pw, wifi["psk"]', 'getStringFromJson(pw, wifi["pass"]'),  # the reader does
-                         ('getStringFromJson(settingsPIN, root["pin"], 5);', ''),             # the reader drops one
-                         ('root["pin"] = settingsPIN;', 'root["pin"] = settingsPIN; root["pin2"] = 0;'),
+                         ('getStringFromJson(settingsPIN, root[F("pin")], 5);', ''),          # the reader drops one
+                         ('] = settingsPIN;', '] = settingsPIN; root["pin2"] = 0;'),          # the writer adds one
+                         ('(("pin"))', '(("PIN"))'),                                          # a renamed F("key")
                          ('JsonObject nw = root.createNestedObject("nw");', 'JsonObject nw = root.createNestedObject("net");')):
             with self.subTest(old=old, new=new):
                 self.assertIn(old, SOURCE)
@@ -114,15 +118,18 @@ class ConfigCompat(unittest.TestCase):
 
 
 class WledRelease(unittest.TestCase):
-    """The listed /wsec.json keys and version comparisons against the WLED release fleet/wled-tag names. The build's
-    check reads the same from each image's preprocessed source; this one needs no build, so a WLED update fails early."""
+    """The listed /wsec.json keys and version comparisons against the WLED release fleet/wled-tag names with the fleet
+    patches applied. The build's check reads the same from each image's preprocessed source; this one needs no build,
+    so a WLED update fails early."""
 
     def setUp(self):
         src = Path(os.environ["WLED_SOURCE_DIR"]) if "WLED_SOURCE_DIR" in os.environ else None
         if src is None or not (src / "wled00/cfg.cpp").is_file():
             self.skipTest("WLED_SOURCE_DIR not set to a checkout of the WLED release fleet/wled-tag names")
-        text = (src / "wled00/cfg.cpp").read_text()
-        self.source = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
+        with tempfile.TemporaryDirectory() as tmp:
+            patched._apply_fleet_patches(src, Path(tmp))
+            text = (Path(tmp) / "wled00/cfg.cpp").read_text()
+        self.source = compat.plain(re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S))
 
     def test_the_secrets_file_keys_are_the_listed_ones(self):
         fields, _ = compat.schema(self.source, "serializeConfigSec")

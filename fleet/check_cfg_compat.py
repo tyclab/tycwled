@@ -62,7 +62,8 @@ FIELDS = {
     "um": "",
 }
 
-# /wsec.json as serializeConfigSec() writes it, and the keys deserializeConfigSec() reads, WLED 16.1.0.
+# /wsec.json as serializeConfigSec() writes it, and the keys deserializeConfigSec() reads: WLED 16.1.0 with
+# cfg-persist-race.patch, which keeps ota.same-subnet there too.
 SEC_FIELDS = {
     "": "nw ap if pin ota",
     "nw": "ins[]",
@@ -71,9 +72,12 @@ SEC_FIELDS = {
     "if": "mqtt hue",
     "if.mqtt": "psk",
     "if.hue": "key",
-    "ota": "pwd lock lock-wifi aota",
+    "ota": "pwd lock lock-wifi aota same-subnet",
 }
-SEC_READS = "nw ins psk ap psk if mqtt psk hue key pin ota pwd lock lock-wifi aota"
+SEC_READS = "nw ins psk ap psk if mqtt psk hue key pin ota pwd lock lock-wifi aota same-subnet"
+# A key written F("key"), as the fleet patches still write theirs, and what the preprocessor makes of it.
+FLASH = re.compile(r'\(\s*\(\s*reinterpret_cast\s*<\s*const\s+__FlashStringHelper\s*\*\s*>\s*\(\s*\(\s*("[^"]*")\s*\)\s*\)\s*\)\s*\)'
+                   r'|\bF\(\s*("[^"]*")\s*\)')
 
 # The comparisons of the stored settings version ("vid") in cfg.cpp, WLED 16.1.0: one migration, of timers saved
 # before 16.0. fleet/build.sh stamps the build day as VERSION, so a lamp's stored version is the day its image was
@@ -132,7 +136,13 @@ def schema(source, writer="serializeConfig"):
     return fields, revision
 
 
+def plain(source):
+    """The source with every F("key") as the key itself."""
+    return FLASH.sub(lambda match: match[1] or match[2], source)
+
+
 def check(source, env):
+    source = plain(source)
     actual, revision = schema(source)
     expected = {path: set(keys.split()) for path, keys in FIELDS.items()}
     if env == "fleet_gledopto":
