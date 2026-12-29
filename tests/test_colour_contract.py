@@ -471,7 +471,7 @@ class SquidUsermod(unittest.TestCase):
 class FleetBuilds(unittest.TestCase):
     def steps(self):
         """The workflow's steps that run the check, each as its lines."""
-        blocks = re.split(r"(?m)^      - ", read(os.path.relpath(WORKFLOW, ROOT)).split("\n  build:\n", 1)[1].split("\n  firmware:\n")[0])
+        blocks = re.split(r"(?m)^      - ", read(os.path.relpath(WORKFLOW, ROOT)).split("\n  build:\n", 1)[1].split("\n  test:\n")[0])
         return [block.splitlines() for block in blocks if any(line.strip() == CHECK for line in block.splitlines())]
 
     def test_the_workflows_text_names_the_check_on_both_legs_under_no_switch_and_no_soft_failure(self):

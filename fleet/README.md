@@ -33,7 +33,7 @@ anything but the tag `fleet/wled-tag` names.
 Renovate moves `fleet/wled-tag` and merges patch and minor updates after checks pass. The cube and Exoys
 take that tag through their tycwled pins. A release that breaks patches or changes preset IDs needs a port.
 
-Every pull request reports `firmware`. The plan skips compilation for unrelated changes. A WLED update builds
+The required `test` check combines unit tests and firmware builds. Unrelated changes skip compilation. A WLED update builds
 all three images. [check_cfg_compat.py](check_cfg_compat.py) compares the core configuration keys, arrays
 and revision compiled for each image against the deployed schema. Review migrations before changing that list.
 The rollout still compares actual values on each lamp after flashing.

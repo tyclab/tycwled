@@ -26,6 +26,19 @@ env:
   TABLE: fleet/bundle-fleet.json
 
 jobs:
+  unit:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Require the native test compiler
+        run: c++ --version
+      # Offline Python and native-host suite. Hardware verification is a separate command.
+      - run: make test
+
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -46,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            # Every PR reports firmware. Only changes to build inputs and checks need the matrix.
+            # Every PR reports test. Only changes to build inputs and checks need the matrix.
             changed=$(git diff --name-only --no-renames "$PR_BASE" HEAD -- \
               .github/workflows/fleet-release.yml wledlab.py fleet/build.sh fleet/bundle.py fleet/bundle-fleet.json \
               fleet/wled-tag fleet/platformio_override.ini 'fleet/check_*.py' fleet/colour-contract.json \
@@ -160,19 +173,21 @@ jobs:
           python fleet/check_image_heap.py ../WLED/compile_commands.json
           python fleet/check_colour_contract.py ../WLED/compile_commands.json
 
-  firmware:
-    if: always() && github.event_name == 'pull_request'
-    needs: [plan, build]
+  # The existing required check combines unit tests and every planned firmware build.
+  test:
+    if: always() && github.ref_type != 'tag'
+    needs: [unit, plan, build]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every planned image to pass
+      - name: Require unit tests and every planned image to pass
         env:
+          UNIT: ${{ needs.unit.result }}
           PLAN: ${{ needs.plan.result }}
           IMAGES: ${{ needs.plan.outputs.images }}
           BUILD: ${{ needs.build.result }}
         run: |
-          echo "plan=$PLAN images=$IMAGES build=$BUILD"
-          [[ $PLAN == success && -n $IMAGES ]]
+          echo "unit=$UNIT plan=$PLAN images=$IMAGES build=$BUILD"
+          [[ $UNIT == success && $PLAN == success && -n $IMAGES ]]
           [[ $BUILD == success || ( $IMAGES == '[]' && $BUILD == skipped ) ]]
 
   publish:

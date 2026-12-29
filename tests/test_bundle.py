@@ -1003,16 +1003,21 @@ class ReleaseWorkflow(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(outputs["images"]), [] if path == "CHANGELOG.md" else ["img_a", "img_b"])
 
-    def test_firmware_requires_a_successful_plan_and_every_planned_build(self):
-        block = workflow_step("Require every planned image to pass", end="\n\n  publish:")
-        for plan, images, build, ok in (
-                ("success", '["img_a"]', "success", True), ("success", "[]", "skipped", True),
-                ("success", '["img_a"]', "skipped", False), ("success", '["img_a"]', "failure", False),
-                ("success", '["img_a"]', "cancelled", False), ("failure", "[]", "skipped", False),
-                ("success", "", "skipped", False)):
-            with self.subTest(plan=plan, images=images, build=build):
+    def test_required_result_needs_unit_tests_a_successful_plan_and_every_planned_build(self):
+        block = workflow_step("Require unit tests and every planned image to pass", end="\n\n  publish:")
+        for unit, plan, images, build, ok in (
+                ("success", "success", '["img_a"]', "success", True),
+                ("success", "success", "[]", "skipped", True),
+                ("success", "success", '["img_a"]', "skipped", False),
+                ("success", "success", '["img_a"]', "failure", False),
+                ("success", "success", '["img_a"]', "cancelled", False),
+                ("success", "failure", "[]", "skipped", False),
+                ("success", "success", "", "skipped", False),
+                ("failure", "success", '["img_a"]', "success", False),
+                ("skipped", "success", "[]", "skipped", False)):
+            with self.subTest(unit=unit, plan=plan, images=images, build=build):
                 result = subprocess.run(["bash", "-ec", block], capture_output=True,
-                                        env=os.environ | {"PLAN": plan, "IMAGES": images, "BUILD": build})
+                                        env=os.environ | {"UNIT": unit, "PLAN": plan, "IMAGES": images, "BUILD": build})
                 self.assertEqual(result.returncode == 0, ok)
 
     def test_a_main_push_says_in_one_line_that_it_releases_nothing_or_names_its_tag(self):
