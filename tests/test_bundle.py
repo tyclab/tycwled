@@ -9,6 +9,9 @@ import hashlib
 import io
 import json
 import os
+from pathlib import Path
+import shlex
+import re
 import shutil
 import subprocess
 import struct
@@ -1219,6 +1222,24 @@ class RealTree(unittest.TestCase):
         for path in paths:
             blobs[path] = "0" * 40
         return self.sources(blobs)
+
+    def test_every_image_input_is_in_the_pull_request_plans_path_list(self):
+        # fleet-release.yml builds the images of a pull request only when one of its listed paths changed: a file the
+        # table takes as an image's source and the list leaves out would merge unbuilt.
+        workflow = (Path(ROOT) / ".github/workflows/fleet-release.yml").read_text()
+        listed = re.search(r'git diff --name-only --no-renames "\$PR_BASE" HEAD -- \\\n(.*?)\)\n', workflow, re.S)
+        self.assertIsNotNone(listed)
+        specs = shlex.split(listed[1].replace("\\\n", " "))
+        covered = set(subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", *specs], check=True,
+                                     capture_output=True, text=True).stdout.split("\n"))
+        missing = set()
+        for name, image in self.table["images"].items():
+            for pattern in list(self.table.get("inputs", [])) + list(image.get("inputs", [])):
+                match = bundle.glob(pattern)
+                missing |= {path for path in self.head.blobs
+                            if match.match(path) and os.path.basename(path) != "README.md"} - covered
+            missing |= {path for path in (image.get("effects"), bundle.WLED_TAG) if path} - covered
+        self.assertEqual(missing, set())
 
     def test_a_change_that_is_no_image_input_leaves_every_source(self):
         before = self.sources(self.head.blobs)
