@@ -267,9 +267,9 @@ tripped the adapter, and the middle converter failed in it.
 ## Remote
 
 The release bundle ships [remotes.json](remotes.json) as the final configuration overlay.
-It enables the three paired ESP-NOW remotes. `wledlab.py remotes` shows the last sender a lamp heard.
+It enables the two paired ESP-NOW remotes. `wledlab.py remotes` shows the last sender a lamp heard.
 The overlays that write `nw` (the couch, the two Exoy lamps and the HyperCube) carry ESP-NOW on and the
-same three remotes, because a `/json/cfg` write with an `nw` block replaces the lamp's paired list. The
+same two remotes, because a `/json/cfg` write with an `nw` block replaces the lamp's paired list. The
 cube holds presets 1 to 4 (its own looks), so buttons 5 to 7 leave it as it is. No lamp carries a `remote.json`, so WLED
 16.0.1's own handler runs (`remote.cpp`): number button N calls preset N, and on, off, night and
 the brightness buttons act on the whole lamp. A lamp with no preset in that slot stays as it is
