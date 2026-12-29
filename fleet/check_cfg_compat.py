@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Check the configured serializeConfig() keys and settings revision before a fleet release.
+"""Check the configured serializeConfig() keys and settings revision, the keys of /wsec.json and the stored settings
+versions WLED compares with, before a fleet release.
 
 wledlab.cfg_drift compares /json/cfg across a flash. This catches schema changes in the core serializer,
 not changes in values, runtime conditions or usermod code. The comparison on the lamp still matters.
+/wsec.json (Wi-Fi, AP, MQTT and OTA secrets, the settings PIN) is not in /json/cfg: a key the new release writes or
+reads under another name costs the lamp its Wi-Fi password at the first boot, and it does not come back to be compared.
 """
 import argparse
 from collections import Counter
@@ -59,6 +62,30 @@ FIELDS = {
     "um": "",
 }
 
+# /wsec.json as serializeConfigSec() writes it, and the keys deserializeConfigSec() reads: WLED 16.1.0 with
+# cfg-persist-race.patch, which keeps ota.same-subnet there too.
+SEC_FIELDS = {
+    "": "nw ap if pin ota",
+    "nw": "ins[]",
+    "nw.ins[]": "psk",
+    "ap": "psk",
+    "if": "mqtt hue",
+    "if.mqtt": "psk",
+    "if.hue": "key",
+    "ota": "pwd lock lock-wifi aota same-subnet",
+}
+SEC_READS = "nw ins psk ap psk if mqtt psk hue key pin ota pwd lock lock-wifi aota same-subnet"
+# A key written F("key"), as the fleet patches still write theirs, and what the preprocessor makes of it.
+FLASH = re.compile(r'\(\s*\(\s*reinterpret_cast\s*<\s*const\s+__FlashStringHelper\s*\*\s*>\s*\(\s*\(\s*("[^"]*")\s*\)\s*\)\s*\)\s*\)'
+                   r'|\bF\(\s*("[^"]*")\s*\)')
+
+# The comparisons of the stored settings version ("vid") in cfg.cpp, WLED 16.1.0: one migration, of timers saved
+# before 16.0. fleet/build.sh stamps the build day as VERSION, so a lamp's stored version is the day its image was
+# built, not the age of the code that wrote its settings: a migration a later release keys on its own version is
+# skipped on every lamp whose image was built after that date. A new comparison needs a look before the flash.
+VID_COMPARISONS = {("<", "2605010")}
+VID = re.compile(r"\bvid\s*(<=|>=|==|!=|<|>)\s*(\w+)|(\w+)\s*(<=|>=|==|!=|<|>)\s*vid\b")
+
 # These arrays are serialized with one explicit add per slot. Other lengths depend on runtime data.
 FIXED_SLOTS = {
     "ap.ip[]": 4, "hw.btn.ins[].pin[]": 1, "hw.btn.ins[].macros[]": 3,
@@ -72,8 +99,8 @@ WRITE = re.compile(
 )
 
 
-def schema(source):
-    body = engine.function(source, "serializeConfig")
+def schema(source, writer="serializeConfig"):
+    body = engine.function(source, writer)
     names = {re.search(r"JsonObject\s+(\w+)", body)[1]: ""}
     objects = set(re.findall(r"JsonObject\s+(\w+)", body))
     for obj, key in re.findall(r'(\w+)\s*\[\s*([^\]]+)\]\s*=(?!=)', body):
@@ -109,20 +136,40 @@ def schema(source):
     return fields, revision
 
 
+def plain(source):
+    """The source with every F("key") as the key itself."""
+    return FLASH.sub(lambda match: match[1] or match[2], source)
+
+
 def check(source, env):
+    source = plain(source)
     actual, revision = schema(source)
     expected = {path: set(keys.split()) for path, keys in FIELDS.items()}
     if env == "fleet_gledopto":
         expected[""].add("eth")
         expected["eth"] = {"type", "pin[]"}
     errors = [] if revision == [1, 0] else [f"rev changed to {revision}"]
+    errors += differences(actual, expected)
+    secrets, _ = schema(source, "serializeConfigSec")
+    errors += differences(secrets, {path: set(keys.split()) for path, keys in SEC_FIELDS.items()}, "wsec.json ")
+    reads = Counter(re.findall(r'\[\s*"([^"]+)"\s*\]', engine.function(source, "deserializeConfigSec")))
+    if reads != Counter(SEC_READS.split()):
+        errors.append(f"wsec.json reads: expected {sorted(SEC_READS.split())}, got {sorted(reads.elements())}")
+    compared = {(op, value) if op else (flip, other) for op, value, other, flip in VID.findall(source)}
+    if compared != VID_COMPARISONS:
+        errors.append(f"settings version comparisons: expected {sorted(VID_COMPARISONS)}, got {sorted(compared)}")
+    if errors:
+        raise ValueError("Review /json/cfg and /wsec.json drift before flashing:\n" + "\n".join(errors))
+
+
+def differences(actual, expected, label=""):
+    errors = []
     for path in sorted(actual.keys() | expected.keys()):
         if actual.get(path) != expected.get(path):
             old = sorted(expected[path]) if path in expected else "<absent>"
             new = sorted(actual[path]) if path in actual else "<absent>"
-            errors.append(f"{path or '<root>'}: expected {old}, got {new}")
-    if errors:
-        raise ValueError("Review /json/cfg drift before flashing:\n" + "\n".join(errors))
+            errors.append(f"{label}{path or '<root>'}: expected {old}, got {new}")
+    return errors
 
 
 if __name__ == "__main__":
@@ -131,4 +178,4 @@ if __name__ == "__main__":
     parser.add_argument("env", choices=("fleet_esp32", "fleet_glorb", "fleet_gledopto"))
     args = parser.parse_args()
     check(engine.preprocess(args.database, "cfg.cpp"), args.env)
-    print(f"{args.env}: serializeConfig fields and revision match")
+    print(f"{args.env}: serializeConfig fields and revision, wsec.json keys and settings version comparisons match")

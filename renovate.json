@@ -62,7 +62,7 @@
       "platformAutomerge": false
     },
     {
-      "description": "Renovate merges WLED patches and minors once checks pass. The required test check covers every image on a new tag, including configuration compatibility and effect IDs.",
+      "description": "Renovate merges WLED patches and minors once checks pass. The required test check covers every image on a new tag: the core configuration and /wsec.json keys, new settings-version migrations, the patch tests on the new source and effect IDs. Values and usermod settings are compared on the lamp by the rollout.",
       "matchDepNames": ["wled/WLED"],
       "matchUpdateTypes": ["patch", "minor"],
       "automerge": true,
