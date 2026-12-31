@@ -161,7 +161,9 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   at 20, 24, 40 and 160 ms 1.4 to 2.8 % of the values are one step off, at 0 ms 4.6 to 5.7 % (the original
   against itself 0.4 %, the port 0.8 %). Colorwaves adds clock terms up frame by frame, so one frame's difference
   stays: the original against itself has 0.7 % (preset 1) and 11.3 % (preset 3) one step off, port against
-  original 3.1 to 5.4 % and 1.7 to 10.6 %, none further off.
+  original 3.1 to 5.4 % and 1.7 to 10.6 %. More than one step off are up to 0.02 % of the values in preset 1 and
+  up to 0.36 % in preset 3, where the original against itself has 0.35 %. Whole frames equal: preset 1 0.4 to
+  8.4 % (the original against itself 68.4 %), preset 3 0 to 11.8 % (0 %), preset 2 45 to 53 % (93 %).
 - Sound option on, the effect called when the board has clocked out 10 s of sound, 60 s, three runs per firmware
   (`factory-callon-*`, `port-callon-*`, `compare-sound-callon-all.txt`): the original does not repeat itself. Drift
   is how far the best time shift moves between two 12 s windows 44 s apart; the largest among the original's three
@@ -183,6 +185,23 @@ figure. Differences are means per colour value, of 255, over the bus's 120 posit
   four runs per firmware, colour passes a minute (`compare-sync-243.txt`): the original 5.75 to 5.76,
   `fleet-2612230` 5.55 to 5.66, `fleet-2612231` 5.92 to 5.98. `fleet-2612231` limited a received volume on the
   429 us clock (#243); `fleet-2612240` takes that out again.
+- Sound option on, port against original in alternating blocks, 2026-12-31 (`wire-20261231`: `ANALYSIS-PLAN.md`
+  written before the blocks were read, `RESULTS.txt`). The port is the application of `fleet-2612292` (WLED 16.1.0)
+  in the bench image. Blocks original, port, original, port; per block five or more runs of Fold and of the segments
+  of factory presets 1 and 3 with the option on (read back as `true`), each by one call at 10 s of sound with
+  `"tb": 0`, 60 s, and one set with the option off. Readouts: Fold's counter growth between 12 and 62 s of sound;
+  Colorwaves' pace between its first and fifth rising mark (the colour ratio rising through 0.5; two marks are
+  65,536 hue units apart). Port against original, with the 95 % interval of runs resampled within their blocks:
+  Fold +0.07 % (-0.54 to +0.70), preset 1 +0.58 % (+0.35 to +0.80), preset 3 -0.17 % (-0.61 to +0.30); with the
+  option off +0.04, +0.01 and 0.00 %. Two runs of the original lie 0.67, 0.22 and 0.64 % apart, a port run and an
+  original run 0.99, 0.63 and 0.65 %; the original's second block against its first +0.38, +0.15 and +0.10 %.
+  Preset 1's interval does not hold zero: the port's fifth mark comes 0.3 s earlier after 47 s. One generated
+  sound on one board: nothing about the sound value itself, a microphone capsule or a room.
+- The usermod's FastLED helpers (`glorb_sin8`, `glorb_sin16`, `glorb_scale8`, `glorb_scale16`, the five beat
+  functions, `glorb_palette_color`, `glorb_nscale8`) against FastLED 3.6.0's own source, the release WLED 0.14.4
+  pins, both compiled on the host (`bench/fastled_compare.py`, 2026-12-31): no differing value in 191 million
+  cases; with FastLED built as `FASTLED_SCALE8_FIXED 0` seven of the eleven differ. 0.14.4's AudioReactive calls
+  FastLED only for its simulated microphone (`inoise8` under `WLED_DISABLE_SOUND`).
 
 Bench traps:
 
@@ -202,11 +221,19 @@ Bench traps:
 - A preset called by its number starts 20 to 40 ms after its clock value is set, and not equally late on both
   firmwares: to compare frame by frame, send the preset's values in the call that carries `"tb"`.
 - The serial link drops single frames under load: number frames by the recorder's counter (`pair_course.py`).
+  At a load average of 31 on 16 threads the usbip link lost bytes in 14 of 29 runs; `wire_capture.py --port COM10`
+  reads the recorder through Windows' own serial driver (`wincap.ps1`) and lost none in 59.
+- WLED reads a segment's sound option only from a Boolean (`getBoolVal`, 16.1.0 `util.cpp:126`; 0.14.4
+  `json.cpp:244`): `"o1": 1` leaves it as it was. `run_wire.py` sends the entry's on or off as a Boolean, sets Solid
+  with the option off and reads it back.
+- The recorder's `late` is a warning with two blocks of margin left; only `missed` means old sound went out again.
+  The port drew late warnings in 13 of 38 runs, the original in none of 30; no run missed a block.
 
 Open: where in its boot the port starts its effect clock 1.05 s later against `millis()` than the original (Swirl from
 a boot start, 1.6 to 1.8 against the original's 0.5), why the port starts a preset's effect 8 to 20 ms later after the
-call than the original, the 4.6 to 5.7 % between the two at clock 0, the port's late frames, its sound value against
-the original's, its sound-sync receive (1.5 to 3.7 % slower than the original on `fleet-2612230`) and the raw
+call than the original, the 4.6 to 5.7 % between the two at clock 0, the port's late frames, the 0.6 % by which
+preset 1's colour ran faster on the port with sound, the sound value itself (only the movement it drives is
+compared), its sound-sync receive (1.5 to 3.7 % slower than the original on `fleet-2612230`) and the raw
 microphone signal of the two lamps are not traced.
 
 Identify a controller by MAC or IP (`/json/info`) before any write, never by role words: use the device's reported identity.
