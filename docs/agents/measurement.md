@@ -221,13 +221,14 @@ Bench traps:
 - A preset called by its number starts 20 to 40 ms after its clock value is set, and not equally late on both
   firmwares: to compare frame by frame, send the preset's values in the call that carries `"tb"`.
 - The serial link drops single frames under load: number frames by the recorder's counter (`pair_course.py`).
-  At a load average of 31 on 16 threads the usbip link lost bytes in 14 of 29 runs; `wire_capture.py --port COM10`
-  reads the recorder through Windows' own serial driver (`wincap.ps1`) and lost none in 59.
+  Over usbip 13 of 32 runs of 2026-12-31 had counter gaps, and a tap check at a load average of 31 on 16 threads
+  had 182; `wire_capture.py --port COM10` reads the recorder through Windows' own serial driver (`wincap.ps1`):
+  no gap in 66 runs.
 - WLED reads a segment's sound option only from a Boolean (`getBoolVal`, 16.1.0 `util.cpp:126`; 0.14.4
   `json.cpp:244`): `"o1": 1` leaves it as it was. `run_wire.py` sends the entry's on or off as a Boolean, sets Solid
   with the option off and reads it back.
 - The recorder's `late` is a warning with two blocks of margin left; only `missed` means old sound went out again.
-  The port drew late warnings in 13 of 38 runs, the original in none of 30; no run missed a block.
+  The port drew late warnings in 13 of 38 accepted runs, the original in 2 of 30; no run missed a block.
 
 Open: where in its boot the port starts its effect clock 1.05 s later against `millis()` than the original (Swirl from
 a boot start, 1.6 to 1.8 against the original's 0.5), why the port starts a preset's effect 8 to 20 ms later after the
